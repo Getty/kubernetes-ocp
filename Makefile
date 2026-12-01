@@ -73,7 +73,7 @@ build: | vendor/ORDER
 #   p5-moox-cmd      MooX::Cmd 1.001
 #   p5-www-hetzner   WWW::Hetzner 0.103
 #   rex-gpu          Rex::GPU 0.006
-#   kubernetes-rest  Kubernetes::REST 1.111
+#   kubernetes-rest  Kubernetes::REST 1.113
 #   p5-net-async-kubernetes  Net::Async::Kubernetes 0.013
 #   rex-rancher      Rex::Rancher 0.005
 # In install order: File::SOPS needs Crypt::Age, WWW::Hetzner and

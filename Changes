@@ -131,7 +131,7 @@ Revision history for OCP
     - A failed Rex task's message in the OCPNode status names the task once
       ("Rex task 'install_rke2_agent' failed: ..."), no longer prefixed a
       second time.
-    - Requires Net::Async::Kubernetes 0.013.
+    - Requires Net::Async::Kubernetes 0.013 and Kubernetes::REST 1.113.
     - `ocp apply` now refuses an unknown key under `registry:` or `ssl:` (for
       example `ssl: { emial: … }` or `registry: { cahce: … }`), with a line
       like `ssl.emial: unknown key (must be email)`. Until now such a typo
@@ -236,7 +236,7 @@ Revision history for OCP
       ClusterPolicy that differs.
     - The image carries the next release of each sibling distribution OCP
       depends on (Crypt::Age 0.006, File::SOPS 0.006, IO::K8s 1.112,
-      Kubernetes::REST 1.111, MooX::Cmd 1.001, Net::Async::Kubernetes 0.012,
+      Kubernetes::REST 1.113, MooX::Cmd 1.001, Net::Async::Kubernetes 0.012,
       Rex::GPU 0.006, Rex::Rancher 0.005, WWW::Hetzner 0.103), built from
       source where CPAN does not have it yet.
     - A Hetzner API error now names the HTTP status and the API's error

@@ -135,7 +135,7 @@ my @RESOURCE_PROVIDERS = qw(
 sub register_resource_providers {
     my ($self, $api) = @_;
 
-    # add_provider (Kubernetes::REST 1.111, the pinned version) appends to
+    # add_provider (Kubernetes::REST 1.113, the pinned version) appends to
     # `with` and merges into an inner IO::K8s that is already built, so an $api
     # already in use gets the providers too; one not built yet stays unbuilt.
     # A provider already on `with` is skipped, so a second call adds nothing.

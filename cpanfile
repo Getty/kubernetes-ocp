@@ -9,7 +9,7 @@ requires 'IO::Async::SSL';
 requires 'IO::K8s', '1.112';
 requires 'IPC::Run';
 requires 'JSON::MaybeXS';
-requires 'Kubernetes::REST', '1.111';
+requires 'Kubernetes::REST', '1.113';
 requires 'LWP::Protocol::https';
 requires 'Moo';
 requires 'MooX::Cmd', '1.001';

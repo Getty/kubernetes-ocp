@@ -31,7 +31,7 @@ my %KINDS = (
 #
 # The entry is %KINDS itself, so a second register finds it and adds nothing:
 # calling it on an api OCP::Kubernetes built, which is registered already, is
-# harmless -- and unneeded (k295). add_provider (Kubernetes::REST 1.111, the
+# harmless -- and unneeded (k295). add_provider (Kubernetes::REST 1.113, the
 # pinned version) puts that same reference on `with` and merges it into an
 # inner IO::K8s that is already built, as in
 # OCP::Kubernetes::register_resource_providers.

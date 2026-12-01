@@ -8,7 +8,7 @@ use Kubernetes::REST ();
 
 #
 # k406: OCP::Kubernetes::register_resource_providers and OCP::K8s::register
-# register their providers through Kubernetes::REST's add_provider (1.111, the
+# register their providers through Kubernetes::REST's add_provider (1.113, the
 # pinned version). Before that they pushed onto $api->with and dropped an
 # inner IO::K8s that was already built with ->_clear_k8s, behind ->_has_k8s and
 # two ->can probes: private methods of another distribution, which a release
