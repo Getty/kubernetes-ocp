@@ -1,6 +1,8 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - Requires IO::K8s 1.114, Kubernetes::REST 1.114, Net::Async::Kubernetes
+      0.014, Rex::GPU 0.007 and Rex::LibSSH 0.008.
     - The static-route hook for ifupdown is written only where
       `/etc/network/if-up.d/` exists, so a netplan image that still has
       `/etc/network/interfaces` no longer fails the install.
