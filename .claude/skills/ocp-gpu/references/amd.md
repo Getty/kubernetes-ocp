@@ -22,9 +22,9 @@ ROCm questions (images, HIP, `HSA_OVERRIDE_GFX_VERSION`) belong to skill
 ## Library versions
 
 Both halves rest on library code that OCP's `cpanfile` pins: Rex::GPU 0.006
-and Rex::Rancher 0.005. Until their CPAN release the image vendors them from
-the sibling trees' `main`. The fallbacks below cover an older library on the
-path (a stale host install, an older vendored copy).
+(on CPAN) and Rex::Rancher 0.005. Until Rex::Rancher's CPAN release the image
+vendors it from the sibling tree's `main`. The fallbacks below cover an older
+library on the path (a stale host install, an older vendored copy).
 
 - **Rex::GPU::AMD** is part of Rex::GPU 0.006 (rex-gpu k1).
   - Its feature flag is `Rex::GPU->can('amd_class')`.

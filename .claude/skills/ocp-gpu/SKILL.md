@@ -107,10 +107,10 @@ gpu:
   `gpu.amd.allocation` through affinity terms, so each node gets either the
   device plugin or the DRA driver (experimental). A component that no node
   selects is removed again.
-- **Library versions.** OCP requires Rex::GPU 0.006 (carries Rex::GPU::AMD)
-  and Rex::Rancher 0.005 (carries the `deploy_amd_*`/`remove_amd_*`
-  functions). Until their CPAN release the image vendors both from the sibling
-  trees' `main`.
+- **Library versions.** OCP requires Rex::GPU 0.006 (carries Rex::GPU::AMD, on
+  CPAN) and Rex::Rancher 0.005 (carries the `deploy_amd_*`/`remove_amd_*`
+  functions). Until its CPAN release the image vendors Rex::Rancher from the
+  sibling tree's `main`.
   - Without an AMD-capable Rex::GPU, detection marks AMD GPUs `compute => 0`,
     so no driver and no labels.
   - Without the deploy functions, apply prints one `[WARN]` and deploys

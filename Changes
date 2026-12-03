@@ -1,8 +1,8 @@
 Revision history for OCP
 
 {{$NEXT}}
-    - Requires IO::K8s 1.114, Kubernetes::REST 1.114, Net::Async::Kubernetes
-      0.014, Rex::GPU 0.007 and Rex::LibSSH 0.008.
+    - Requires IO::K8s 1.113, Kubernetes::REST 1.113, MooX::Cmd 1.001,
+      Net::Async::Kubernetes 0.013, Rex::GPU 0.006 and Rex::LibSSH 0.007.
     - The static-route hook for ifupdown is written only where
       `/etc/network/if-up.d/` exists, so a netplan image that still has
       `/etc/network/interfaces` no longer fails the install.
@@ -133,7 +133,6 @@ Revision history for OCP
     - A failed Rex task's message in the OCPNode status names the task once
       ("Rex task 'install_rke2_agent' failed: ..."), no longer prefixed a
       second time.
-    - Requires Net::Async::Kubernetes 0.013 and Kubernetes::REST 1.113.
     - `ocp apply` now refuses an unknown key under `registry:` or `ssl:` (for
       example `ssl: { emial: … }` or `registry: { cahce: … }`), with a line
       like `ssl.emial: unknown key (must be email)`. Until now such a typo
@@ -236,11 +235,9 @@ Revision history for OCP
       its pin is reported only, with the reason under it. The dry run also
       no longer promises to re-apply the GPU Operator there for a
       ClusterPolicy that differs.
-    - The image carries the next release of each sibling distribution OCP
-      depends on (Crypt::Age 0.006, File::SOPS 0.006, IO::K8s 1.112,
-      Kubernetes::REST 1.113, MooX::Cmd 1.001, Net::Async::Kubernetes 0.012,
-      Rex::GPU 0.006, Rex::Rancher 0.005, WWW::Hetzner 0.103), built from
-      source where CPAN does not have it yet.
+    - The image carries the next release of the sibling distributions CPAN
+      does not have yet (Crypt::Age 0.006, File::SOPS 0.006, Rex::Rancher
+      0.005, WWW::Hetzner 0.103), built from source.
     - A Hetzner API error now names the HTTP status and the API's error
       code, e.g. "Could not read the Hetzner catalogue: Hetzner API error:
       unable to authenticate (401 unauthorized) — keeping the defaults".
@@ -1310,7 +1307,6 @@ Revision history for OCP
       with an error.
     - The `registry.local` messages no longer say the root block is shadowed
       when the Corefile has no root block of its own.
-    - Requires Rex::LibSSH 0.006.
     - A Hetzner control plane or worker pool can join an existing network and
       existing firewalls (`network:`, `firewalls:`, names or ids; OCP creates
       and deletes none). With `address: private` OCP uses the server's
