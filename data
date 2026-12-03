@@ -1,0 +1,28 @@
+---
+class: standard
+created: 2026-12-03T04:04:38Z
+id: 478
+priority: medium
+status: backlog
+tags:
+- robocop
+- control-plane
+- tls
+- decision
+title: 'Decide: where robocop gets the cluster''s tls-san list for a control-plane
+  join'
+updated: 2026-12-03T04:04:38Z
+---
+
+Split off k446 (2026-12-03). k446 makes `ocp node add NAME --role control-plane` hand its join the same tls-san list as `ocp apply` (cp_tls_sans) when the CLI does the join. Robocop joins control planes too: OCP::Robocop::Controller::_on_node_event has no role filter, and node add only polls when robocop is Ready. Robocop passes pod_cidr (env OCP_POD_CIDR) but no tls_san, so a control plane robocop joins still carries only its own address in its serving cert.
+
+Robocop has no ocp.yaml, so where the list comes from is a design choice (options from the k446 worker):
+(a) Env on the robocop Deployment, like OCP_POD_CIDR, written by OCP::Robocop::Manifest->for_config from cp_tls_sans. Smallest change; static, changes only on the next apply or deploy-robocop and restarts the pod.
+(b) A field on the OCPNodeProvider CR, like spec.gpu / spec.system. Read per reconcile, no restart; but that CR is per provider and the list is per cluster.
+(c) Robocop computes it in-cluster from the control-plane OCPNodes status addresses plus a carried list of the tls_san: names. Live; a second computation beside cp_tls_sans.
+
+Two things the k446 worker saw and did not check:
+- a control plane added by node add is not in ocp.yaml, so cp_tls_sans never names it and the existing control planes certificates do not gain its address, on any path;
+- on a re-apply with robocop already running, robocop might win the lease for an apply-written control-plane join CR and join it without the list.
+
+Related: k137 (multi-CP HA, tls-san and client endpoint). Lanes: robocop, apply (whoever writes the carrier).
