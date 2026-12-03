@@ -10,7 +10,7 @@
       "git": "https://github.com/Getty/p5-dist-zilla-pluginbundle-author-getty"
     },
     "karr": {
-      "git": "https://github.com/Getty/karr"
+      "git": "https://github.com/Getty/karr.git"
     },
     "io-k8s-p5": {
       "git": "https://github.com/pplu/io-k8s-p5"
