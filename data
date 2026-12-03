@@ -1,0 +1,35 @@
+---
+class: standard
+completed: 2026-12-03T04:31:22Z
+created: 2026-11-07T05:25:15Z
+id: 446
+priority: medium
+started: 2026-12-03T03:53:14Z
+status: done
+tags:
+- node-add
+- robocop
+- control-plane
+- tls
+title: ocp node add and robocop join a control plane without the cluster's tls-san
+  list
+updated: 2026-12-03T04:31:22Z
+---
+
+Found during k445 (2026-11-07). Only ocp apply hands a control-plane join the cluster's tls-san list (lib/OCP/Cmd/Apply/CR.pm around 1203 and 1329, cp_tls_sans). ocp node add's _cli_reconcile and robocop's join do not. A control plane added or re-created with `ocp node add NAME --role control-plane` (the way back the Cilium refusal now names) therefore carries only its own address in its serving cert, not the cluster's SANs. Done when node add's control-plane join (and robocop's, if it joins control planes) passes the same tls-san list as apply, with a test that compares the install params of both paths. Lanes: apply (node add), robocop.
+
+2026-12-03 04:04 node add fixed, robocop left open (design choice). Branch worktree-agent-acc62135d1d582fc5, one commit on top of 0c18d48.
+
+Changed: OCP::Cmd::Node::Add::_cli_reconcile hands OCP::Node tls_san => [ cp_tls_sans($config, $cp_ip) ] for spec.role control-plane, the call ocp apply makes (Apply/CR.pm); a worker gets none. New t/446-node-add-tls-san.t builds the OCPNode as node add writes it and holds node add's from_cr deps and install-task params to ocp apply's and to the list named entry by entry (both control-plane addresses + the tls_san: name; plus the node's own address in the task). Red before the fix (node add: tls_san undef, the task's tls_san only the node's own 10.0.0.9), green after. t/445's FakeAddConfig gained control_planes/extra_tls_sans, which the join now reads. Changes bullet added.
+
+Verified: make -o build test on t/446 and on the 41 other files in t/ that mention Node::Add, _cli_reconcile or tls_san -- all pass. Full suite not run (the reviewer's).
+
+robocop: it does join control planes. _on_node_event has no role filter; a Pending control-plane OCPNode goes through the whole OCP::Node machine (install_rke2_server), and `ocp node add --role control-plane` only polls when robocop is Ready. robocop passes pod_cidr (env OCP_POD_CIDR, k184) but no tls_san, so such a control plane still carries its own address only. Not fixed: robocop has no ocp.yaml, so where the list comes from is a design choice. Options:
+(a) an env on the Deployment like OCP_POD_CIDR, written by OCP::Robocop::Manifest->for_config from cp_tls_sans -- smallest, but static: it changes only with the next apply/deploy-robocop, and restarts the pod;
+(b) a field on the OCPNodeProvider CR like spec.gpu/spec.system -- read per reconcile, no restart, but that CR is per provider and the list is per cluster;
+(c) robocop computes it in-cluster from the control-plane OCPNodes' status addresses, plus a carried list of the tls_san: names -- live, but a second computation beside cp_tls_sans.
+Needs its own card (robocop lane, with apply for whoever writes the carrier).
+
+Also found: a control plane added by node add is not in ocp.yaml, so cp_tls_sans never names it -- the existing control planes' certificates do not gain its address, on any path. Not checked whether that matters in practice (RKE2 may add SANs on its own); not in this card's scope.
+
+Committed as 6b5b042; full suite on main with it: Files=345, Tests=4819, PASS. Robocop's control-plane join without the list is k478.
