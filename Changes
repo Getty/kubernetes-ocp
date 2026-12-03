@@ -3,6 +3,10 @@ Revision history for OCP
 {{$NEXT}}
     - Requires IO::K8s 1.113, Kubernetes::REST 1.113, MooX::Cmd 1.001,
       Net::Async::Kubernetes 0.013, Rex::GPU 0.006 and Rex::LibSSH 0.007.
+    - `ocp node add NAME --role control-plane` joins the control plane with
+      the cluster's tls-san list, as `ocp apply` does: its API server
+      certificate holds every control-plane address and every `tls_san:`
+      name. A control plane robocop joins holds its own address only.
     - The static-route hook for ifupdown is written only where
       `/etc/network/if-up.d/` exists, so a netplan image that still has
       `/etc/network/interfaces` no longer fails the install.

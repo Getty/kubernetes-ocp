@@ -9,6 +9,7 @@ use Path::Tiny ();
 use Socket ();
 use OCP::Choices;
 use OCP::Cmd::Apply::AMDGPU ();
+use OCP::Cmd::Apply::Bootstrap ();
 use OCP::Cmd::Apply::CR ();
 use OCP::Cmd::Apply::K8s ();
 use OCP::Cmd::Apply::Workloads ();
@@ -441,6 +442,11 @@ sub _cli_reconcile {
         ($kubeconfig   ? (kubeconfig => $kubeconfig) : ()),
         distribution  => ($config->distribution || 'rke2'),
         pod_cidr      => $config->pod_cidr,   # a control-plane join repeats it (k184)
+        # And the cluster's tls-san list, the one `ocp apply` hands its
+        # control-plane joins (k446): without it the new server's certificate
+        # carries its own address only. A worker advertises nothing.
+        (($cr->{spec}{role} // '') eq 'control-plane'
+            ? (tls_san => [ OCP::Cmd::Apply::Bootstrap::cp_tls_sans($config, $cp_ip) ]) : ()),
         reconciler_id => 'cli',
         clean_cilium_residue => $self->clean_cilium_residue ? 1 : 0,
         # ocp.yaml's system: block, off the provider CR like robocop reads it
