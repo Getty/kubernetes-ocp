@@ -1,0 +1,51 @@
+---
+class: standard
+completed: 2026-12-03T04:16:09Z
+created: 2026-12-03T02:00:51Z
+id: 477
+priority: high
+started: 2026-12-03T03:36:47Z
+status: done
+tags:
+- build
+- deps
+- vendor
+title: 'make build fails since 9db4d56: cpanfile pins five siblings beyond cpanfile.snapshot
+  and VENDOR'
+updated: 2026-12-03T04:16:31Z
+---
+
+Since 33c3daf and 9db4d56 (2026-12-01/02) cpanfile requires IO::K8s 1.114, Kubernetes::REST 1.114, Net::Async::Kubernetes 0.014, Rex::GPU 0.007 and Rex::LibSSH 0.008. cpanfile.snapshot was not regenerated and the Makefile VENDOR list was not touched, so `make build` (and with it `make test`) stops in the image build:
+
+    FAIL resolve Kubernetes::REST   -- Snapshot, found version 1.110, but it does not satisfy 1.114
+    FAIL resolve Rex::GPU           -- found 0.005, needs 0.007
+    FAIL resolve Rex::LibSSH        -- found 0.006, needs 0.008
+    FAIL resolve Net::Async::Kubernetes -- found 0.012, needs 0.014
+    FAIL resolve IO::K8s            -- found 1.112, needs 1.114
+
+Seen on 2026-12-03 with a vendor/ built on 2026-11-26 (Kubernetes-REST-1.111, Net-Async-Kubernetes-0.013, Rex-GPU-0.006).
+
+What CPAN has on 2026-12-03: Kubernetes::REST 1.113, Net::Async::Kubernetes 0.013, Rex::GPU 0.006, Rex::LibSSH 0.007 (IO::K8s not checked, the query gave no answer). So at least four of the five pins are next-release pins that only a vendored sibling HEAD can satisfy.
+
+What is missing:
+- rex-libssh is not in VENDOR (Rex::LibSSH 0.008 is not on CPAN); io-k8s-p5 too unless IO::K8s 1.114 is released. Both need their place in the install order, rex-libssh also a SIBLING_HOMES entry.
+- the Makefile comment block that lists the pending siblings still names the old versions (Rex::GPU 0.006, Net::Async::Kubernetes 0.013).
+- `make snapshot` for whatever of the five is on CPAN by then.
+- t/222-vendor.t holds VENDOR to exactly the siblings between cpanfile and snapshot; it has to follow.
+- the sibling checkouts used for `make vendor` must be at the HEADs that carry these versions.
+
+Done: `make test` builds the image and the full suite is green on that image.
+
+Suite on the image of 2026-11-26 (old dependency stand, make -o build test) with main at 0c18d48: 343 of 344 files pass, 4817 tests; the one red file is t/222-vendor.t test 5, 'the default list is what cpanfile pins beyond the snapshot' -- this gap.
+
+Decision by the maintainer of this checkout (2026-12-03): no IO::K8s release now; the IO::K8s and Kubernetes::REST pins go down to what CPAN has (1.113 each). Coordinator's reading, not stated by him: Net::Async::Kubernetes follows to 0.013 by necessity (its 0.014 tree requires both at 1.114), and Rex::GPU 0.006 / Rex::LibSSH 0.007 go down with them so all five come from CPAN and none needs vendoring. Nothing after those releases changes runtime behaviour OCP uses (test portability, POD, prereq bumps only).
+
+2026-12-03 03:45 ocp-worker: cpanfile five pins down to CPAN (IO::K8s 1.113, Kubernetes::REST 1.113, Net::Async::Kubernetes 0.013, Rex::GPU 0.006, Rex::LibSSH 0.007). make snapshot done (Docker, the four still-unreleased pins lowered for the run only, as docs/development.md prescribes, restored after): snapshot now has those five plus MooX-Cmd 1.001, Alien-libssh 0.004, Net-LibSSH 0.006. Finding: MooX::Cmd 1.001 is on CPAN, so p5-moox-cmd falls out of VENDOR too (t/222 demands exactly the pins beyond the snapshot). VENDOR is now p5-crypt-age p5-file-sops p5-www-hetzner rex-rancher.
+
+2026-12-03 03:59 Also found, not touched (stale before this change, comments only): lib/OCP/Kubernetes.pm says 'cpanfile pins IO::K8s 1.112' (pin is 1.113); lib/OCP/K8s.pm, lib/OCP/Cmd/Apply/CR.pm and t/36-ocpnode-status.t name Kubernetes::REST 1.111 as the pin (1.113); t/155-robocop-loud-failure.t says Net::Async::Kubernetes '0.012 in cpanfile.snapshot' (now 0.013). SIBLING_HOMES and t/222's %SIBLING still carry the siblings that left VENDOR, by design.
+
+2026-12-03 03:59 Done: cpanfile pins IO::K8s 1.113, Kubernetes::REST 1.113, Net::Async::Kubernetes 0.013, Rex::GPU 0.006, Rex::LibSSH 0.007; cpanfile.snapshot regenerated with make snapshot (those five, plus MooX-Cmd 1.001, Alien-libssh 0.004, Net-LibSSH 0.006); Makefile VENDOR = p5-crypt-age p5-file-sops p5-www-hetzner rex-rancher with its comment block; Changes dependency bullets brought to one; ocp-gpu skill no longer says Rex::GPU is vendored. t/222-vendor.t unchanged. Verified: make vendor ok (4 tarballs), make test TESTS=t/222-vendor.t PASS (16 tests, image rebuilt), make test TESTS=t/406-no-private-kubernetes-rest.t PASS (5 tests); the image loads the five at the pinned versions. Full suite not run, left to the reviewer. Nothing committed.
+
+Committed as 0c622cb
+
+Committed as 0c622cb; full suite on that tree: Files=344, Tests=4817, PASS.
