@@ -1,6 +1,10 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - robocop joins a control plane with the cluster's tls-san list from the
+      cluster object (OCPCluster `status.apiServer.tlsSans`); without one it
+      joins as before and says so. A failed read holds the join until the
+      next resync instead of joining without the list.
     - `ocp destroy` still finds and deletes a machine that only a leftover
       `.ocp/status.yaml` records, and removes leftover `.ocp/status.yaml` and
       `.ocp/deployed.yaml`; `--keep_status` keeps them in this release and

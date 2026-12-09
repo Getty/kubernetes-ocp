@@ -16,6 +16,7 @@ use Time::Piece ();
 use Try::Tiny;
 
 use OCP ();
+use OCP::ClusterObject;
 use OCP::Config ();
 use OCP::ErrorLine ();
 use OCP::K8s;
@@ -1129,7 +1130,8 @@ sub _on_node_event {
     my %provider_args;
     unless ($self->_node_only($cr)) {
         my $loaded = $self->_load_provider($cr) or return;
-        %provider_args = %$loaded;
+        my $sans   = $self->_cluster_tls_san($cr) or return;
+        %provider_args = (%$loaded, %$sans);
     }
 
     my $node = eval {
@@ -1217,6 +1219,54 @@ sub _load_provider {
     my %system_flags = OCP::Provider->system_flags_from_cr($provider_cr);
 
     return { provider => $provider, %gpu_flags, %system_flags };
+}
+
+# The one reader of the cluster object (k480): robocop reads it, never writes it.
+sub _cluster_object_class { 'OCP::ClusterObject' }
+
+# The cluster's tls-san list for a control-plane join, as OCP::Node->from_cr
+# arguments (k478). robocop has no ocp.yaml; the cluster object's
+# status.apiServer.tlsSans, which ocp apply writes, is its one source. The
+# reconcile runs in the forked child, synchronous, so the object's own reader
+# fits as it is. Three answers, never merged:
+#
+#   * a list: the join carries it (OCP::Node folds the node's address in)
+#   * no object (404) or no list in it yet: the join runs as before k478 --
+#     no list, so the certificate names the node's own address only -- and
+#     says why, once per reconcile, on STDERR
+#   * the read failed: no join without knowing. The cause goes to STDERR and
+#     nothing is written: a transient API error must not make the node
+#     terminal (Failed needs `ocp node rm` + `ocp node add`), and the CLI may
+#     hold the node's lease. A status write would come back as a watch event
+#     and loop; the phase (Pending/Provisioning/Installing) is one the resync
+#     enqueues again.
+#
+# A worker joins as an agent and takes no list: nothing is read for it.
+# Undef when the read failed and this reconcile stops.
+sub _cluster_tls_san {
+    my ($self, $cr) = @_;
+    return {} unless ($cr->{spec}{role} // '') eq 'control-plane';
+    my $name = $cr->{metadata}{name} // '?';
+
+    my $cluster = eval { $self->_cluster_object_class->new(api => $self->kube)->read };
+    if (my $err = $@) {
+        $self->log_error($name . ': not joined this time, the tls-san list a control-plane '
+            . 'join carries could not be read: ' . $self->_error_line($err)
+            . '; the next resync tries again');
+        return;
+    }
+
+    my $api_server = (($cluster // {})->{status} // {})->{apiServer};
+    my $listed = ref $api_server eq 'HASH' ? $api_server->{tlsSans} : undef;
+    my @sans = grep { defined && !ref && length } @{ ref $listed eq 'ARRAY' ? $listed : [] };
+    return { tls_san => \@sans } if @sans;
+
+    $self->log_error($name . ': '
+        . ($cluster ? 'the cluster object records no tls-san list yet'
+                    : 'the cluster has no cluster object yet')
+        . ' (ocp apply writes it); this control plane joins without the '
+        . "cluster's tls-san list, its certificate names its own address only");
+    return {};
 }
 
 # The result of one reconcile, in the pod log (k176). OCP::Node records most
@@ -1576,6 +1626,16 @@ installing it (L<OCP::Node/Lease Mechanics>) -- is left alone in the phase it
 is in; the result line on STDOUT says so and names the lease. The next event
 or resync looks again, and takes the node over once the lease is released or
 has expired.
+
+A control plane robocop installs joins with the cluster's tls-san list, which
+it reads from C<status.apiServer.tlsSans> of the cluster object
+(L<OCP::ClusterObject>, read only; robocop's ClusterRole grants get, list and
+watch on it and nothing more). Without the object, or without a list in it,
+the join runs as before: its certificate names its own address only, and a
+line on STDERR says why. A read that fails otherwise does not join without
+the list either: the cause goes to STDERR, the OCPNode is left as it is, and
+the next resync tries again. A worker takes
+no list, and nothing is read for it.
 
 =head2 retry_hint
 
