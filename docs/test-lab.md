@@ -1,9 +1,11 @@
 # Test lab — six throwaway VMs on Proxmox
 
-**Status: plan. Nothing in this document is built yet**, and none of the Proxmox
-commands below have been run from this repository — the lab host cannot be
-reached from the development machine, so a person builds it by hand from these
-instructions. Correct the document where reality disagrees.
+**Status: the lab is not built yet; the test that runs against it is
+(`xt/test-lab.t`, see "The automated run").** None of the Proxmox commands
+below have been run from this repository — the lab host cannot be reached from
+the development machine, so a person builds it by hand from these instructions
+and provides access through the environment contract below. Correct the
+document where reality disagrees.
 
 ## Why
 
@@ -24,8 +26,9 @@ A feature in this table counts as done only after it has run green in the lab.
 
 ## Rules
 
-- **Human-triggered only**, like `make smoke`. Never part of `make test`, never
-  moved into `t/`.
+- **Runs only when the environment opts in** (`OCP_LAB=1`): a person, or CI on
+  `main` once the lab side provides the access (maintainer's decision,
+  2026-12-09). Never part of `make test`, never moved into `t/`.
 - **The VMs are disposable.** Every run starts from the same clean snapshot.
   Nothing else lives on them.
 - **OCP reaches them through the `ssh` provider.** The lab tests OCP, not
@@ -133,10 +136,74 @@ workers:
 `qm stop` for an outage, `qm rollback … clean` for a machine that came back
 empty.
 
+## The automated run: `xt/test-lab.t`
+
+`xt/test-lab.t` holds every scenario the lab has to prove, one subtest each.
+It never runs in `make test`; it runs through
+
+```bash
+make test-lab            # in the Docker image, --network host
+```
+
+and is driven entirely by environment variables, so whoever owns the lab (a
+person, or CI on `main`) provides the access and this repository never needs
+to reach the lab host itself. Without `OCP_LAB=1` the whole file skips with one
+line. With `OCP_LAB=1` and a required variable missing, or a mistyped filter,
+it bails out instead of going green by running nothing.
+
+### Environment contract
+
+| Variable | Required | Example | Meaning |
+|---|---|---|---|
+| `OCP_LAB` | opt-in | `1` | Without it nothing runs. |
+| `OCP_LAB_CP_HOSTS` | yes | `10.90.0.11,10.90.0.12,10.90.0.13` | Control-plane addresses, comma or blank separated. Position N is the VM `<prefix>-cpN`. |
+| `OCP_LAB_WORKER_HOSTS` | yes | `10.90.0.21,10.90.0.22,10.90.0.23` | Worker addresses. Position N is the VM `<prefix>-wN`. |
+| `OCP_LAB_API_NAME` | yes | `api.lab.example` | The stable API name; goes into `tls_san` of the first control plane, and every control plane's API certificate must carry it. |
+| `OCP_LAB_SSH_KEY` | yes | `/ci/lab_ed25519` | Private key root on the VMs accepts. Mounted read-only into the container at the same path; must be readable by uid 1000 (the image's `ocp` user). |
+| `OCP_LAB_RESET_CMD` | yes | `ssh pve /root/lab-reset.sh` | Called as `sh -c '<cmd> "$@"' x NAME...` with the VM names a scenario uses; exits 0 once they are back on the clean snapshot and reachable. The test then checks root ssh itself. |
+| `OCP_LAB_STOP_CMD` | optional | `ssh pve /root/lab-stop.sh` | Stops one VM (name as argument). Scenarios that need it skip without it. |
+| `OCP_LAB_START_CMD` | optional | `ssh pve /root/lab-start.sh` | Starts one VM (name as argument). |
+| `OCP_LAB_DIST` | optional | `rke2,k3s` | Only these distributions. Anything but `rke2`/`k3s` is an error. |
+| `OCP_LAB_ONLY` | optional | `rke2-reapply,k3s-1cp-3w` | Only these scenario ids. An unknown id is an error. |
+| `OCP_LAB_KEEP` | optional | `1` | Keep the project directory of a failed scenario and print its path. |
+| `OCP_LAB_VM_PREFIX` | optional | `lab` | Prefix of the VM names handed to the hooks (default `lab` → `lab-cp1`, `lab-w1`). |
+| `OCP_LAB_TIMEOUT` | optional | `1800` | Seconds per apply, destroy or update, and for workers to become Ready (default 1800). |
+| `LAB_DOCKER_ARGS` | optional | `-v $PWD/lab:/lab:ro` | Extra `docker run` arguments, e.g. to mount what the hooks need (their scripts, the credentials to reach Proxmox). The hooks run inside the container. |
+
+No PIN variables: the scenario that needs a PIN generates a random one per run
+and feeds it through `--pins-stdin`. OCP itself never talks to Proxmox — the
+three hooks are the only place the lab's own tooling appears.
+
+### Scenarios
+
+Each starts with the reset hook, a fresh temporary project (`ocp init`, an
+`ocp.yaml` on the `ssh` provider) and `ocp apply`, then checks the result
+through OCP's own commands (`ocp status --json`, `ocp version`, `ocp
+kubeconfig`, `ocp node ls --json`) and over ssh: deployed successfully,
+`ocp.yaml` unchanged by the apply, every node Ready, the API name in every
+control plane's certificate.
+
+| Id | What it proves |
+|---|---|
+| `rke2-1cp-3w` | RKE2, one control plane, three workers |
+| `rke2-3cp-3w` | RKE2 with three control planes joining, tls-san on all three |
+| `k3s-1cp-3w` | K3s, one control plane, three workers |
+| `rke2-reapply` | a second `ocp apply` changes nothing and restarts no service |
+| `rke2-fresh-checkout` | a checkout of only the committed files (no `.ocp/`) runs `ocp version` and `ocp update` (k480) |
+| `rke2-destroy-reapply` | `ocp destroy`, then a clean apply in the same directory |
+| `rke2-stable-endpoint` | skipped until k137 |
+| `rke2-snapshot` / `rke2-restore` | skipped until k483 / k484 |
+| `rke2-upgrade` | skipped until k485 |
+| `rke2-node-rebuild` | skipped until k486 |
+| `k3s-3cp-3w` | skipped until k488 |
+
+Dev-mode projects use the lab key as the bootstrap key, so the VMs only need
+to trust `OCP_LAB_SSH_KEY`; `lab-admin.pub` in "Building it" is that key's
+public half. The fresh-checkout scenario runs in secure mode and pushes the
+keys it generates over ssh first.
+
 ## Not decided yet
 
-- A driver script next to `xt/smoke.sh` that runs the scenarios and reports
-  pass/fail. Until it exists, scenarios are run by hand.
 - Hetzner-only behaviour (server creation, networks, firewalls, robocop
   creating machines) is out of the lab's reach; that stays with the paid smoke
   worker path in `docs/development.md`.

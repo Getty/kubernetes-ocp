@@ -38,7 +38,7 @@ DOCKER_PROVE = docker run --rm -v $(CURDIR):/src:ro -w /src \
 	-e PERL5OPT='-I/src/t/lib -MOCPTest::Watchdog' \
 	--entrypoint prove $(IMAGE):$(TAG)
 
-.PHONY: all build test test-v test-host clean docker-test docker-push docker-release \
+.PHONY: all build test test-v test-host test-lab clean docker-test docker-push docker-release \
         snapshot smoke build-image vendor vendor-list vendor-siblings
 
 all: build
@@ -218,6 +218,36 @@ docker-test: build
 #   make smoke SMOKE_HOST=reuben.cihq [SMOKE_DIST=k3s] [SMOKE_KEEP=1]
 smoke:
 	@xt/smoke.sh
+
+# The live test of the six-VM lab (xt/test-lab.t, docs/test-lab.md, k479): every
+# setup OCP can run against the lab. NEVER part of `make test`. Without OCP_LAB=1
+# it skips whole; with it, the OCP_LAB_* variables (docs/test-lab.md has the
+# list) say where the lab is and how to reset it. They are passed through by
+# name, so only the ones set in the calling environment reach the container.
+#
+#   OCP_LAB=1 OCP_LAB_CP_HOSTS=... make test-lab [TESTS=xt/test-lab.t]
+#
+# Like `make test` it runs the working tree (mounted at /src) on the image's
+# dependencies. Unlike it, the tree is mounted read-only but the container needs
+# the network: --network host lets it reach the lab subnet and use the host's
+# name resolution; LAB_DOCKER_ARGS replaces that (and is where a hook's scripts
+# get mounted: LAB_DOCKER_ARGS="--network host -v $PWD/lab:/lab:ro"). The SSH
+# key OCP_LAB_SSH_KEY is mounted read-only at the same path, so the variable
+# means the same inside; it must be readable by uid 1000, the image's ocp user,
+# like the key of `make smoke`. No watchdog: a scenario takes as long as a
+# cluster takes, OCP_LAB_TIMEOUT bounds each ocp command instead.
+LAB_DOCKER_ARGS ?= --network host
+LAB_TESTS ?= xt/test-lab.t
+LAB_ENV = OCP_LAB OCP_LAB_CP_HOSTS OCP_LAB_WORKER_HOSTS OCP_LAB_API_NAME \
+	OCP_LAB_SSH_KEY OCP_LAB_RESET_CMD OCP_LAB_STOP_CMD OCP_LAB_START_CMD \
+	OCP_LAB_DIST OCP_LAB_ONLY OCP_LAB_KEEP OCP_LAB_VM_PREFIX OCP_LAB_TIMEOUT
+test-lab: build
+	@set --; \
+	 [ -z "$$OCP_LAB_SSH_KEY" ] || set -- -v "$$OCP_LAB_SSH_KEY:$$OCP_LAB_SSH_KEY:ro"; \
+	 docker run --rm $(LAB_DOCKER_ARGS) "$$@" \
+	   -v $(CURDIR):/src:ro -w /src \
+	   $(foreach v,$(LAB_ENV),-e $(v)) \
+	   --entrypoint prove $(IMAGE):$(TAG) -lv $(LAB_TESTS)
 
 # Build the image for this machine's architecture and push it to Docker Hub.
 # Needs the maintainer's explicit go-ahead.
