@@ -4,7 +4,7 @@ package OCPTest::FakeClusterObject;
 use strict;
 use warnings;
 
-use Scalar::Util ();
+use Hash::Util::FieldHash ();
 use OCP::ClusterObject ();
 
 # What OCP::Cmd::Apply::_cluster_object hands back in a test that drives an
@@ -124,13 +124,15 @@ sub adopt_local {
 
 sub legacy_files { shift; return OCP::ClusterObject->legacy_files(@_) }
 
-my %BY_API;    # refaddr of a fake api => its object
+# A field hash follows the api's lifetime: the entry goes when the api is freed,
+# so an api Perl allocates at a freed one's address starts with a new object.
+Hash::Util::FieldHash::fieldhash my %BY_API;    # fake api => its object
 my $SHARED;    # the object of an apply with no api
 
 sub for_api {
     my ($class, $api) = @_;
     return $SHARED unless ref $api;
-    return $BY_API{ Scalar::Util::refaddr($api) } //= $class->new;
+    return $BY_API{$api} //= $class->new;
 }
 
 sub install {
