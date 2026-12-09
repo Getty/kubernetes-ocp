@@ -109,6 +109,23 @@ sub set_component {
     return;
 }
 
+# The control-plane record (k480 step 6): kept as given, 1 for a write, 0 when
+# the same lists were recorded already. record_dies makes it fail on its own,
+# apart from write_dies, so a test of a failed hash write sees no second
+# failure here.
+sub set_control_planes {
+    my ($self, $cps, $sans) = @_;
+    $self->_log(set_control_planes => $cps, $sans);
+    die $self->{record_dies} if $self->{record_dies};
+    my $key = join "\0", (map { ($_->{name}, $_->{address} // '') } @$cps), '|', @$sans;
+    return 0 if defined $self->{control_planes_key} && $self->{control_planes_key} eq $key;
+    @$self{qw(control_planes tls_sans control_planes_key)} = ([ @$cps ], [ @$sans ], $key);
+    return 1;
+}
+
+sub control_planes { $_[0]{control_planes} }
+sub tls_sans       { $_[0]{tls_sans} }
+
 sub ensure_spec {
     my ($self, $config) = @_;
     $self->_log('ensure_spec');

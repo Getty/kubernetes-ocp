@@ -13,7 +13,9 @@ use OCP::Cmd::Apply::Bootstrap ();
 use OCP::Cmd::Apply::CR ();
 use OCP::Cmd::Apply::K8s ();
 use OCP::Cmd::Apply::Workloads ();
+use OCP::ClusterObject ();
 use OCP::Config;
+use OCP::ErrorLine ();
 use OCP::Secrets;
 use OCP::Node;
 use OCP::NodeMeta;
@@ -641,9 +643,45 @@ sub execute {
     }
 
     print "Node '" . $self->name . "' is Ready.\n";
+    $self->_record_control_plane($api, $config //= $self->_config)
+        if $self->role eq 'control-plane';
     $self->_check_node_ip($api);
     $self->_ensure_gpu_stack($api, $config // $self->_config) if $self->gpu;
     return 0;
+}
+
+# A control plane that joined goes into the cluster object's record (k480):
+# status.controlPlanes and the tls-san list robocop hands every control plane
+# it joins (k478) -- the same write `ocp apply` makes, so the record is
+# rebuilt from the cluster, the new control plane's OCPNode among it, never
+# appended to by hand. At the address its OCPNode reports, which OCP::Node
+# folded into its certificate; the first control plane where _cli_reconcile
+# reaches it.
+#
+# The node is Ready whatever happens here: a write that fails is one [WARN] on
+# STDERR with its cause, and the command still ends 0 -- the join succeeded,
+# only its record is missing, and the next `ocp apply` writes it from the
+# same OCPNodes. Returns 1 written, 0 unchanged, nothing on failure.
+sub _cluster_object {
+    my ($self, $api) = @_;
+    return OCP::ClusterObject->new(api => $api);
+}
+
+sub _record_control_plane {
+    my ($self, $api, $config) = @_;
+    my $written = eval {
+        OCP::Cmd::Apply::CR::write_control_plane_record($self->_cluster_object($api), $api, $config,
+            $config->cluster_status(api => $api)->{public_ip});
+    };
+    if (my $err = $@) {
+        print STDERR "  [WARN] Node '".$self->name."' is Ready, but it was not recorded in the cluster object: "
+            . OCP::ErrorLine::cause_line($err)."\n"
+            . "         Until `ocp apply` records it, a control plane robocop joins does not carry its address.\n";
+        return;
+    }
+    print "  [ok] Recorded control plane '".$self->name."' and the tls-san list in the cluster object\n"
+        if $written;
+    return $written;
 }
 
 # Did the node register at the --node_ip it was given (k254)? Asked once it is
@@ -1151,6 +1189,16 @@ C<--no_wait> spelling is kept as an alias.  There is deliberately no
 C<--no-wait>: L<MooX::Options> reads a literal C<no-> as Getopt::Long's
 negation marker before it maps dashes to underscores, so the dashed form
 would ask to negate a C<wait> option that does not exist.
+
+A control plane (C<--role control-plane>) that reached C<Ready> goes into the
+cluster object's record: C<status.controlPlanes> and
+C<status.apiServer.tlsSans>, the tls-san list robocop hands every control
+plane it joins. It is the write C<ocp apply> makes
+(L<OCP::Cmd::Apply::CR/record_control_planes>), rebuilt from the cluster, so
+the new control plane is in it at the address its OCPNode reports.  A record
+that cannot be written is one C<[WARN]> on STDERR with the cause; the exit code
+stays 0, since the node did join, and the next C<ocp apply> writes the record.
+With C<--nowait> nothing joins in this run, and nothing is recorded.
 
 =head1 LABELS AND TAINTS
 

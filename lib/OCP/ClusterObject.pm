@@ -3,6 +3,7 @@ package OCP::ClusterObject;
 
 use Moo;
 use Carp qw(croak);
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use Time::Piece ();
 use OCP;
@@ -231,6 +232,55 @@ sub set_component {
 Records the version C<ocp update> rolled a component out at
 (C<status.release.components>). A record of what was rolled out, not of what
 runs: that is read from the cluster.
+
+=cut
+
+# Both lists in one write: the tls-san list is derived from the addresses, and
+# a reader must never see one without the other. Read first, so an unchanged
+# record is no write -- apply runs this on every reconcile.
+sub set_control_planes {
+    my ($self, $control_planes, $tls_sans) = @_;
+    croak __PACKAGE__.'->set_control_planes: control planes and tls-sans required as lists'
+        unless ref $control_planes eq 'ARRAY' && ref $tls_sans eq 'ARRAY';
+
+    my @cps;
+    for my $cp (@$control_planes) {
+        croak __PACKAGE__.'->set_control_planes: every control plane needs a name'
+            unless ref $cp eq 'HASH' && $self->_value($cp->{name});
+        push @cps, { name => ''.$cp->{name},
+                     ($self->_value($cp->{address}) ? (address => ''.$cp->{address}) : ()) };
+    }
+    my %seen;
+    my @sans = sort grep { $self->_value($_) && !$seen{$_}++ } @$tls_sans;
+
+    my $cluster = $self->read
+        or croak "no $KIND $NAMESPACE/$NAME to record the control planes in (ensure_spec first)";
+    my $have = $cluster->{status} // {};
+    my $have_sans = ref $have->{apiServer} eq 'HASH' ? $have->{apiServer}{tlsSans} : undef;
+
+    my $json = JSON::MaybeXS->new(canonical => 1);
+    return 0 if $json->encode([ $have->{controlPlanes}, $have_sans ]) eq $json->encode([ \@cps, \@sans ]);
+
+    $self->patch_status(apiServer => { tlsSans => \@sans }, controlPlanes => \@cps);
+    return 1;
+}
+
+=method set_control_planes
+
+    my $written = $object->set_control_planes(
+        [ { name => 'police1', address => '10.0.0.1' }, ... ],
+        [ '10.0.0.1', 'api.example' ],
+    );
+
+Records the control planes and the addresses OCP reaches them at
+(C<status.controlPlanes>, in the order given) and the tls-san list a
+control-plane join carries (C<status.apiServer.tlsSans>, sorted, without
+duplicates or empty entries), in one status write. robocop hands that list to
+every control plane it joins (k478). Both lists replace what the object held.
+
+Reads the object first and writes nothing when it already holds exactly
+these: returns 1 for a write, 0 for none. Dies without the object, when the
+read or the write fails, and for a control plane without a name.
 
 =cut
 
@@ -469,6 +519,7 @@ __END__
     my $recorded = $object->hashes->{registry};
     $object->set_hash(registry => $hash);
 
+    $object->set_control_planes(\@cps, \@sans);  # what robocop's joins carry
     $object->stamp_release;                    # at the end of an apply
 
     my $cluster = $object->read

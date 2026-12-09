@@ -97,7 +97,10 @@ cert-manager ready + issuers created (we let it start during Gateway
 CR layer (providers, CP OCPNode) — observational, runs even
 without workers. OCP's CRDs, the C<ocp-system> namespace and the cluster
 object (L<OCP::Cmd::Apply::CR/ensure_cluster_object>) come before the
-registry, the first step that records a hash (k480).
+registry, the first step that records a hash (k480). Right after it the
+control planes and their tls-san list go into the object's status
+(L<OCP::Cmd::Apply::CR/record_control_planes>), and again once police2+
+joined.
 
 =item *
 
@@ -137,6 +140,12 @@ sub deploy {
     # project are an earlier cluster's -- dropped, never adopted (k43).
     print "  [..] Ensuring OCP's CRDs and the cluster object...\n";
     $self->_ensure_cluster_object($api, $config, fresh => 1);
+
+    # The first control plane is up: record it and the tls-san list a
+    # control-plane join carries, the list robocop hands every control plane
+    # it joins (k478). Again below once police2+ joined. A failed write is a
+    # counted warning, never the end of the rollout.
+    OCP::Cmd::Apply::CR::record_control_planes($self, $api, $config, $cp_ip);
 
     # Deploy registry (pull-through cache + local) FIRST after node Ready.
     # MUST succeed: all image pulls go through this.
@@ -289,6 +298,9 @@ sub deploy {
             # complete: counted for the exit code (k226).
             push @{ $self->{_failed_components} },
                 OCP::Cmd::Apply::CR::unready_nodes($self, \@cp_results, 'control plane');
+            # The ones that joined into the record (k480); unchanged, it
+            # writes nothing.
+            OCP::Cmd::Apply::CR::record_control_planes($self, $api, $config, $cp_ip);
         }
     }
 

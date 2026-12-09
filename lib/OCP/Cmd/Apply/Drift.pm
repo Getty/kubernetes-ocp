@@ -38,6 +38,13 @@ condition, with the first deploy's proof
 (L<OCP::Cmd::Apply::CR/check_control_plane_ready>, k417). One not seen
 Ready within 600 s is a failed component. C<--only workers> skips it.
 
+After the node CRs, every run records the control planes and the tls-san
+list a control-plane join carries in the cluster object
+(L<OCP::Cmd::Apply::CR/record_control_planes>, k480): one read, and a write
+only when something changed -- a control plane joined, a C<tls_san:> entry in
+F<ocp.yaml> added or dropped. A record that cannot be written is a counted
+warning, not an unresolved component.
+
 Workers are converged the way the OCPNode layer defines them: the OCPNode is
 the reflection of desired state and goes hand in hand with the k8s Node. A
 worker listed in F<ocp.yaml> that has no OCPNode is created on this path
@@ -545,6 +552,16 @@ sub reconcile_components {
             push @unresolved, 'node CRs';
         };
     }
+
+    # The control planes and the tls-san list a control-plane join carries,
+    # in the cluster object (k480): robocop hands that list to every control
+    # plane it joins (k478). Every run, whatever --only says -- it is one read
+    # and writes only what changed. A failed write is a counted warning
+    # (record_control_planes), not an unresolved component: nothing on the
+    # cluster is wrong, only its record. For the same reason it is no
+    # component in the summary's count, checked or updated.
+    print "  [..] Checking the control-plane record...\n";
+    OCP::Cmd::Apply::CR::record_control_planes($self, $self->_k8s_api, $config, $cp_ip);
 
     # robocop (k173). `robocop.enabled` means robocop runs, so every reconcile
     # makes sure of it -- whether or not a worker is missing, whether or not

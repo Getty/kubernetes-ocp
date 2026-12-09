@@ -30,6 +30,9 @@ use OCP::SSH;
     my $left    = OCP::Cmd::Apply::CR::skip_newer_crd($cmd, $api, $crd_doc);
     OCP::Cmd::Apply::CR::ensure_providers($apply, $api, $config, $secrets);
     OCP::Cmd::Apply::CR::ensure_cp_ocpnode($apply, $api, $cp_info);
+    OCP::Cmd::Apply::CR::record_control_planes($apply, $api, $config, $cp_ip);
+    my ($cps, $sans) = OCP::Cmd::Apply::CR::control_plane_record($api, $config, $cp_ip);
+    OCP::Cmd::Apply::CR::write_control_plane_record($object, $api, $config, $cp_ip);
     my @not_ready = OCP::Cmd::Apply::CR::check_control_plane_ready($apply, $api, $config);
     OCP::Cmd::Apply::CR::ensure_worker_ocpnodes($apply, $api, $config, \@names);
     my @crs     = OCP::Cmd::Apply::CR::worker_ocpnodes($config);
@@ -92,6 +95,20 @@ each (none in a dry run) -- except a F<status.yaml> whose C<nodes:> list
 names a C<providerId>: kept, with a C<[WARN]> on STDERR counted in
 C<{_apply_warnings}>, since a machine of that cluster may still exist and
 the file is its only record. Nothing of it is adopted either way.
+
+C<record_control_planes> records the control planes and the tls-san list a
+control-plane join carries in the cluster object
+(L<OCP::ClusterObject/set_control_planes>; k480, k478: robocop joins a
+control plane with that list). C<control_plane_record> computes both: the
+first control plane at the address the run reaches it at, under
+L<OCP::Config/control_plane_node_name>, then every control-plane OCPNode in
+phase C<Ready> at its C<status.publicIP> (else C<spec.host>), sorted by name;
+the list is L<OCP::Cmd::Apply::Bootstrap/cp_tls_sans> with those addresses
+folded in. Nothing is written when the object holds that already, and an
+C<[ok]> line says which. A record that cannot be written changes nothing
+about the rollout: one C<[WARN]> on STDERR with the cause, counted in
+C<{_apply_warnings}>. C<write_control_plane_record> is the write without the
+messages, for C<ocp node add>.
 
 C<ensure_cp_ocpnode> writes the first control plane's OCPNode with the phase
 its Node has at that moment: C<Ready> when the Node named after the control
@@ -1074,6 +1091,79 @@ sub control_plane_names {
     push @names, map { $config->control_plane_node_name($_) } 1 .. $#{ $config->control_planes }
         if ($config->distribution || 'rke2') eq 'rke2';
     return @names;
+}
+
+# The control planes the cluster has, and the tls-san list a control-plane
+# join carries, as the cluster object records them (k480, k478).
+#
+# The first control plane is $cp_ip, the address this run reaches it at (the
+# bootstrap's, or cluster_status's), under control_plane_node_name(0). Every
+# other one is a control-plane OCPNode in phase Ready -- police2+ from ocp.yaml
+# and whatever `ocp node add --role control-plane` joined -- at the address
+# OCP::Node joined it at and folded into its own certificate (status.publicIP,
+# else spec.host). One not Ready yet is no control plane of the cluster.
+# Sorted by name, so an unchanged cluster gives an unchanged record.
+#
+# The tls-san list is cp_tls_sans, the one rule for it (k446), with those
+# addresses folded in: what a join is handed on the CLI paths, plus the control
+# planes ocp.yaml does not name. Dies when the OCPNode list fails other than
+# with a 404 (no CRD: no other control plane).
+sub control_plane_record {
+    my ($api, $config, $cp_ip) = @_;
+    my $first = $config->control_plane_node_name(0);
+
+    my $list = OCP::Cmd::Apply::K8s::read_or_absent('OCPNodes',
+        sub { $api->list('OCPNode', namespace => 'ocp-system') });
+    my @others;
+    for my $item (@{ $list ? $list->items // [] : [] }) {
+        my $h = ref $item eq 'HASH' ? $item : $api->k8s->object_to_struct($item);
+        my ($meta, $spec, $status) = map { $h->{$_} // {} } qw(metadata spec status);
+        my $name = $meta->{name};
+        next unless defined $name && !ref $name && length $name && $name ne $first;
+        next unless ($spec->{role} // '') eq 'control-plane' && ($status->{phase} // '') eq 'Ready';
+        my ($address) = grep { defined && !ref && length } $status->{publicIP}, $spec->{host};
+        push @others, { name => $name, address => $address } if defined $address;
+    }
+
+    my @cps = ({ name => $first, address => $cp_ip },
+               sort { $a->{name} cmp $b->{name} } @others);
+    return (\@cps, [ OCP::Cmd::Apply::Bootstrap::cp_tls_sans($config, map { $_->{address} } @cps) ]);
+}
+
+# control_plane_record into the cluster object $object. Returns 1 when it
+# wrote, 0 when the object held it already; dies with the cause otherwise --
+# also when no address is known for the first control plane, since a record
+# without it would hand a join a list that misses the one server every
+# cluster has. The callers say it: apply as a counted warning
+# (record_control_planes), `ocp node add` on its own.
+sub write_control_plane_record {
+    my ($object, $api, $config, $cp_ip) = @_;
+    die "no address is known for the first control plane\n"
+        unless defined $cp_ip && !ref $cp_ip && length $cp_ip;
+    return $object->set_control_planes(control_plane_record($api, $config, $cp_ip));
+}
+
+# apply's write of the record: after the first control plane is up on the
+# deploy path (and again after police2+ joined), and on every reconcile. An
+# [ok] line on STDOUT, written or not. A write that fails changes nothing
+# about the rollout -- the cluster is up, only the record is missing -- so it
+# is one [WARN] on STDERR, counted in {_apply_warnings} (WITH WARNINGS, exit
+# code unchanged); the next apply writes it. Returns 1 written, 0 unchanged,
+# undef failed.
+sub record_control_planes {
+    my ($self, $api, $config, $cp_ip) = @_;
+    my $written = eval { write_control_plane_record($self->_cluster_object, $api, $config, $cp_ip) };
+    if (my $err = $@) {
+        print STDERR '  [WARN] The control planes and their tls-san list were not recorded in the cluster object: '
+            . OCP::ErrorLine::cause_line($err)."\n"
+            . "         The cluster is up; only the record is missing. Until an ocp apply writes it,\n"
+            . "         a control plane robocop joins carries no tls-san list but its own address.\n";
+        push @{ $self->{_apply_warnings} }, 'control-plane record' if ref $self;
+        return;
+    }
+    print $written ? "  [ok] Recorded the control planes and their tls-san list in the cluster object\n"
+                   : "  [ok] Control-plane record up to date\n";
+    return $written;
 }
 
 # The reconcile path's judgement of the control planes (k417, the

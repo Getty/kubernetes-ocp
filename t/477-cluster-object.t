@@ -18,6 +18,9 @@
 #   4. set_hash, forget_hash, stamp_release, set_component: what lands where,
 #      the merge-patch semantics the object relies on, and a write without the
 #      object dies
+#   5. set_control_planes: status.controlPlanes and status.apiServer.tlsSans
+#      in one write after a read, and no write when the object holds them
+#      already (k480 step 6)
 #
 # The migration (adopt_local) is t/478-cluster-object-adopt-local.t.
 #
@@ -396,6 +399,73 @@ subtest 'set_component: status.release.components.<component>' => sub {
         like $err, qr/set_component: component and version required/, 'dies for ('.join(', ', map { defined $_ ? "'$_'" : 'undef' } @$bad).')';
     }
     is scalar(@{ $api->{status_writes} }), 1, 'and the bad calls wrote nothing';
+};
+
+#### set_control_planes (k480 step 6): both lists, one write, none when unchanged
+
+my @CPS  = ({ name => 'police1', address => '10.0.0.1' }, { name => 'police2', address => '10.0.0.2' });
+my @SANS = ('10.0.0.2', 'api.example', '10.0.0.1', 'api.example', '');
+
+subtest 'set_control_planes: status.controlPlanes and status.apiServer.tlsSans in one write' => sub {
+    my ($api, $object) = cluster(object => object_with(status => { hashes => { registry => 'abc' } }));
+    is $object->set_control_planes([@CPS], [@SANS]), 1, 'returns 1: written';
+    is scalar(@{ $api->{status_writes} }), 1, 'one status write';
+    is_deeply $api->{status_writes}[0]{status}, {
+        controlPlanes => [ @CPS ],
+        apiServer     => { tlsSans => [ '10.0.0.1', '10.0.0.2', 'api.example' ] },
+        reconciler    => 'cli',
+    }, 'the control planes in the order given, the list sorted, de-duplicated, without empty entries';
+    is_deeply [ map { $_->[0] } @{ $api->{calls} } ], [ 'get', 'patch_status' ], 'read first, then the /status write';
+    is_deeply $api->{object}{status}{hashes}, { registry => 'abc' }, 'the rest of the status stays';
+    is_deeply $api->{applies}, [], 'nothing through the main resource';
+};
+
+subtest 'set_control_planes: the same lists again write nothing' => sub {
+    my ($api, $object) = cluster(object => object_with());
+    $object->set_control_planes([@CPS], [@SANS]);
+    is $object->set_control_planes([ map { +{%$_} } @CPS ], [ reverse @SANS ]), 0, 'returns 0: unchanged';
+    is scalar(@{ $api->{status_writes} }), 1, 'no second write';
+
+    is $object->set_control_planes([ @CPS, { name => 'police3', address => '10.0.0.3' } ], [@SANS]), 1,
+        'a control plane more: written';
+    is $object->set_control_planes([ @CPS, { name => 'police3', address => '10.0.0.3' } ], [ @SANS, 'k8s.example' ]), 1,
+        'a name more in the list: written';
+    is_deeply $api->{object}{status}{apiServer}{tlsSans}, [ '10.0.0.1', '10.0.0.2', 'api.example', 'k8s.example' ],
+        'the stored list is the last one';
+    is $object->set_control_planes([@CPS], [ '10.0.0.1' ]), 1, 'shorter lists: written';
+    is_deeply [ $api->{object}{status}{controlPlanes}, $api->{object}{status}{apiServer}{tlsSans} ],
+        [ [@CPS], ['10.0.0.1'] ], 'and replace the longer ones whole';
+};
+
+subtest 'set_control_planes: a control plane without an address is kept by name' => sub {
+    my ($api, $object) = cluster(object => object_with());
+    $object->set_control_planes([ { name => 'police1', address => '' }, { name => 'police2', address => 7 } ], []);
+    is_deeply $api->{object}{status}{controlPlanes}, [ { name => 'police1' }, { name => 'police2', address => '7' } ],
+        'no empty address sent; a number as a string';
+};
+
+subtest 'set_control_planes: refused input writes nothing' => sub {
+    my ($api, $object) = cluster(object => object_with());
+    for my $bad ([ undef, [] ], [ [], undef ], [ {}, [] ], [ [ { address => '10.0.0.1' } ], [] ], [ [ 'police1' ], [] ]) {
+        my $err = eval { $object->set_control_planes(@$bad); 1 } ? '' : "$@";
+        like $err, qr/set_control_planes: /, 'dies';
+    }
+    is_deeply $api->{calls}, [], 'and asked the API nothing';
+};
+
+subtest 'set_control_planes: no object dies and creates none; a failed read or write dies with its cause' => sub {
+    my ($api, $object) = cluster();
+    like(eval { $object->set_control_planes([@CPS], [@SANS]); 1 } ? '' : "$@",
+        qr/no OCPCluster ocp-system\/cluster to record the control planes in/, 'no object: dies');
+    is_deeply $api->{status_writes}, [], 'nothing written';
+
+    ($api, $object) = cluster(get_fail => "Kubernetes API error (get OCPCluster): 500 InternalError\n");
+    like(eval { $object->set_control_planes([@CPS], [@SANS]); 1 } ? '' : "$@",
+        qr/could not read OCPCluster ocp-system\/cluster: .*500/, 'a failed read dies with it');
+    is_deeply $api->{status_writes}, [], 'and writes nothing blind';
+
+    ($api, $object) = cluster(object => object_with(), patch_fail => "Kubernetes API error (patch_status OCPCluster): 422 Invalid\n");
+    like(eval { $object->set_control_planes([@CPS], [@SANS]); 1 } ? '' : "$@", qr/422 Invalid/, 'a failed write dies with it');
 };
 
 subtest 'a list in a status write replaces the list whole' => sub {

@@ -1,6 +1,14 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp apply` records the control planes and the tls-san list a
+      control-plane join carries in the cluster object (OCPCluster
+      `status.controlPlanes`, `status.apiServer.tlsSans`), after the first
+      control plane is up and on every run, writing only when something
+      changed; `ocp node add --role control-plane` adds the new control plane
+      once it joined; robocop joins later control planes with that list. A
+      record that cannot be written is a warning on STDERR; the rollout and
+      the exit code stay as they were.
     - `OCP::Config` no longer reads or writes `.ocp/status.yaml` or
       `.ocp/deployed.yaml`; the status accessors (`status`, `nodes_status`,
       `set_status`, `save_status`, `save_node_status`, `status_file`,

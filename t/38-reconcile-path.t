@@ -928,6 +928,40 @@ subtest 'k330: a worker matched only by host gets no [ok]' => sub {
     unlike $r->{out}, qr/All \d+ component\(s\) up to date/, 'and no clean summary';
 };
 
+# k480 step 6: every reconcile records the control planes and the tls-san
+# list a control-plane join carries in the cluster object; police1 at the
+# address the run reaches it at. A record that cannot be written is a
+# counted warning and changes nothing about the run's verdict.
+subtest 'k480: the reconcile records the control planes in the cluster object' => sub {
+    my @recorded;
+    {
+        no warnings 'redefine';
+        my $orig = \&OCPTest::FakeClusterObject::set_control_planes;
+        local *OCPTest::FakeClusterObject::set_control_planes = sub { push @recorded, [ @_[1, 2] ]; $orig->(@_) };
+        # The workers have their OCPNodes: a run with nothing to do.
+        my $r = reconcile(yaml => $TWO_SSH_WORKERS, ocpnodes => ['brain', 'pinky']);
+        like $r->{out}, qr/\[\.\.\] Checking the control-plane record\.\.\.\n  \[ok\] Recorded the control planes/,
+            'said on STDOUT';
+        is_deeply $r->{warnings}, [], 'no warning';
+        like $r->{out}, qr/All \d+ component\(s\) up to date/, 'the run is up to date: a record is no component update';
+    }
+    is scalar(@recorded), 1, 'one record write';
+    is_deeply $recorded[0][0], [ { name => 'cortex', address => '10.230.30.155' } ],
+        'police1 under its OCPNode name, at the address ocp.yaml pins';
+    ok( (grep { $_ eq '10.230.30.155' } @{ $recorded[0][1] }), 'and that address in the tls-san list');
+};
+
+subtest 'k480: a record that cannot be written is a counted warning, nothing more' => sub {
+    no warnings 'redefine';
+    local *OCPTest::FakeClusterObject::set_control_planes = sub { die "Kubernetes API error (patch_status OCPCluster): 403 Forbidden\n" };
+    my $r = reconcile(yaml => $TWO_SSH_WORKERS, ocpnodes => ['brain', 'pinky']);
+    like $r->{err}, qr/\[WARN\] The control planes and their tls-san list were not recorded in the cluster object: .*403 Forbidden/,
+        'one [WARN] with the cause';
+    is_deeply $r->{warnings}, [ 'control-plane record' ], 'counted as a warning';
+    is_deeply $r->{failed}, [], 'nothing counted as failed';
+    like $r->{out}, qr/All \d+ component\(s\) up to date/, 'the verdict on the components is unchanged';
+};
+
 subtest 'k26: no workers in ocp.yaml, path unchanged' => sub {
     my $r = reconcile();
 
@@ -937,9 +971,10 @@ subtest 'k26: no workers in ocp.yaml, path unchanged' => sub {
     # the third the Failed control-plane check (k447), the fourth the
     # control-plane Ready check leaving the Failed ones to it (k417), and the
     # fifth the spec drift holding the pinned public_ip against the
-    # control plane's OCPNode (k480).
-    is scalar(grep { $_ eq 'LIST OCPNode' } @{ $r->{reads} }), 5,
-        'OCPNodes are listed for the host-probe warning, the two Failed checks, the Ready check and the spec drift, nothing more';
+    # control plane's OCPNode (k480), the sixth the control-plane record
+    # finding the control planes that joined (k480 step 6).
+    is scalar(grep { $_ eq 'LIST OCPNode' } @{ $r->{reads} }), 6,
+        'OCPNodes are listed for the host-probe warning, the two Failed checks, the Ready check, the spec drift and the control-plane record, nothing more';
     ok !touched($r, '_drive_workers') && !touched($r, '_ensure_robocop')
         && !touched($r, '_wait_robocop_ready'), 'no worker step';
     unlike $r->{out}, qr/worker/i, 'and no worker line in the output';
