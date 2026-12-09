@@ -1,0 +1,40 @@
+---
+class: standard
+completed: 2026-12-09T23:57:51Z
+created: 2026-12-03T04:04:38Z
+id: 478
+priority: medium
+started: 2026-12-09T23:57:51Z
+status: done
+tags:
+- robocop
+- control-plane
+- tls
+- decision
+title: 'Decide: where robocop gets the cluster''s tls-san list for a control-plane
+  join'
+updated: 2026-12-09T23:57:51Z
+---
+
+Split off k446 (2026-12-03). k446 makes `ocp node add NAME --role control-plane` hand its join the same tls-san list as `ocp apply` (cp_tls_sans) when the CLI does the join. Robocop joins control planes too: OCP::Robocop::Controller::_on_node_event has no role filter, and node add only polls when robocop is Ready. Robocop passes pod_cidr (env OCP_POD_CIDR) but no tls_san, so a control plane robocop joins still carries only its own address in its serving cert.
+
+Robocop has no ocp.yaml, so where the list comes from is a design choice (options from the k446 worker):
+(a) Env on the robocop Deployment, like OCP_POD_CIDR, written by OCP::Robocop::Manifest->for_config from cp_tls_sans. Smallest change; static, changes only on the next apply or deploy-robocop and restarts the pod.
+(b) A field on the OCPNodeProvider CR, like spec.gpu / spec.system. Read per reconcile, no restart; but that CR is per provider and the list is per cluster.
+(c) Robocop computes it in-cluster from the control-plane OCPNodes status addresses plus a carried list of the tls_san: names. Live; a second computation beside cp_tls_sans.
+
+Two things the k446 worker saw and did not check:
+- a control plane added by node add is not in ocp.yaml, so cp_tls_sans never names it and the existing control planes certificates do not gain its address, on any path;
+- on a re-apply with robocop already running, robocop might win the lease for an apply-written control-plane join CR and join it without the list.
+
+Related: k137 (multi-CP HA, tls-san and client endpoint). Lanes: robocop, apply (whoever writes the carrier).
+
+Grilling 2026-12-09: resolved by k480 -- robocop reads the tls-san list from the cluster object; never an environment variable.
+
+2026-12-09 22:56 Robocop side implemented under k480 step 6 (uncommitted): robocop reads status.apiServer.tlsSans of the cluster object (OCP::ClusterObject->read) for a control-plane join in OCP::Robocop::Controller::_cluster_tls_san; list -> tls_san; 404/no list -> as before, one STDERR line; other read error -> OCPNode Failed with the cause, no join. Test t/478-robocop-cluster-tls-san.t. Closes once the apply-side writer of status.apiServer.tlsSans lands with it. Open from the card, unchanged: (1) a CP added by node add only reaches others' certs once apply/node add writes it into the list (main agent chose node add appends); (2) lease: a failed read marks the OCPNode Failed before OCP::Node's lease check, the same exposure _load_provider already has if the CLI holds the lease on that CR.
+
+2026-12-09 23:21 Robocop side committed in 138ac9a (join with OCPCluster status.apiServer.tlsSans). Left open: the apply-side writer of the list is still missing.
+
+2026-12-09 23:37 Apply-side writer of status.apiServer.tlsSans and status.controlPlanes implemented under k480 step 6 (uncommitted): ocp apply writes both after police1 is up on the fresh path, again after police2+ joined, and on every reconcile (no write when unchanged); ocp node add --role control-plane rewrites the record after the join, so the new CP's address enters the list robocop hands later joins (open point 1 of this card). List = cp_tls_sans with every Ready control-plane OCPNode address folded in. Test t/487-control-plane-record.t includes the end-to-end claim: the stored list is exactly what Controller::_cluster_tls_san hands a join. Closes with that commit. Open point 2 (lease) unchanged.
+
+2026-12-09 23:57 Done: robocop side in 138ac9a, apply writer in 787e16e (ocp apply, node add record control planes and tls-san list in the cluster object). Full make test green (359 files, 5092 tests).
