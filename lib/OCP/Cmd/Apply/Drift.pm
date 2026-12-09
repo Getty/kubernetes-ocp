@@ -175,7 +175,10 @@ sub reconcile_components {
 
     my $cp_id   = $self->_cp_identity($config);
     my $cp_name = $cp_id->{name};
-    my $cp_ip   = $config->cluster_status->{public_ip} // $cp_id->{host};
+    # api: a Hetzner control plane with no public_ip in ocp.yaml is found at
+    # the kubeconfig's API server address (k480).
+    my $cp_ip   = $config->cluster_status(api => $self->_k8s_api)->{public_ip}
+        // $cp_id->{host};
 
     # --dry-run stops here. Everything below this line writes — see
     # dry_run_report for why that is the whole list and what it costs.
@@ -1086,8 +1089,10 @@ sub run_remedy {
 
     # A host-side probe (OCP::Drift's rex_probe mode) names the machine it
     # drifted on, so the fix runs there. Everything else keeps aiming at the
-    # control plane, as before.
-    my $host = $remedy->{host} // $config->cluster_status->{public_ip};
+    # control plane, as before -- found, with nothing in ocp.yaml, at the
+    # kubeconfig's API server address (k480).
+    my $host = $remedy->{host}
+        // $config->cluster_status(api => $self->_k8s_api)->{public_ip};
     unless ($host) {
         print STDERR "  [!!] No control plane address known, cannot run $remedy->{task}.\n";
         return 0;

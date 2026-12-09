@@ -152,6 +152,9 @@ package FakeApply {
     # with no key in hand is the ordinary no-terminal case (OCP::ClusterKey),
     # which run_remedy turns into a printed decline, not an exception.
     sub cluster_ssh_key { return undef }
+    # The cluster handle the reconcile holds; a local control plane resolves
+    # its own address, so none is needed (k480).
+    sub _k8s_api { return undef }
 }
 
 done_testing;

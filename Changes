@@ -1,6 +1,9 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp apply` (reconcile), `ocp update`, `ocp node add` and `ocp
+      deploy-robocop` find a Hetzner control plane with no `public_ip` in
+      `ocp.yaml` at the kubeconfig's API server address.
     - `ocp status` and `ocp apply`: spec drift compares the control-plane
       address in `ocp.yaml` against what the cluster reports (OCPNode and
       Node addresses), no longer against `.ocp/status.yaml`. An `ocp apply`

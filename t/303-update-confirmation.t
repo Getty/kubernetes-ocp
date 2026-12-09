@@ -124,6 +124,9 @@ sub run_update {
         local *OCP::Rex::run_task = sub { push @tasks, $_[1]; 1 };
         local *OCP::Cmd::Update::_update_via_api = sub { push @tasks, $_[4]; 1 };
         local *OCP::Cmd::Update::_cluster_object = sub { $OBJECT{ $_[1]->file } };
+        # No cluster handle: ocp.yaml pins the control plane, so cluster_status
+        # needs none (k480).
+        local *OCP::Cmd::Update::_k8s_api = sub { undef };
         my @r = eval { $cmd->execute([], []) };
         $rest = defined $a{stdin} ? do { local $/; <STDIN> } : undef;
         @r;

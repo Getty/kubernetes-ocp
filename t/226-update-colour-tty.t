@@ -77,6 +77,9 @@ sub run_update {
         # The cluster object, stamped '0.000' (k480: the stamp lives there).
         my $object = OCPTest::FakeClusterObject->new(release => '0.000');
         local *OCP::Cmd::Update::_cluster_object = sub { $object };
+        # No cluster handle: ocp.yaml pins the control plane, so cluster_status
+        # needs none (k480).
+        local *OCP::Cmd::Update::_k8s_api = sub { undef };
         my $cmd = OCP::Cmd::Update->new(
             command_chain => [ FakeOcp->new(config => project(), verbose => $opt{verbose}) ],
             component     => 'cilium',

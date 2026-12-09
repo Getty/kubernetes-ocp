@@ -120,6 +120,9 @@ sub run_update {
         };
         # cert-manager goes over the cluster API now (k198): no Rex task.
         local *OCP::Cmd::Update::_cluster_object = sub { $OBJECT{ $_[1]->file } };
+        # No cluster handle: ocp.yaml pins the control plane, so cluster_status
+        # needs none (k480).
+        local *OCP::Cmd::Update::_k8s_api = sub { undef };
         local *OCP::Cmd::Update::_update_via_api = sub {
             my ($self, $config, $comp, $version, $task) = @_;
             push @calls, { task => $task, version => $version, api => 1 };

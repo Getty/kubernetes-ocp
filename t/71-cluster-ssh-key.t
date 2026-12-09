@@ -13,6 +13,10 @@ use OCPTest::FakeClusterObject;
 # k480: apply keeps its hashes and release stamp in the cluster object; here
 # an in-memory one (t/480 drives the real one over a fake API).
 my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
+# ocp update's cluster handle, for the whole file: no cluster here, and every
+# fixture pins the control plane in ocp.yaml, so cluster_status needs none
+# (k480).
+{ no warnings 'redefine'; *OCP::Cmd::Update::_k8s_api = sub { undef }; }
 use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Drift;
@@ -1027,6 +1031,8 @@ subtest 'the reconcile remedy reaches the admin key on secure + hetzner' => sub 
     # .ocp/id_ed25519, found nothing, and declined every single time.
     my $config = project(provider => 'hetzner', bootstrap_key => 0);
     my $apply  = OCP::Cmd::Apply->new(command_chain => [ FakeOcp->new ]);
+    # The cluster handle a reconcile holds when it runs a remedy (k480).
+    $apply->{_k8s_api} = bless {}, 'FakeRemedyApi';
 
     my ($out, $err, $calls) = capture(sub {
         with_key_store(sub {
@@ -1044,6 +1050,8 @@ subtest 'the reconcile remedy reaches the admin key on secure + hetzner' => sub 
 subtest 'no terminal: the remedy declines out loud instead of hanging' => sub {
     my $config = project(provider => 'hetzner', bootstrap_key => 0);
     my $apply  = OCP::Cmd::Apply->new(command_chain => [ FakeOcp->new ]);
+    # The cluster handle a reconcile holds when it runs a remedy (k480).
+    $apply->{_k8s_api} = bless {}, 'FakeRemedyApi';
 
     my $ran;
     my ($out, $stderr, $err) = capture_stderr_too(sub {

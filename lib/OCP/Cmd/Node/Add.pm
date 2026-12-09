@@ -371,15 +371,14 @@ sub _cli_reconcile {
         ? eval { OCP::Provider->from_cr($provider_h, k8s => $api) }
         : undef;
 
-    # The control plane's address lives in two places: ocp.yaml (spec) names
-    # what the operator wants, .ocp/status.yaml records what the cluster
-    # actually has. cluster_status reads the latter first and falls back to
-    # the former only when nothing has been recorded -- so a server whose IP
-    # drifted since the last `ocp apply` (or never had an `ocp apply`) is
-    # still reached. Reading control_planes straight, as this used to, gave
-    # back the spec address and SSH'd to a machine that may not exist
-    # (k120, sibling of k98).
-    my $cp_ip = $config->cluster_status->{public_ip};
+    # The control plane's address comes from cluster_status: what ocp.yaml
+    # pins (public_ip, or private_ip under address: private; host; a local
+    # provider's advertised address), else the host of the API server URL in
+    # the kubeconfig this command talks to -- where a Hetzner control plane
+    # with no public_ip pinned is found (k480). Nothing under .ocp/ records
+    # it. One reader for every command, so `ocp node add` reaches the
+    # machine `ocp apply` reaches (k120, sibling of k98).
+    my $cp_ip = $config->cluster_status(api => $api)->{public_ip};
 
     # $key outlives the block on purpose: the failure it explains happens at
     # the bottom of this sub, long after the join token was read.
@@ -792,7 +791,7 @@ sub _preflight_host {
 # message (unresolved_message / rejection_message / "not reachable").
 #
 # Skipped, not failed, when there is nothing to probe with: no control-plane
-# address recorded means _cli_reconcile gets no key either (it reads the join
+# address known means _cli_reconcile gets no key either (it reads the join
 # token off the control plane), and inventing a new error here would turn a
 # state that path tolerates into a refusal. The join then reports as before.
 #
@@ -803,7 +802,7 @@ sub _host_probe_ssh {
     my ($self, $host) = @_;
 
     my $config = $self->_config;
-    return 1 unless $config->cluster_status->{public_ip};
+    return 1 unless $config->cluster_status(api => $self->_k8s)->{public_ip};
 
     my $key   = $self->cluster_ssh_key($config, reason => 'ocp node add');
     my $known = Path::Tiny->tempfile;
@@ -1328,7 +1327,8 @@ looked up) and, unless C<--nowait> is given, the host must answer SSH with the
 key the join will use.  A failure prints the L<OCP::SSH> message on STDERR, exits
 1 and leaves no OCPNode behind.  With C<--nowait> only the name is checked; the
 SSH contact is part of the join that comes later.  The SSH check is skipped when
-the project records no control-plane address, since no key is known then.  With
+no control-plane address is known -- neither in F<ocp.yaml> nor as the API server
+of the project's kubeconfig -- since no key is known then.  With
 Robocop running the OCPNode stays the request, as above: the name may resolve
 only in the cluster, and a failure is the node's C<Failed> status with the
 message.

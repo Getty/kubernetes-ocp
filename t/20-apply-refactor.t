@@ -493,6 +493,9 @@ YAML
 # _run_remedy asks the root command for --verbose, so this instance needs a
 # command chain rather than just an 'ocp' constructor argument.
 my $remedy_apply = OCP::Cmd::Apply->new(command_chain => [ FakeOcp->new ]);
+# The cluster handle a reconcile holds when it runs a remedy; ocp.yaml pins the
+# control plane here, so cluster_status reads nothing of it (k480).
+$remedy_apply->{_k8s_api} = bless {}, 'FakeRemedyApi';
 
 my $CILIUM_DRIFT = {
     component => 'cilium',

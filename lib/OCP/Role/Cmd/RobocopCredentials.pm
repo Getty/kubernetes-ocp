@@ -124,7 +124,7 @@ sub _apply_credentials_secret {
         ? $self->_robocop_admin_approval($config)
         : undef;
 
-    my ($host, $key) = $self->_cp_ssh_access($config, $admin, $opt{host});
+    my ($host, $key) = $self->_cp_ssh_access($config, $admin, $opt{host}, $api);
     my $token = $self->_read_join_token($config, $host, $key->path);
 
     my $creds = $self->_robocop_credentials($config, $host, $token, $level);
@@ -222,7 +222,7 @@ sub _robocop_credentials_state {
         _secret_values($s);
     } or return 'outdated';
 
-    my $host = eval { $self->_cp_host($config, $opt{host}) } or return 'outdated';
+    my $host = eval { $self->_cp_host($config, $opt{host}, $api) } or return 'outdated';
 
     # read_only (the dry run, k349): the key into memory at most, nothing
     # written to .ocp/ -- an unlocked $secrets asks nothing at all.
@@ -258,13 +258,15 @@ sub _secret_values {
 }
 
 # The control-plane address: the one the caller has in hand, else the
-# cluster status. This is the deploy-path STOP asked for in k129: without an
+# cluster status -- with the caller's API handle, so a Hetzner control plane
+# with no public_ip in ocp.yaml is found at the kubeconfig's API server
+# address (k480). This is the deploy-path STOP asked for in k129: without an
 # address the token cannot be read at all and there is nothing to fall back to.
 sub _cp_host {
-    my ($self, $config, $host) = @_;
+    my ($self, $config, $host, $api) = @_;
 
     unless (defined $host && length $host) {
-        my $status = $config->cluster_status;
+        my $status = $config->cluster_status(api => $api);
         $host = $status->{public_ip} // $status->{host};
     }
     die "ERROR: No control-plane address is known for this cluster.\n"
@@ -283,9 +285,9 @@ sub _cp_host {
 # admin key (secure mode -- prompts PIN2) or the bootstrap key (dev mode -- no
 # prompt). Same key OCP::Cmd::Apply::CR uses.
 sub _cp_ssh_access {
-    my ($self, $config, $admin, $host) = @_;
+    my ($self, $config, $admin, $host, $api) = @_;
 
-    $host = $self->_cp_host($config, $host);
+    $host = $self->_cp_host($config, $host, $api);
 
     my $key = $self->cluster_ssh_key($config,
         reason => 'robocop credentials',

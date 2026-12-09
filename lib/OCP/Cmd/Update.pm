@@ -468,7 +468,10 @@ sub _recorded_release {
 sub _update_via_rex {
     my ($self, $config, $component, $version, $task) = @_;
 
-    my $cp_status = $config->cluster_status;
+    # The API handle the stamp read built: a Hetzner control plane with no
+    # public_ip in ocp.yaml is found at the kubeconfig's API server address
+    # (k480).
+    my $cp_status = $config->cluster_status(api => $self->_k8s_api($config));
     my $host = $cp_status->{public_ip} or die "No control plane IP found\n";
 
     # --verbose shows the task's log, as it does for `ocp apply`: a task that

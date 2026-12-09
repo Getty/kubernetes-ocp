@@ -290,6 +290,9 @@ sub run_update {
         local *OCP::Cmd::Update::_update_via_api = sub { push @tasks, $_[4]; return 1 };
         my $object = OCPTest::FakeClusterObject->new(release => $OCP::VERSION);
         local *OCP::Cmd::Update::_cluster_object = sub { $object };
+        # No cluster handle: ocp.yaml pins the control plane, so cluster_status
+        # needs none (k480).
+        local *OCP::Cmd::Update::_k8s_api = sub { undef };
         my $cmd = OCP::Cmd::Update->new(
             command_chain => [ FakeOcp->new(config => $dir->child('ocp.yaml')->stringify) ],
             force => 1, %opt,
