@@ -1,0 +1,29 @@
+---
+class: standard
+created: 2026-12-09T17:37:21Z
+id: 491
+priority: medium
+status: backlog
+tags:
+- architecture
+- state
+title: 'OCP as a base: let a derived OCP define its own stack from Perl'
+updated: 2026-12-09T17:37:21Z
+---
+
+Maintainer idea 2026-12-09, not a decision to build yet: what OCP has in common should be closer to a configuration, so that someone can instantiate their OWN OCP -- e.g. with other versions of Cilium and the rest -- through the Perl modules. Expected to be a small change, not a rebuild; everything must come into play through the Perl modules.
+
+This does not reopen the fixed stack (ADR 0032): the official OCP stays one tested set with no version overrides in ocp.yaml. A derived OCP is someone else's image with their own set, and their own matrix to test.
+
+WHAT IS THERE (main agent, a grep, not a reading of the modules):
+- the pins are one package table, our VERSIONS in lib/OCP/Versions.pm:9, with the Cilium stations at :91; 53 references in 21 files, all through OCP::Versions class methods -- one seam, but the class name is written at every call site.
+- the share directory already has one resolver with an override (OCP_SHARE_DIR, lib/OCP/Share.pm:73-77).
+- the Rexfile gets its versions from the Perl side (OCP_CILIUM_VERSION, OCP_GATEWAY_API_VERSION, ...), so a different table flows through.
+NOT LOOKED AT: whether the component list and its order in apply are data or code; what else is hard-wired to the official set (image name, hashes, stations, breaking_changes).
+
+PLAN
+1. Read-only survey by the state lane: every place the official stack is wired in, sorted into already replaceable / one indirection away / really code.
+2. From that, the smallest supported way for a derived distribution to supply its table and share directory from a Perl module (not by assigning to the package table from outside), and a name for the derived release so the stamp in the cluster object (k480) and the release check (k487) can tell two distributions apart.
+3. Maintainer decides whether to build it.
+
+Related: the helpers a derived tool would want on their own (server-side apply with hash convergence, the lease, the two-PIN files) are candidates for their own distributions when a clean boundary appears while building k480 and k481 -- no extraction now.
