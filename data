@@ -1,0 +1,18 @@
+---
+class: standard
+created: 2026-12-09T17:05:41Z
+id: 488
+priority: low
+status: backlog
+tags:
+- infra
+- state
+title: K3s with several control planes
+updated: 2026-12-09T17:37:12Z
+---
+
+Decided in the product grilling of 2026-12-09.
+
+Planned, not now. Technically K3s can do it like RKE2 (embedded etcd); the refusal in lib/OCP/Node.pm:1063-1072 is the k8 scope decision of 2026-09-01, which meant not now, not never. Needs a k3s server-join task and a lab run (k479). Until then README and ADR 0012 say: K3s one control plane, RKE2 several.
+
+2026-12-09: needs k490 (K3s on etcd) first.
