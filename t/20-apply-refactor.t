@@ -190,13 +190,14 @@ subtest '_ensure_crds writes CRDs from share/robocop/crds/' => sub {
     # IO::K8s cannot inflate, and a partial inflate would write the CRD back
     # without its defaults.
     my @ensured = grep { $_->[0] eq 'patch' } @{$api->{calls}};
-    ok scalar(@ensured) >= 2, 'at least 2 CRDs applied (OCPNode + OCPNodeProvider)';
+    ok scalar(@ensured) >= 3, 'at least 3 CRDs applied (OCPCluster + OCPNode + OCPNodeProvider)';
     is scalar(grep { $_->[0] eq 'ensure' } @{$api->{calls}}), 0,
         'no CRD is round-tripped through the typed ensure() path';
     my @kinds = map { $_->[1] } @ensured;
-    is_deeply [sort @kinds], [sort ('CustomResourceDefinition', 'CustomResourceDefinition')],
-        'both resources are CRDs';
+    is_deeply [sort @kinds], [ ('CustomResourceDefinition') x 3 ],
+        'all three resources are CRDs';
     my @names = map { $_->[2] } @ensured;
+    ok scalar(grep { $_ eq 'ocpclusters.ocp.internal' }      @names), 'OCPCluster CRD ensured (k480)';
     ok scalar(grep { $_ eq 'ocpnodes.ocp.internal' }         @names), 'OCPNode CRD ensured';
     ok scalar(grep { $_ eq 'ocpnodeproviders.ocp.internal' } @names), 'OCPNodeProvider CRD ensured';
 };

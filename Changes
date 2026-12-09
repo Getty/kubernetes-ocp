@@ -1,6 +1,12 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - New CRD OCPCluster (`ocpclusters.ocp.internal`): one object named
+      `cluster` in `ocp-system` is meant to hold the rolled-out release, the
+      component hashes, the control-plane addresses and the tls-san list.
+      `ocp apply` installs the CRD and robocop may read it; nothing writes
+      the object yet, and `ocp status` on an existing cluster reports the
+      CRD as missing until the next `ocp apply`.
     - Requires IO::K8s 1.113, Kubernetes::REST 1.113, MooX::Cmd 1.001,
       Net::Async::Kubernetes 0.013, Rex::GPU 0.006 and Rex::LibSSH 0.007.
     - `ocp node add NAME --role control-plane` joins the control plane with

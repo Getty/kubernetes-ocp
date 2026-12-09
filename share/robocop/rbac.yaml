@@ -40,6 +40,18 @@ rules:
   - update
   - patch
 
+# The cluster object (k480): read only. The ocp CLI is its one writer;
+# robocop reads the cluster-wide facts it has no ocp.yaml for, and gets no
+# write verb and no ocpclusters/status.
+- apiGroups:
+  - ocp.internal
+  resources:
+  - ocpclusters
+  verbs:
+  - get
+  - list
+  - watch
+
 # Core Kubernetes Nodes.
 #
 # The verbs follow OCP::Node one for one: get (_wait_ready, _verify), patch

@@ -49,6 +49,7 @@ no warnings 'once';
 
 my $NODE_CRD = 'ocpnodes.ocp.internal';
 my $PROV_CRD = 'ocpnodeproviders.ocp.internal';
+my $CLUSTER_CRD = 'ocpclusters.ocp.internal';   # k480: shipped like the other two
 
 my %SHIPPED = map { $_->{metadata}{name} => $_ }
     grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'CustomResourceDefinition' }
@@ -282,7 +283,7 @@ subtest 'absent (a 404): a missing entry, ocp apply installs it' => sub {
     is_deeply $warn, [], 'a 404 is an answer: nothing carped';
 
     my ($w2, @none) = ocp_crd_entries(FakeApi->new);
-    is scalar(grep { $_->{kind} eq 'missing' } @none), 2, 'a cluster without either: two missing entries';
+    is scalar(grep { $_->{kind} eq 'missing' } @none), 3, 'a cluster without any: three missing entries (OCPNode, OCPNodeProvider, OCPCluster)';
 };
 
 for my $case (
@@ -457,10 +458,10 @@ subtest 'ensure_crds: an older or absent CRD is applied' => sub {
     my $r = ensure_crds($api);
     is $r->{died}, '', 'no death';
     is_deeply [ sort @{ $api->{writes} } ],
-        [ "PATCH CustomResourceDefinition/$PROV_CRD", "PATCH CustomResourceDefinition/$NODE_CRD" ],
-        'both CRDs applied';
+        [ map { "PATCH CustomResourceDefinition/$_" } sort $CLUSTER_CRD, $PROV_CRD, $NODE_CRD ],
+        'all three CRDs applied (the one that is as shipped too)';
     like $r->{out}, qr/\[ok\] ensured CustomResourceDefinition\/\Q$NODE_CRD\E/, 'said';
-    is_deeply [ sort @{ $api->{reads} } ], [ sort $NODE_CRD, $PROV_CRD ],
+    is_deeply [ sort @{ $api->{reads} } ], [ sort $CLUSTER_CRD, $NODE_CRD, $PROV_CRD ],
         'each read once before its apply';
 };
 
@@ -468,8 +469,9 @@ subtest 'ensure_crds: a newer CRD is left as it is, not "fixed"' => sub {
     my $api = FakeApi->new(crds => cluster($NODE_CRD => $NEWER_NODE));
     my $r = ensure_crds($api);
     is $r->{died}, '', 'no death';
-    is_deeply $api->{writes}, [ "PATCH CustomResourceDefinition/$PROV_CRD" ],
-        'only the provider CRD is applied; the newer OCPNode CRD is not written over';
+    is_deeply [ sort @{ $api->{writes} } ],
+        [ map { "PATCH CustomResourceDefinition/$_" } sort $CLUSTER_CRD, $PROV_CRD ],
+        'only the other two CRDs are applied; the newer OCPNode CRD is not written over';
     like $r->{out}, qr/^  \[skip\] CustomResourceDefinition\/\Q$NODE_CRD\E is newer than this ocp \(it declares spec\.zone, status\.drainedAt\); left as it is$/m,
         'said on STDOUT, with the fields';
 };

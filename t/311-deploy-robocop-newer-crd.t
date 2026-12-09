@@ -38,6 +38,7 @@ use OCP::Config;
 
 my $NODE_CRD = 'ocpnodes.ocp.internal';
 my $PROV_CRD = 'ocpnodeproviders.ocp.internal';
+my $CLUSTER_CRD = 'ocpclusters.ocp.internal';   # k480: shipped like the other two
 
 my %SHIPPED = map { $_->{metadata}{name} => $_ }
     grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'CustomResourceDefinition' }
@@ -196,7 +197,7 @@ my $NEWER_SKIP = "  [skip] CustomResourceDefinition/$NODE_CRD is newer than this
 #### the premise
 
 subtest 'premise: both CRDs are shipped, the newer one declares two fields more' => sub {
-    ok exists $SHIPPED{$_}, "$_ is shipped" for $NODE_CRD, $PROV_CRD;
+    ok exists $SHIPPED{$_}, "$_ is shipped" for $NODE_CRD, $PROV_CRD, $CLUSTER_CRD;
     ok !v1_props($SHIPPED{$NODE_CRD}, 'spec')->{zone}, 'shipped: no spec.zone';
     ok !v1_props($OLD_NODE, $_)->{nodeIP}, "old: no $_.nodeIP" for qw(spec status);
 };
@@ -207,9 +208,9 @@ subtest 'k311: deploy-robocop leaves a newer CRD as it is' => sub {
     my $api = FakeApi->new(crds => cluster($NODE_CRD => $NEWER_NODE));
     my $r = deploy($api);
     is $r->{died}, '', 'no death';
-    is_deeply [ grep { /^CustomResourceDefinition\// } @{ $api->written } ],
-        [ "CustomResourceDefinition/$PROV_CRD" ],
-        'only the provider CRD is written; the newer OCPNode CRD is not written over';
+    is_deeply [ sort grep { /^CustomResourceDefinition\// } @{ $api->written } ],
+        [ map { "CustomResourceDefinition/$_" } sort $CLUSTER_CRD, $PROV_CRD ],
+        'only the other two CRDs are written; the newer OCPNode CRD is not written over';
     like $r->{out}, qr/^\Q$NEWER_SKIP\E$/m, 'said on STDOUT, with the fields';
     unlike $r->{out}, qr/\[ok\] ensured CustomResourceDefinition\/\Q$NODE_CRD\E/, 'not claimed as ensured';
     ok scalar(grep { $_ eq 'Deployment/robocop' } @{ $api->written }),
@@ -243,7 +244,7 @@ subtest 'both writers ask OCP::Cmd::Apply::CR::skip_newer_crd, and do what it sa
         my $r = $run->($api);
         is $r->{died}, '', "$who ran";
         is_deeply [ sort grep { /^CustomResourceDefinition\// } @asked ],
-            [ "CustomResourceDefinition/$PROV_CRD", "CustomResourceDefinition/$NODE_CRD" ],
+            [ map { "CustomResourceDefinition/$_" } sort $CLUSTER_CRD, $PROV_CRD, $NODE_CRD ],
             "$who asked it about each CRD";
         is_deeply [ grep { /\Q$NODE_CRD\E/ } @{ $api->written } ], [], "$who leaves the one it was told to";
         ok scalar(grep { $_ eq "CustomResourceDefinition/$PROV_CRD" } @{ $api->written }),
@@ -259,12 +260,12 @@ subtest 'an older CRD is updated, an absent one installed' => sub {
     is $r->{died}, '', 'no death';
     my %crd = map { $_->[1] => $_->[2] } grep { $_->[1] =~ /^CustomResourceDefinition\// } @{ $api->{writes} };
     is_deeply [ sort keys %crd ],
-        [ "CustomResourceDefinition/$PROV_CRD", "CustomResourceDefinition/$NODE_CRD" ], 'both CRDs written';
+        [ map { "CustomResourceDefinition/$_" } sort $CLUSTER_CRD, $PROV_CRD, $NODE_CRD ], 'all three CRDs written';
     is_deeply $crd{"CustomResourceDefinition/$NODE_CRD"}, $SHIPPED{$NODE_CRD},
         "the older one with this ocp's schema";
     like $r->{out}, qr/\[ok\] ensured CustomResourceDefinition\/\Q$NODE_CRD\E/, 'said';
     unlike $r->{out}, qr/\[skip\]/, 'nothing skipped';
-    is_deeply [ sort @{ $api->{reads} } ], [ sort $NODE_CRD, $PROV_CRD ],
+    is_deeply [ sort @{ $api->{reads} } ], [ sort $CLUSTER_CRD, $NODE_CRD, $PROV_CRD ],
         'each CRD read once before it is written';
 };
 
@@ -272,7 +273,7 @@ subtest 'the same CRDs: written as before' => sub {
     my $api = FakeApi->new(crds => cluster());
     my $r = deploy($api);
     is $r->{died}, '', 'no death';
-    is scalar(grep { /^CustomResourceDefinition\// } @{ $api->written }), 2, 'both CRDs written';
+    is scalar(grep { /^CustomResourceDefinition\// } @{ $api->written }), 3, 'all three CRDs written';
     unlike $r->{out}, qr/\[skip\]/, 'nothing skipped';
 };
 

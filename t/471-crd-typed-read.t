@@ -7,8 +7,8 @@
 # Kubernetes::REST's private _request and decode_json. Both read it now
 # through OCP::Drift::cluster_crd: a typed get, made plain with
 # object_to_struct. The drift check compares what the writers are about to
-# write, so what it compares must not move. The claims, for each of the four
-# CRDs OCP ships (share/robocop/crds, share/gpu-operator/crds), as an
+# write, so what it compares must not move. The claims, for each of the five
+# CRDs OCP ships (OCPCluster joined in k480; share/robocop/crds, share/gpu-operator/crds), as an
 # apiserver hands them back (what it adds on its own included), through a
 # real Kubernetes::REST client over a canned transport:
 #
@@ -58,9 +58,9 @@ my %SHIPPED = map { $_->{metadata}{name} => $_ }
     sort(path('share/gpu-operator/crds')->children(qr/\.ya?ml\z/));
 
 is_deeply [ sort keys %SHIPPED ],
-    [ sort 'ocpnodes.ocp.internal', 'ocpnodeproviders.ocp.internal',
+    [ sort 'ocpclusters.ocp.internal', 'ocpnodes.ocp.internal', 'ocpnodeproviders.ocp.internal',
       'clusterpolicies.nvidia.com', 'nvidiadrivers.nvidia.com' ],
-    'the four CRDs OCP ships';
+    'the five CRDs OCP ships (OCPCluster since k480)';
 
 # As the apiserver hands a CRD back: JSON, with what it adds on its own.
 sub stored {

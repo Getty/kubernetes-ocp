@@ -1,0 +1,157 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: ocpclusters.ocp.internal
+spec:
+  group: ocp.internal
+  names:
+    kind: OCPCluster
+    listKind: OCPClusterList
+    plural: ocpclusters
+    singular: ocpcluster
+  scope: Namespaced
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        required:
+        - spec
+        # One object per cluster, named `cluster` (k480): every reader gets
+        # it by that name, and a second object would be a second answer to
+        # "what did this cluster become". metadata.name is one of the few
+        # metadata fields a rule at the root of a resource may read, without
+        # the schema declaring metadata.
+        x-kubernetes-validations:
+        - rule: "self.metadata.name == 'cluster'"
+          message: "there is one OCPCluster per cluster and it is named 'cluster'"
+        properties:
+          # What `ocp apply` / `ocp update` set out to roll out, written by
+          # the ocp CLI only (server-side apply). Nobody edits it by hand:
+          # the next run writes it over from ocp.yaml and the release this
+          # ocp carries.
+          spec:
+            type: object
+            properties:
+              clusterName:
+                type: string
+                description: "Name of the OCP cluster (the `name:` from ocp.yaml)"
+
+              release:
+                type: object
+                description: >-
+                  The OCP release this cluster is being brought to. A gap
+                  between it and status.release is an apply or update that
+                  did not finish.
+                properties:
+                  ocpVersion:
+                    type: string
+                    description: "OCP version whose component manifest is being rolled out"
+                  pins:
+                    type: object
+                    additionalProperties:
+                      type: string
+                    description: "Component pins of that release, component name to version"
+
+              tlsSans:
+                type: array
+                items:
+                  type: string
+                description: >-
+                  The additional names and addresses ocp.yaml asks the API
+                  server certificate to carry (tls_san). The list the control
+                  planes actually get is status.apiServer.tlsSans.
+
+          # What the cluster became, written by the ocp CLI only, through the
+          # status subresource. robocop reads it (get, list, watch in
+          # rbac.yaml) and writes nothing here: it has no ocp.yaml, and this
+          # is its channel for cluster-wide facts (k478).
+          status:
+            type: object
+            properties:
+              release:
+                type: object
+                description: "The OCP release rolled out"
+                properties:
+                  ocpVersion:
+                    type: string
+                    description: "OCP version the last finished apply or update rolled out; what `ocp update` starts from"
+                  components:
+                    type: object
+                    additionalProperties:
+                      type: string
+                    description: >-
+                      Component versions as OCP rolled them out, component
+                      name to version. Not the versions running now: those
+                      are read live, and the difference is what `ocp update`
+                      has to do.
+
+              hashes:
+                type: object
+                additionalProperties:
+                  type: string
+                description: >-
+                  What `ocp apply` last rolled out per component, component
+                  name to the hash of its manifest (a version for some). The
+                  gate by which apply skips a component that has not changed.
+
+              apiServer:
+                type: object
+                properties:
+                  tlsSans:
+                    type: array
+                    items:
+                      type: string
+                    description: >-
+                      The tls-san list every control plane is installed with:
+                      spec.tlsSans plus the control planes' addresses, which
+                      exist only once the machines do. A control plane that
+                      joins later gets this list.
+
+              controlPlanes:
+                type: array
+                description: "The control planes and the addresses they are reached at"
+                items:
+                  type: object
+                  required:
+                  - name
+                  properties:
+                    name:
+                      type: string
+                      description: "Node name, e.g. police1"
+                    address:
+                      type: string
+                      description: "Address of the control plane as OCP reaches it"
+
+              # A plain string, unlike OCPNode's status.reconciler: the ocp
+              # CLI is the only writer here, and a pattern that falls behind
+              # the id a writer sends turns every status write into a 422
+              # (k232).
+              reconciler:
+                type: string
+                description: "Which reconciler last wrote this status: cli"
+
+              lastApplyTime:
+                type: string
+                format: date-time
+                description: "When the status was last written by an apply or update"
+
+    additionalPrinterColumns:
+    - name: Cluster
+      type: string
+      jsonPath: .spec.clusterName
+    - name: OCP
+      type: string
+      jsonPath: .status.release.ocpVersion
+    - name: Last Apply
+      type: date
+      jsonPath: .status.lastApplyTime
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+
+    subresources:
+      status: {}
