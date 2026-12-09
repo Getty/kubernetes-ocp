@@ -107,6 +107,9 @@ concerns deliberately never move into `t/` — everything in `t/` is
 network-free and cluster-free, running against inline mock packages
 (`FakeK8s`, `FakeProvider`, `FakeRex`) and `File::Temp` fixtures.
 
+For multi-node runs there is a plan, not yet built: a six-VM Proxmox lab,
+described in [test-lab.md](test-lab.md).
+
 ### What smoke covers
 
 | Always | |
