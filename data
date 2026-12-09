@@ -1,0 +1,31 @@
+---
+class: standard
+completed: 2026-12-09T18:01:16Z
+created: 2026-12-09T17:05:51Z
+id: 489
+priority: high
+started: 2026-12-09T18:01:16Z
+status: done
+tags:
+- docs
+- adr
+title: 'Docs and ADRs follow the grilling: scope sentence, K3s, Helm, WireGuard, token,
+  pins'
+updated: 2026-12-09T18:01:16Z
+---
+
+Decided in the product grilling of 2026-12-09.
+
+ADR 0001: robocop no longer auto-enabled (pointer to the robocop card; the ADR is amended when that lands, a note now).
+ADR 0004: no pins written back to ocp.yaml -- nothing in lib/ does it; status moves to the cluster object (note now, amended with that card).
+ADR 0010: WireGuard and Hubble out of the reasons -- neither is enabled anywhere. Pod traffic between nodes is unencrypted; who needs it sets it through cilium.helm_values, untested by OCP.
+ADR 0011: Cilium is the one forced Helm exception (share/Rexfile runs it as a Helm release). Helm stays off every other path.
+ADR 0012: K3s is the real alternative for the small setup with ONE control plane; several are RKE2; K3s HA is not built yet.
+ADR 0002: the provider type also allows local (share/robocop/crds/ocpnodeprovider.yaml:32-35).
+README: no prior knowledge is a statement about INSTALLING, not operating; the K3s line; the WireGuard sentence; with robocop the provider token is a Secret in the cluster, so one Hetzner project per cluster; equals wording.
+Skills ocp-core / ocp-cilium: the same corrections (pins write-back, WireGuard/Hubble).
+New ADRs for decisions that had none: the operator (Leitstand) model, Kubernetes upgrades, no CPAN.
+
+DONE: no sentence in README, docs/ or docs/adr/ that the code contradicts on these points.
+
+2026-12-09 18:00 Committed as 6534717
