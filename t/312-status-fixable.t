@@ -186,6 +186,9 @@ sub run_status {
     local *OCP::Kubernetes::new         = sub { Local::FakeK8s->new };
     local *OCP::Drift::detect           = sub { entries(@$names) };
     local *OCP::Cmd::Status::rex_prober = sub { undef };
+    # k480: the OCP release line reads the cluster object; not this test's claim
+    # (t/482 holds it).
+    local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
     return capture { $cmd->execute([], []) };
 }
 

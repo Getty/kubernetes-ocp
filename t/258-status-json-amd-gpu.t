@@ -160,6 +160,9 @@ sub run_status {
         local *OCP::Kubernetes::new         = sub { $k8s };
         local *OCP::Drift::detect           = sub { [] };
         local *OCP::Cmd::Status::rex_prober = sub { undef };
+        # k480: the OCP release line reads the cluster object; not this test's claim
+        # (t/482 holds it).
+        local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
         local *STDOUT = $o;
         local *STDERR = $e;
         $rc = $cmd->execute([], []);
@@ -206,6 +209,8 @@ sub ds {
             { gpu => 1, gpu_capacity => 1, internal_ip => '10.230.30.52', name => 'otho',
               ready => $true, roles => 'control-plane', version => 'v1.36.4+rke2r1' },
         ],
+        # k480: the OCP release the cluster object records (t/482).
+        ocp_release => { state => 'recorded', version => '0.001' },
         spec => {
             control_planes => { count => 1, provider => 'ssh', server_type => undef },
             distribution   => 'rke2',
@@ -215,7 +220,7 @@ sub ds {
             version        => 'v1.36.4+rke2r1',
             workers        => [],
         },
-    }), 'no AMD node: the pre-k258 object (plus k270\'s gpu_capacity, k359\'s spec.gpu) to the byte, no amd_gpu key';
+    }), 'no AMD node: the pre-k258 object (plus k270\'s gpu_capacity, k359\'s spec.gpu, k480\'s ocp_release) to the byte, no amd_gpu key';
     is $rc, 0, 'no AMD node: exit 0';
     is $err, '', 'no AMD node: nothing on STDERR';
     is_deeply [ grep { !/^list Node$/ } @{ $api->calls } ], [],

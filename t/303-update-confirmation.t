@@ -13,6 +13,9 @@ use OCP::Config;
 use OCP::Rex;
 use OCP::Versions;
 
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+
 #
 # k303: when the version manifest lists manual steps, `ocp update` asked
 # "Manual steps required. Continue? [y/N]: " on STDOUT and read <STDIN>
@@ -47,8 +50,11 @@ my %PINS    = %{ OCP::Versions->get_versions($CURRENT)->{components} };
     sub config  { $_[0]{config} }
 }
 
-# A deployed dev-mode project stamped '0.000', with the bootstrap key dev mode
-# reaches the control plane with.
+# Each project's cluster object (k480): the stamp lives in the cluster.
+my %OBJECT;
+
+# A deployed dev-mode project whose cluster object is stamped '0.000', with
+# the bootstrap key dev mode reaches the control plane with.
 sub project {
     my $dir = path(tempdir(CLEANUP => 1));
     $dir->child('.ocp')->mkpath;
@@ -60,14 +66,9 @@ control_planes:
 YAML
     $dir->child('kubeconfig.yaml')->spew_utf8("encrypted-placeholder\n");
     $dir->child('.ocp', 'id_ed25519')->spew_utf8("-----BEGIN OPENSSH PRIVATE KEY-----\nBOOT\n");
-    $dir->child('.ocp', 'status.yaml')->spew_utf8(<<'YAML');
-ocpVersion: '0.000'
-nodes:
-  - name: police1
-    provider: hetzner
-    public_ip: 1.2.3.4
-YAML
-    return $dir->child('ocp.yaml')->stringify;
+    my $file = $dir->child('ocp.yaml')->stringify;
+    $OBJECT{$file} = OCPTest::FakeClusterObject->new(release => '0.000');
+    return $file;
 }
 
 my $STEP = 'Drain the GPU nodes before the update.';
@@ -122,6 +123,7 @@ sub run_update {
         local *OCP::Rex::new      = sub { my ($c, %r) = @_; bless {%r}, $c };
         local *OCP::Rex::run_task = sub { push @tasks, $_[1]; 1 };
         local *OCP::Cmd::Update::_update_via_api = sub { push @tasks, $_[4]; 1 };
+        local *OCP::Cmd::Update::_cluster_object = sub { $OBJECT{ $_[1]->file } };
         my @r = eval { $cmd->execute([], []) };
         $rest = defined $a{stdin} ? do { local $/; <STDIN> } : undef;
         @r;
@@ -130,7 +132,7 @@ sub run_update {
              rest => $rest, tasks => \@tasks, warnings => \@warnings };
 }
 
-sub stamped { OCP::Config->new(file => $_[0])->status->{ocpVersion} }
+sub stamped { $OBJECT{ $_[0] }->release }
 
 # Nothing ran and the cluster keeps its old stamp.
 sub unchanged {

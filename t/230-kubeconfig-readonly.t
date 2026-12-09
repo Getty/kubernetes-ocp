@@ -105,7 +105,10 @@ sub run {
     is_deeply [map { @{$_->{verbs}} } @{$role->{rules}}], [qw(get list watch get list watch)], 'verbs are read-only';
     is_deeply $role->{rules}[0]{resources}, ['nodes'], 'nodes';
     is_deeply $role->{rules}[1]{apiGroups}, ['ocp.internal'], 'ocp.internal';
-    is_deeply $role->{rules}[1]{resources}, [qw(ocpnodes ocpnodeproviders)], 'OCP CRDs';
+    # k480: the cluster object too, so a read-only kubeconfig can run ocp
+    # version and ocp status; read only, no subresource such as ocpclusters/status.
+    is_deeply $role->{rules}[1]{resources}, [qw(ocpclusters ocpnodes ocpnodeproviders)], 'OCP CRDs, the OCPCluster among them';
+    is_deeply [grep { m{/} } map { @{$_->{resources}} } @{$role->{rules}}], [], 'no subresource, no /status write';
     is $o->{'ClusterRoleBinding/ocp-readonly-leitstand'}{roleRef}{name}, 'ocp-readonly', 'binding to ocp-readonly';
 
     my $s = $o->{'Secret/ocp-readonly-leitstand-token'};

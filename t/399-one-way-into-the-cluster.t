@@ -310,6 +310,8 @@ my @closed_port = (
     [ 'deploy-image',    '--image', 'ghcr.io/k399/robocop:1' ],
     [ 'deploy-robocop' ],
     [ 'kubeconfig',      '--readonly' ],
+    # k480: the release is read from the cluster object, not .ocp/status.yaml.
+    [ 'version' ],
 );
 
 for my $row (@closed_port) {

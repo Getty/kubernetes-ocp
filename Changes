@@ -10,6 +10,12 @@ Revision history for OCP
       earlier adopts those files on its next apply. A fresh deploy drops
       leftover `.ocp` state, but keeps a `status.yaml` that names a
       providerId and warns about it on STDERR.
+    - `ocp update` reads and records the OCP release in the OCPCluster
+      object, so any checkout with the keys can run it; a cluster it cannot
+      reach is named as the cause on STDERR. `ocp version` reads the release
+      from the object and now needs the key and a reachable API. `ocp status`
+      shows the OCP release, and `--json` gains `ocp_release` with `state`
+      and `version`. The read-only kubeconfig can read `ocpclusters`.
     - Requires IO::K8s 1.113, Kubernetes::REST 1.113, MooX::Cmd 1.001,
       Net::Async::Kubernetes 0.013, Rex::GPU 0.006 and Rex::LibSSH 0.007.
     - `ocp node add NAME --role control-plane` joins the control plane with

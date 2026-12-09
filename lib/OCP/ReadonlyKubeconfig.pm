@@ -56,7 +56,7 @@ sub resources {
         { apiGroups => [''], resources => ['nodes'], verbs => [qw( get list watch )] },
         {
           apiGroups => ['ocp.internal'],
-          resources => [qw( ocpnodes ocpnodeproviders )],
+          resources => [qw( ocpclusters ocpnodes ocpnodeproviders )],
           verbs     => [qw( get list watch )],
         },
       ],
@@ -192,7 +192,7 @@ __END__
 
 Helper behind C<ocp kubeconfig --readonly>. It applies a ServiceAccount
 C<ocp-readonly-NAME> in C<ocp-system>, bound to the built-in ClusterRole
-C<view> and to C<ocp-readonly> (get/list/watch on Nodes, OCPNodes and
+C<view> and to C<ocp-readonly> (get/list/watch on Nodes, the OCPCluster, OCPNodes and
 OCPNodeProviders), plus a C<kubernetes.io/service-account-token> Secret whose
 token ends up in the kubeconfig. Nothing is stored locally. See
 L<OCP::Cmd::Kubeconfig>.

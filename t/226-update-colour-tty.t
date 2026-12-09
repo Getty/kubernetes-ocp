@@ -14,6 +14,9 @@ use OCP::Cmd::Update;
 use OCP::Rex;
 use OCP::Versions;
 
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+
 #
 # k226, lab 2026-10-15/16: `ocp update > update.log` wrote ANSI escapes into
 # the file -- Term::ANSIColor's colored() ran on every line whether or not a
@@ -34,7 +37,8 @@ my %PINS    = %{ OCP::Versions->get_versions($CURRENT)->{components} };
     sub config  { $_[0]{config} }
 }
 
-# A deployed dev-mode project stamped with an older manifest, '0.000', whose
+# A deployed dev-mode project (its cluster object is stamped with an older
+# manifest, '0.000', in run_update), whose
 # cilium pin differs: one Rex update to plan and run.
 sub project {
     my $dir = path(tempdir(CLEANUP => 1));
@@ -47,13 +51,6 @@ control_planes:
 YAML
     $dir->child('kubeconfig.yaml')->spew_utf8("encrypted-placeholder\n");
     $dir->child('.ocp', 'id_ed25519')->spew_utf8("-----BEGIN OPENSSH PRIVATE KEY-----\nBOOT\n");
-    $dir->child('.ocp', 'status.yaml')->spew_utf8(<<"YAML");
-ocpVersion: '0.000'
-nodes:
-  - name: police1
-    provider: hetzner
-    public_ip: 1.2.3.4
-YAML
     return $dir->child('ocp.yaml')->stringify;
 }
 
@@ -77,6 +74,9 @@ sub run_update {
         my $real = \&OCP::Cmd::Update::_on_terminal;
         local *OCP::Cmd::Update::_on_terminal = exists $opt{tty}
             ? sub { $opt{tty} ? 1 : 0 } : $real;
+        # The cluster object, stamped '0.000' (k480: the stamp lives there).
+        my $object = OCPTest::FakeClusterObject->new(release => '0.000');
+        local *OCP::Cmd::Update::_cluster_object = sub { $object };
         my $cmd = OCP::Cmd::Update->new(
             command_chain => [ FakeOcp->new(config => project(), verbose => $opt{verbose}) ],
             component     => 'cilium',

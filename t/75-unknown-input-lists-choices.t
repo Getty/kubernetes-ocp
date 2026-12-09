@@ -15,6 +15,8 @@ use OCP::Cmd::Node::Add;
 use OCP::Cmd::Node::Rm;
 use OCP::Cmd::SSH;
 use OCP::Cmd::Update;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
 use OCP::Node;
 use OCP::Provider;
 use OCP::Versions;
@@ -324,7 +326,11 @@ subtest 'ocp update names the versions OCP::Versions carries' => sub {
     my $dir = path(tempdir(CLEANUP => 1));
     $dir->child('.ocp')->mkpath;
     $dir->child('ocp.yaml')->spew("name: t\n");
-    $dir->child('.ocp', 'status.yaml')->spew("ocpVersion: '0.000'\n");
+    # Deployed (kubeconfig.yaml) and stamped in its cluster object (k480).
+    $dir->child('kubeconfig.yaml')->spew("placeholder\n");
+    my $object = OCPTest::FakeClusterObject->new(release => '0.000');
+    no warnings 'redefine';
+    local *OCP::Cmd::Update::_cluster_object = sub { $object };
 
     my $update = OCP::Cmd::Update->new(
         command_chain => [ OCP->new(config => $dir->child('ocp.yaml')->stringify) ],
@@ -375,8 +381,10 @@ subtest 'ocp update --component TYPO names the components it would have run' => 
     # 0.001 IS in the manifest, so the loop body is reached — and the typo
     # would otherwise skip every iteration of it. --force is set so the
     # earlier "already up to date" early-return doesn't hide the bug.
-    $dir->child('.ocp', 'status.yaml')->spew("ocpVersion: '0.001'\n");
     $dir->child('kubeconfig.yaml')->spew("placeholder\n");
+    my $object = OCPTest::FakeClusterObject->new(release => '0.001');
+    no warnings 'redefine';
+    local *OCP::Cmd::Update::_cluster_object = sub { $object };
 
     my $update = OCP::Cmd::Update->new(
         command_chain => [ OCP->new(config => $dir->child('ocp.yaml')->stringify) ],

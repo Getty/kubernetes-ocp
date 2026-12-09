@@ -14,6 +14,9 @@ use OCP::Drift;
 use OCP::Rex;
 use OCP::Versions;
 
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+
 #
 # k165: every component in the OCP::Versions manifest has an explicit outcome
 # in `ocp update`.
@@ -52,9 +55,14 @@ my %REX_TASK = map { $_ => 1 } $rexfile =~ /^task\s+"([^"]+)"/mg;
     sub config  { $_[0]{config} }
 }
 
-# A deployed dev-mode project: kubeconfig.yaml (cluster_exists), a status file
-# stamped with $args{from} (default: this OCP), and the bootstrap key that dev
-# mode reaches the control plane with.
+# The cluster object of each project (k480): the release stamp lives in the
+# cluster, so `ocp update` reads and writes it there. One in-memory object per
+# project file; run_update hands the command the one of its project.
+my %OBJECT;
+
+# A deployed dev-mode project: kubeconfig.yaml (cluster_exists), a cluster
+# object stamped with $args{from} (default: this OCP), and the bootstrap key
+# that dev mode reaches the control plane with.
 sub project {
     my (%args) = @_;
     my $dir = path(tempdir(CLEANUP => 1));
@@ -77,15 +85,9 @@ $k8s$nocert$gpu
 YAML
     $dir->child('kubeconfig.yaml')->spew_utf8("encrypted-placeholder\n");
     $dir->child('.ocp', 'id_ed25519')->spew_utf8("-----BEGIN OPENSSH PRIVATE KEY-----\nBOOT\n");
-    my $from = $args{from} // $CURRENT;
-    $dir->child('.ocp', 'status.yaml')->spew_utf8(<<"YAML");
-ocpVersion: '$from'
-nodes:
-  - name: police1
-    provider: hetzner
-    public_ip: 1.2.3.4
-YAML
-    return $dir->child('ocp.yaml')->stringify;
+    my $file = $dir->child('ocp.yaml')->stringify;
+    $OBJECT{$file} = OCPTest::FakeClusterObject->new(release => $args{from} // $CURRENT);
+    return $file;
 }
 
 # An older manifest, '0.000', that differs from this OCP's in %bump.
@@ -117,6 +119,7 @@ sub run_update {
             return 1;
         };
         # cert-manager goes over the cluster API now (k198): no Rex task.
+        local *OCP::Cmd::Update::_cluster_object = sub { $OBJECT{ $_[1]->file } };
         local *OCP::Cmd::Update::_update_via_api = sub {
             my ($self, $config, $comp, $version, $task) = @_;
             push @calls, { task => $task, version => $version, api => 1 };
@@ -142,7 +145,7 @@ sub tasks { [ map { $_->{task} } @{ $_[0] } ] }
 
 sub stamped {
     my ($file) = @_;
-    return OCP::Config->new(file => $file)->status->{ocpVersion};
+    return $OBJECT{$file}->release;
 }
 
 # ----------------------------------------------------------------- --force

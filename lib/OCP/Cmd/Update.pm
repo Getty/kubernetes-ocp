@@ -5,10 +5,14 @@ use Moo;
 use MooX::Cmd;
 use MooX::Options;
 use OCP::Choices;
+use OCP::ClusterObject ();
+use OCP::Cmd::Apply::K8s ();
 use OCP::Config;
 use OCP::Drift;
+use OCP::ErrorLine ();
 use OCP::Versions;
 use OCP::Rex;
+use OCP::Secrets ();
 use OCP;
 use Term::ANSIColor qw(colored);
 
@@ -67,16 +71,15 @@ sub execute {
 
     my $config = OCP::Config->new(file => $file);
 
-    # Check if cluster is deployed
-    unless ($config->status->{ocpVersion}) {
-        die "Cluster not yet deployed. Run 'ocp apply' first.\n"
-            unless $config->cluster_exists;
+    # The OCP release the cluster runs is recorded in the cluster, in its
+    # object (OCPCluster ocp-system/cluster, k480), not in a gitignored
+    # .ocp/status.yaml only one checkout has. Three answers, never merged: a
+    # stamp to update from; no object or no stamp, which one `ocp apply`
+    # fixes; and no answer at all, which says nothing about the stamp.
+    die "Cluster not yet deployed. Run 'ocp apply' first.\n"
+        unless $config->cluster_exists;
 
-        die "This cluster was deployed by an OCP that did not record its "
-          . "version.\nRun 'ocp apply' once to stamp it, then 'ocp update'.\n";
-    }
-
-    my $current_version = $config->status->{ocpVersion};
+    my $current_version = $self->_recorded_release($config);
     my $target_version = $OCP::VERSION;
 
     print "Current OCP Version: $current_version\n";
@@ -224,9 +227,17 @@ sub execute {
         }
     }
 
-    # Update OCP version in status
-    $config->set_status('ocpVersion', $target_version);
-    $config->save_status;
+    # Every component is done; only now does the cluster record the release
+    # (status.release.ocpVersion). A failed record is no success: the next
+    # `ocp update` plans from the old release again.
+    eval { $self->_cluster_object($config)->stamp_release($target_version); 1 } or do {
+        my $err = OCP::ErrorLine::cause_line($@);
+        print STDERR $self->_paint(\*STDERR, '✗ ', 'red')
+            . "The components were updated, but recording OCP version $target_version"
+            . " in the cluster object failed: $err\n"
+            . "Run 'ocp update' again; it plans from the release the cluster still records.\n";
+        return 1;
+    };
 
     print "\n";
     print $self->_paint(\*STDOUT, "✓ All updates completed successfully.\n", 'green bold');
@@ -367,10 +378,11 @@ sub _update_component {
         $self->_update_via_rex($config, $comp, $version, $plan->{task});
     }
 
-    # Track in status
-    $config->status->{components} //= {};
-    $config->status->{components}{$comp} = $version;
-    $config->save_status;
+    # Recorded in the cluster object (status.release.components): what was
+    # rolled out, never what runs -- that is read from the cluster.
+    eval { $self->_cluster_object($config)->set_component($comp, $version); 1 }
+        or die "$comp is at $version, but recording that in the cluster object failed: "
+             . OCP::ErrorLine::cause_line($@)."\n";
 
     print $self->_paint(\*STDOUT, "✓ $comp updated to $version\n", 'green');
 }
@@ -403,15 +415,54 @@ sub _update_via_api {
 
     die "unknown API update $task\n" unless $task eq 'upgrade_cert_manager';
 
-    require OCP::Secrets;
-    require OCP::Cmd::Apply::K8s;
     require OCP::Cmd::Apply::Network;
 
+    OCP::Cmd::Apply::Network::upgrade_cert_manager($self, $self->_k8s_api($config), $version);
+}
+
+# The cluster API, from the project's kubeconfig.yaml, built once per command:
+# the stamp read, the records and the API remedies share it (one decryption).
+sub _k8s_api {
+    my ($self, $config) = @_;
+    return $self->{_k8s_api} if $self->{_k8s_api};
     my $kubeconfig = OCP::Secrets->new(project_dir => $config->project_dir)->read_kubeconfig
         or die OCP::Secrets->no_kubeconfig_refusal;
-    my $api = OCP::Cmd::Apply::K8s::api($self, $kubeconfig);
+    return OCP::Cmd::Apply::K8s::api($self, $kubeconfig);
+}
 
-    OCP::Cmd::Apply::Network::upgrade_cert_manager($self, $api, $version);
+# The override point for tests.
+sub _cluster_object {
+    my ($self, $config) = @_;
+    return $self->{_cluster_object} //= OCP::ClusterObject->new(api => $self->_k8s_api($config));
+}
+
+# The OCP release the cluster object records, or a refusal. A 404 (no object,
+# or a cluster without the CRD: deployed before k480) and an object without a
+# stamp are what one `ocp apply` fixes -- it creates the object, moves what
+# an older checkout's .ocp/ files recorded into it, and stamps it. A read that
+# fails otherwise is no "not stamped": it dies with its cause and blames no
+# stamp.
+sub _recorded_release {
+    my ($self, $config) = @_;
+    my $object  = $self->_cluster_object($config);
+    my $cluster = eval { $object->read };
+    if (my $err = $@) {
+        die "Could not read the OCP version this cluster records: "
+          . OCP::ErrorLine::cause_line($err)."\n"
+          . "Nothing was changed.\n";
+    }
+
+    my $where = $OCP::ClusterObject::KIND.' '.$OCP::ClusterObject::NAMESPACE.'/'.$OCP::ClusterObject::NAME;
+    die "This cluster has no cluster object ($where), so it records no OCP version.\n"
+      . "Run 'ocp apply' once to stamp it, then 'ocp update'.\n"
+        unless $cluster;
+
+    my $version = ((($cluster->{status} // {})->{release} // {})->{ocpVersion});
+    die "The cluster object ($where) records no OCP version: no 'ocp apply' has finished on it yet.\n"
+      . "Run 'ocp apply' once to stamp it, then 'ocp update'.\n"
+        unless defined $version && !ref $version && length $version;
+
+    return "$version";
 }
 
 sub _update_via_rex {
@@ -464,8 +515,19 @@ The update process:
 2. Plans an outcome per component (see L</COMPONENT-SPECIFIC UPDATES>)
 3. Shows breaking changes and manual steps if any
 4. Stops on STDERR, before any change, if a component is refused
-5. Performs updates via Rex tasks
-6. Tracks updated versions in status.yaml
+5. Performs updates via Rex tasks and the cluster API
+6. Records each updated component and, once all are done, the OCP version in
+the cluster object (C<OCPCluster> C<ocp-system/cluster>, L<OCP::ClusterObject>)
+
+The current OCP version is the one the cluster object records
+(C<status.release.ocpVersion>), so C<ocp update> reads it from the cluster,
+also for a C<--dry-run>: any checkout with the keys and F<kubeconfig.yaml>
+sees the same.  Without F<kubeconfig.yaml> it says the cluster is not
+deployed.  A cluster without the object (deployed by an OCP before it), or
+an object that records no version, gets a refusal on STDERR: run C<ocp apply>
+once, which creates the object, moves what an older checkout kept in
+F<.ocp/status.yaml> into it and stamps it.  When the cluster cannot be read,
+C<ocp update> says why on STDERR, changes nothing and exits non-zero.
 
 Before any of it, C<ocp update> checks what it reads of F<ocp.yaml> -- the
 cluster's name, C<kubernetes>, C<nocert>, C<gpu>, the first control plane,

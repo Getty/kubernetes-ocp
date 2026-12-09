@@ -9,6 +9,7 @@ use Scalar::Util ();
 
 use OCP;
 use OCP::Choices;
+use OCP::ClusterObject;
 use OCP::Config;
 use OCP::Drift;
 use OCP::ErrorLine ();
@@ -160,6 +161,8 @@ sub execute {
         return 1;
     }
     my @nodes = @$nodes;
+
+    print 'OCP release: '.$self->_ocp_release_text($self->_ocp_release($k8s->api))."\n\n";
 
     unless (@nodes) {
         print "No nodes found in cluster.\n";
@@ -321,6 +324,8 @@ sub _collect_json {
         }
     } @$nodes ];
 
+    $out->{ocp_release} = $self->_ocp_release($k8s->api);
+
     my @amd_nodes = grep { $self->_amd_gpu_node($_) } @$nodes;
     $out->{amd_gpu} = $self->_amd_gpu_json($config, $k8s, \@amd_nodes) if @amd_nodes;
 
@@ -346,6 +351,51 @@ sub _collect_json {
     }
 
     return 0;
+}
+
+#
+# The OCP release the cluster records (k480)
+#
+
+# The cluster object's reader, a seam for the tests.
+sub _cluster_object {
+    my ($self, $api) = @_;
+    return OCP::ClusterObject->new(api => $api);
+}
+
+# The OCP release rolled out, from the cluster object (OCPCluster
+# ocp-system/cluster, status.release.ocpVersion), the same for both forms:
+# { state, version }. Four states, never merged: recorded; absent, no object
+# (a 404 -- a cluster deployed before k480, or one whose CRD is not there
+# yet: the next ocp apply creates both); unstamped, an object without a
+# stamp (an apply that did not finish, or is still running); unknown, the
+# read failed -- its cause on STDERR once, the exit code left alone, as for
+# the AMD reads. version is null unless recorded.
+sub _ocp_release {
+    my ($self, $api) = @_;
+    my $cluster = eval { $self->_cluster_object($api)->read };
+    if (my $err = $@) {
+        print STDERR 'WARNING: Cannot read the OCP release: '.OCP::ErrorLine::cause_line($err)."\n";
+        return { state => 'unknown', version => undef };
+    }
+    return { state => 'absent', version => undef } unless $cluster;
+    my $release = ($cluster->{status} // {})->{release};
+    my $version = ref $release eq 'HASH' ? $release->{ocpVersion} : undef;
+    return defined $version && !ref $version && length $version
+        ? { state => 'recorded',  version => "$version" }
+        : { state => 'unstamped', version => undef };
+}
+
+# The text form's words for _ocp_release.
+sub _ocp_release_text {
+    my ($self, $release) = @_;
+    my $object = "$OCP::ClusterObject::KIND $OCP::ClusterObject::NAMESPACE/$OCP::ClusterObject::NAME";
+    return $release->{state} eq 'recorded' ? $release->{version}
+         : $release->{state} eq 'absent'
+             ? "not recorded yet: the cluster has no $object, which the next 'ocp apply' creates"
+         : $release->{state} eq 'unstamped'
+             ? "not recorded yet: the last 'ocp apply' did not finish, or is still running"
+         : 'unknown (read failed, see STDERR)';
 }
 
 # k431: the error of the --json object, twice: error, the message as one line
@@ -829,6 +879,21 @@ The label is C<Error:>, as every other command says a refusal on STDERR
 Earlier builds printed the client's error as it came, Perl source locations
 included, under C<WARNING: Cannot connect to cluster API>.
 
+Below C<Cluster exists> comes the OCP release the cluster records, read from
+the cluster object C<OCPCluster> C<ocp-system/cluster>
+(L<OCP::ClusterObject>), not from a local file:
+
+    OCP release: 0.123
+    OCP release: not recorded yet: the cluster has no OCPCluster ocp-system/cluster, which the next 'ocp apply' creates
+    OCP release: not recorded yet: the last 'ocp apply' did not finish, or is still running
+    OCP release: unknown (read failed, see STDERR)
+
+A cluster deployed before the object existed reads as the second line until
+its next C<ocp apply>; its drift section lists the missing C<OCPCluster CRD>
+too, which that apply installs and the count of what C<ocp apply> closes
+includes.  A read that fails is one C<WARNING: Cannot read the OCP release:
+...> line on STDERR and leaves the exit code alone.
+
 The command never modifies cluster state.  Every drift entry is listed,
 followed by the count of those C<ocp apply> closes:
 
@@ -957,6 +1022,16 @@ and the exit code is 1.
           "workers" : [ { "name" : "pool-a", "nodes" : 2, "provider" : "ssh" } ]
        }
     }
+
+Once the API answered, the object carries C<ocp_release> as well (earlier
+builds did not have it; an undeployed project's object is unchanged):
+
+    "ocp_release" : { "state" : "recorded", "version" : "0.123" }
+
+C<state> is C<recorded>, C<absent> (the cluster has no OCPCluster object),
+C<unstamped> (the object records no release: an C<ocp apply> did not finish)
+or C<unknown> (the read failed; the cause is on STDERR).  C<version> is
+C<null> unless C<recorded>.
 
 C<nodes> are sorted by name, C<drift> by component and message; a drift
 entry's C<fixable> says whether C<ocp apply> closes it, true for exactly the

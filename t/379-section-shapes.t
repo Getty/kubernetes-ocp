@@ -16,6 +16,8 @@ use OCP::Choices;
 use OCP::Config;
 use OCP::Cmd::Status;
 use OCP::Cmd::Update;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
 use OCP::Rex;
 use OCP::Robocop::Manifest;
 
@@ -261,8 +263,8 @@ subtest 'every refusing accessor dies with one line and a newline, no Perl locat
     sub config  { $_[0]{config} }
 }
 
-# A deployed dev-mode project (t/94's): kubeconfig.yaml, a status file stamped
-# with this OCP, the bootstrap key. $extra goes into ocp.yaml as it is.
+# A deployed dev-mode project (t/94's): kubeconfig.yaml, the bootstrap key; its
+# cluster object, stamped with this OCP, is run_update's (k480). $extra goes into ocp.yaml as it is.
 sub project {
     my ($extra) = @_;
     my $dir = path(tempdir(CLEANUP => 1));
@@ -271,13 +273,6 @@ sub project {
         "name: updatetest\ncontrol_planes:\n  provider: hetzner\n  public_ip: 1.2.3.4\n$extra");
     $dir->child('kubeconfig.yaml')->spew_utf8("encrypted-placeholder\n");
     $dir->child('.ocp', 'id_ed25519')->spew_utf8("-----BEGIN OPENSSH PRIVATE KEY-----\nBOOT\n");
-    $dir->child('.ocp', 'status.yaml')->spew_utf8(<<"YAML");
-ocpVersion: '$OCP::VERSION'
-nodes:
-  - name: police1
-    provider: hetzner
-    public_ip: 1.2.3.4
-YAML
     return $dir;
 }
 
@@ -293,6 +288,8 @@ sub run_update {
         local *OCP::Rex::new = sub { my ($c, %a) = @_; bless {%a}, $c };
         local *OCP::Rex::run_task = sub { push @tasks, $_[1]; return 1 };
         local *OCP::Cmd::Update::_update_via_api = sub { push @tasks, $_[4]; return 1 };
+        my $object = OCPTest::FakeClusterObject->new(release => $OCP::VERSION);
+        local *OCP::Cmd::Update::_cluster_object = sub { $object };
         my $cmd = OCP::Cmd::Update->new(
             command_chain => [ FakeOcp->new(config => $dir->child('ocp.yaml')->stringify) ],
             force => 1, %opt,

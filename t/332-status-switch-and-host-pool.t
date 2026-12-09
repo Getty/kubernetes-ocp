@@ -183,6 +183,9 @@ sub run_status {
         local *OCP::Cmd::Status::reach_cluster_api = sub { $_[1] };
         local *OCP::Kubernetes::new         = sub { Local::FakeK8s->new($api) };
         local *OCP::Cmd::Status::rex_prober = sub { undef };
+        # k480: the OCP release line reads the cluster object; not this test's claim
+        # (t/482 holds it).
+        local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
         local *STDOUT = $o;
         local *STDERR = $e;
         $rc = $cmd->execute([], []);

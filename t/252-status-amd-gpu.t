@@ -165,6 +165,9 @@ sub run_status {
         local *OCP::Kubernetes::new       = sub { $k8s };
         local *OCP::Drift::detect         = sub { [] };
         local *OCP::Cmd::Status::rex_prober = sub { undef };
+        # k480: the OCP release line reads the cluster object; not this test's claim
+        # (t/482 holds it).
+        local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
         local *STDOUT = $o;
         local *STDERR = $e;
         $rc = $cmd->execute([], []);
@@ -204,6 +207,9 @@ sub gpu_section {
         . "=== Status ===\n"
         . "Cluster exists (kubeconfig.yaml found)\n"
         . "\n"
+        # k480: the OCP release the cluster object records (t/482).
+        . "OCP release: 0.001\n"
+        . "\n"
         . sprintf($row, 'NAME', 'STATUS', 'ROLES', 'VERSION', 'INTERNAL-IP')
         . ('-' x 80) . "\n"
         . sprintf($row, 'otho', 'Ready', 'control-plane', 'v1.36.4+rke2r1', '10.230.30.52')
@@ -215,7 +221,7 @@ sub gpu_section {
         . "Kubeconfig: ocp kubeconfig -e\n";
 
     is $rc, 0, 'NVIDIA-only: exit 0';
-    is $out, $expected, 'NVIDIA-only: the report is byte-identical to the pre-AMD one (plus k359\'s Spec line)';
+    is $out, $expected, 'NVIDIA-only: the report is byte-identical to the pre-AMD one (plus k359\'s Spec line, k480\'s release line)';
     is $err, '', 'NVIDIA-only: nothing on STDERR';
     is_deeply [ grep { !/^list Node$/ } @{ $api->calls } ], [],
         'NVIDIA-only: no DaemonSet or ResourceSlice is read';
