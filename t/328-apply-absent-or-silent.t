@@ -301,7 +301,6 @@ subtest 'k328 corefile_has_root_block' => sub {
     }
     sub has_external_cache    { 0 }
     sub has_external_upstream { 0 }
-    sub deployed_file         { $_[0]{dir}->child('.ocp', 'deployed.yaml')->stringify }
 }
 
 sub nfd {

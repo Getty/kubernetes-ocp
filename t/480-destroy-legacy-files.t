@@ -17,9 +17,9 @@ use OCP::Cmd::Destroy;
 # while it names a machine no OCPNode carries. For this one release destroy:
 #
 #   * reads the nodes: list of such a leftover status.yaml itself, at the path
-#     OCP::ClusterObject->legacy_files names -- not through OCP::Config, whose
-#     nodes_status/status_file/deployed_file go away (step 5e) -- so a machine
-#     only that file records is still found and deleted;
+#     OCP::ClusterObject->legacy_files names -- OCP::Config no longer reads
+#     or names that file (step 5e) -- so a machine only that file records is
+#     still found and deleted;
 #   * removes both leftovers on a clean run, each said on STDOUT;
 #   * keeps them under --keep_status, and says on STDERR that the option goes
 #     away in the next release.
@@ -96,10 +96,6 @@ sub run_destroy {
         no warnings 'redefine';
         local *OCP::Secrets::hetzner_token = sub { 'tok' };
         local *OCP::Provider::for_spec     = sub { $fake };
-        # Step 5e deletes these from OCP::Config: destroy must not need them.
-        local *OCP::Config::nodes_status  = sub { die "destroy asked OCP::Config for nodes_status\n" };
-        local *OCP::Config::status_file   = sub { die "destroy asked OCP::Config for status_file\n" };
-        local *OCP::Config::deployed_file = sub { die "destroy asked OCP::Config for deployed_file\n" };
         $cmd->execute([], []);
     };
     $r->{deleted} = $fake->{deleted};

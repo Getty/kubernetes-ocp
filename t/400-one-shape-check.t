@@ -560,17 +560,14 @@ subtest 'the probe sees a read outside the check, not one inside' => sub {
 
 # --- 5. update and destroy --------------------------------------------------------------
 
-# A project ocp update goes on with: status.yaml at an OCP version older than
-# any OCP::Versions knows, so every component has an update planned, and
-# kubernetes.version pinned in ocp.yaml, so the distribution is skipped (its
-# moved pin is a refusal of its own, k165, that would stop the run first).
+# A project for ocp update with kubernetes.version pinned in ocp.yaml, so the
+# distribution is skipped (its moved pin is a refusal of its own, k165, that
+# would stop the run first). The recorded OCP version lives in the cluster
+# object since k480; the refusal below comes before update reads it.
 sub deployed_project {
     my (%spec) = @_;
     my $rke2 = OCP::Versions->get_component_version('rke2');
-    my $dir = project({ %BASE, kubernetes => { version => $rke2 }, %spec });
-    $dir->child('.ocp')->mkpath;
-    $dir->child('.ocp', 'status.yaml')->spew_utf8("ocpVersion: '0.000'\n");
-    return $dir;
+    return project({ %BASE, kubernetes => { version => $rke2 }, %spec });
 }
 
 # Each component update would run is written down instead of run.

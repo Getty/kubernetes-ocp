@@ -13,7 +13,6 @@ use OCP;
 use OCP::Cmd::Apply;
 use OCP::Cmd::Apply::Drift;
 use OCP::Cmd::Kubeconfig;
-use OCP::Config;
 use OCP::Secrets;
 use OCPTest::Cli qw( run_ocp );
 
@@ -78,20 +77,15 @@ my @LINES = map { s/\A\s+//r } split /\n/, $SAID;
 my $LOCATION = qr/ at \S+ line \d+/;
 my $STOP     = 'k444 stop: the cluster API would be built here';
 
-# A dev-mode project whose cluster is up: ocp.yaml, the age key in .ocp/,
-# kubeconfig.yaml encrypted to it, the control plane recorded in
-# .ocp/status.yaml.
+# A dev-mode project whose cluster is up: ocp.yaml (the control plane's
+# address is its ssh host), the age key in .ocp/, kubeconfig.yaml encrypted
+# to it.
 sub deployed_project {
     my $dir = path(tempdir(CLEANUP => 1));
     $dir->child('ocp.yaml')->spew_utf8($OCP_YAML);
     my $s = OCP::Secrets->new(project_dir => $dir, ocp => $ocp);
     $s->generate_age_key;
     $s->save_kubeconfig("apiVersion: v1\nkind: Config\nclusters: []\n");
-    my $config = OCP::Config->new(file => $dir->child('ocp.yaml')->stringify);
-    $config->set_status(nodes => [
-        { name => 'police1', role => 'control-plane', public_ip => '192.0.2.44' },
-    ]);
-    $config->save_status;
     return $dir;
 }
 

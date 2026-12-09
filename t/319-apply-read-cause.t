@@ -88,7 +88,6 @@ sub next_answer { my ($q) = @_; @$q > 1 ? shift @$q : $q->[0] }
     }
     sub has_external_cache    { 0 }
     sub has_external_upstream { 0 }
-    sub deployed_file         { $_[0]{dir}->child('.ocp', 'deployed.yaml')->stringify }
 }
 
 sub new_apply {

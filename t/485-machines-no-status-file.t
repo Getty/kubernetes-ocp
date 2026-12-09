@@ -17,7 +17,7 @@
 #   * no cluster handle (never deployed): the ocp.yaml control planes with an
 #     address, nothing else
 #   * a leftover status.yaml naming a control plane adds no machine, and the
-#     walk does not read it (Config's nodes_status and status die if asked)
+#     walk does not read it (OCP::Config has no reader for it since step 5e)
 #
 # Network-free and cluster-free: the API is a fake, nothing logs in anywhere.
 
@@ -150,12 +150,8 @@ subtest 'a leftover status.yaml adds no machine and is not read' => sub {
     my $config = project(control_planes => {%$HETZNER}, status => $LEFTOVER);
     my $api = FakeApi->new(nodes => [ ocpnode(police1 => 'control-plane', '203.0.113.1') ]);
 
-    no warnings 'redefine';
-    local *OCP::Config::nodes_status = sub { die "nodes_status read\n" };
-    local *OCP::Config::status       = sub { die "status read\n" };
-
     my $got = eval { machines($config, $api) };
-    is $@, '', 'status.yaml not read';
+    is $@, '', 'the walk runs';
     is_deeply $got, [ 'police1 203.0.113.1 control-plane' ],
         'the OCPNode; police9 at 203.0.113.99 not listed'
       or diag explain $got;

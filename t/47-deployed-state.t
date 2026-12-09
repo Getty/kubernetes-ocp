@@ -8,6 +8,7 @@ use YAML::XS ();
 
 use OCP::Config;
 use OCP::Cmd::Apply;
+use OCP::ClusterObject;
 
 use lib 't/lib';
 use OCPTest::FakeClusterObject;
@@ -58,7 +59,6 @@ package FakeOcp {
 package FakeConfig {
     sub new { my ($c, %a) = @_; bless { %a }, $c }
     sub project_dir          { $_[0]{dir} }
-    sub deployed_file        { $_[0]{dir}->child('.ocp', 'deployed.yaml')->stringify }
     sub has_external_cache   { $_[0]{external_cache} }
     sub has_external_upstream { $_[0]{external_upstream} }
     sub registry_cache       { 'cache.example:5000' }
@@ -647,12 +647,17 @@ subtest 'reconcile gates cert-manager on version equality, not presence (k69)' =
 # destroy: the record dies with the cluster it describes (ADR 0004).
 #
 
+# Since k480 the hashes live in the cluster object; the leftover local file
+# of an older checkout is named by OCP::ClusterObject->legacy_files alone
+# (OCP::Config no longer has a deployed_file).
 subtest 'the deployed-hash path has one definition' => sub {
     my $dir = path(tempdir(CLEANUP => 1));
     my $config = OCP::Config->new(file => $dir->child('ocp.yaml')->stringify);
 
-    is $config->deployed_file, $dir->child('.ocp', 'deployed.yaml')->stringify,
-        'OCP::Config names the file';
+    my %file = OCP::ClusterObject->legacy_files($config);
+    is ''.$file{deployed}, $dir->child('.ocp', 'deployed.yaml')->stringify,
+        'OCP::ClusterObject names the file';
+    ok !OCP::Config->can('deployed_file'), 'OCP::Config does not name it a second time';
 
     my $apply_src = path('lib/OCP/Cmd/Apply.pm')->slurp_utf8;
     unlike $apply_src, qr/'deployed\.yaml'/,

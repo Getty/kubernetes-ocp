@@ -172,7 +172,6 @@ sub api_said {
     sub has_external_upstream { 0 }
     sub project_dir           { $_[0]{dir} }
     sub cluster_status        { +{} }
-    sub deployed_file         { $_[0]{dir}->child('.ocp', 'deployed.yaml')->stringify }
     # What the deploy path reads up to its CR step, and its finish (k285).
     sub name                  { 'amdlab' }
     sub api_url               { 'https://10.230.30.52:6443' }

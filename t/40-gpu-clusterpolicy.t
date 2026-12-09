@@ -53,7 +53,6 @@ use OCP::Versions;
     sub gpu_toolkit   { $_[0]->{gpu_toolkit} }
     # What setup_gpu_operator asks on top of the manifest generator.
     sub gpu_enabled   { 1 }
-    sub deployed_file { $_[0]->{dir}->child('.ocp', 'deployed.yaml')->stringify }
 }
 
 {

@@ -9,7 +9,6 @@ use Cwd qw( getcwd );
 use lib 'lib';
 
 use OCP;
-use OCP::Config;
 use OCP::Keys;
 use OCP::KnownHosts;
 use OCP::Password;
@@ -26,9 +25,9 @@ use OCP::Secrets;
 #      init's content, and git sees nothing under .ocp/;
 #   2. every writer that can make .ocp/ first does the same: the read unlock
 #      (k370), the write that caches the key (k360), generate_age_key,
-#      generate_ssh_key, status.yaml, the project's known_hosts (apply
-#      writes no deployed.yaml since k480: its hashes live in the cluster
-#      object);
+#      generate_ssh_key, the project's known_hosts (apply writes no
+#      deployed.yaml and OCP::Config no status.yaml since k480: that state
+#      lives in the cluster object);
 #   3. a .gitignore that is there is never replaced; a .ocp/ without one (made
 #      before this) gains one on the next write;
 #   4. only a .ocp/ gets one: a kubeconfig decrypted elsewhere does not;
@@ -137,8 +136,6 @@ my @writers = (
           OCP::Secrets->new(project_dir => $_[0], ocp => $ocp)->generate_age_key } ],
     [ 'generate_ssh_key' => sub {
           OCP::Secrets->new(project_dir => $_[0], ocp => $ocp)->generate_ssh_key } ],
-    [ 'status.yaml (OCP::Config)' => sub {
-          OCP::Config->new(file => $_[0]->child('ocp.yaml')->stringify)->save_status } ],
     [ 'known_hosts (OCP::KnownHosts)' => sub {
           OCP::KnownHosts->new(file => OCP::KnownHosts->project_file($_[0]))->ensure_dir } ],
 );

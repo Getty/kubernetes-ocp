@@ -105,8 +105,9 @@ YAML
         $dir->child('.ocp', 'id_ed25519.pub')->spew_utf8("ssh-ed25519 AAAAboot boot\n");
     }
 
-    # `nodes` writes .ocp/status.yaml, which is where `ocp destroy` reads its
-    # target list from. The default shape is the mixed cluster that makes the
+    # `nodes` writes the .ocp/status.yaml a checkout from before the cluster
+    # object (k480) may still hold; `ocp destroy` reads its nodes: list itself
+    # for one release. The default shape is the mixed cluster that makes the
     # teardown ordering matter: one PAID Hetzner server plus one pre-existing
     # ssh machine. 'hetzner-only' drops the second.
     if (my $nodes = $args{nodes}) {

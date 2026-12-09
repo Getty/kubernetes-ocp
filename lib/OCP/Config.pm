@@ -6,7 +6,6 @@ use OCP;
 use OCP::Choices;
 use OCP::NodeMeta;
 use OCP::Provider;
-use OCP::StateDir;
 use JSON::MaybeXS;
 use Path::Tiny qw(path);
 use Carp qw(croak);
@@ -1329,46 +1328,6 @@ sub _shown_value {
          :                                  "'$value'";
 }
 
-#
-# Status file (.ocp/status.yaml)
-#
-
-sub status_file {
-    my ($self) = @_;
-    return $self->project_dir->child('.ocp', 'status.yaml')->stringify;
-}
-
-# Manifest hashes of the components last rolled out (.ocp/deployed.yaml).
-# Cluster state, kept locally: it describes THIS cluster and nothing else, so
-# it dies with the cluster (ADR 0004). The path lives here because two
-# commands need it — apply writes it, destroy removes it — and a second
-# spelling of it is how it survived a destroy in the first place: the next
-# apply then compared against the state of a cluster that no longer existed
-# and skipped components that were gone.
-sub deployed_file {
-    my ($self) = @_;
-    return $self->project_dir->child('.ocp', 'deployed.yaml')->stringify;
-}
-
-# Runtime status (.ocp/status.yaml). Loaded once and kept, so callers can
-# mutate it and persist with save_status.
-has status => (
-    is      => 'lazy',
-    builder => '_load_status',
-);
-
-sub _load_status {
-    my ($self) = @_;
-    my $file = $self->status_file;
-    return {} unless -f $file;
-    return $self->ocp->load_file($file) // {};
-}
-
-sub nodes_status {
-    my ($self) = @_;
-    return $self->status->{nodes} //= [];
-}
-
 # The control plane we can reach: what ocp.yaml pins for the first one, else
 # the host of the API server URL of the api => handle a caller passes.
 #
@@ -1429,7 +1388,7 @@ sub api_server_host {
 # OCP::Cmd::Apply::Bootstrap::cp_identity names it (an ssh host's short name,
 # an IP address in full with its dots and colons as dashes, else police1),
 # police2+ as OCP::Cmd::Apply::CR::ensure_control_plane_ocpnodes names them.
-# The one rule for it here (k480 Q4); those two still carry their own copy.
+# The one rule for it (k480 Q4); both of them call this.
 sub control_plane_node_name {
     my ($self, $index) = @_;
     return 'police'.($index + 1) if $index;
@@ -1445,17 +1404,6 @@ sub control_plane_node_name {
         return $name;
     }
     return (split /\./, $host, 2)[0];
-}
-
-sub set_status {
-    my ($self, $key, $value) = @_;
-    $self->status->{$key} = $value;
-    return $value;
-}
-
-sub save_status {
-    my ($self) = @_;
-    return $self->_save_status($self->status);
 }
 
 #
@@ -2729,36 +2677,6 @@ sub _looks_like_cidr {
 }
 
 #
-# Status write methods
-#
-
-sub save_node_status {
-    my ($self, $node) = @_;
-
-    my $nodes = $self->nodes_status;
-
-    # Upsert by name
-    my $found = 0;
-    for my $existing (@$nodes) {
-        if ($existing->{name} eq $node->{name}) {
-            %$existing = %$node;
-            $found = 1;
-            last;
-        }
-    }
-    push @$nodes, $node unless $found;
-
-    $self->save_status;
-}
-
-sub _save_status {
-    my ($self, $status) = @_;
-    my $file = path($self->status_file);
-    OCP::StateDir::make_parent($file);    # .ocp/, with its .gitignore (k371)
-    $self->ocp->dump_file($file->stringify, $status);
-}
-
-#
 # Class methods for initialization
 #
 
@@ -2858,25 +2776,12 @@ __END__
     print $config->name;
     my $cp = $config->control_planes;
 
-    # Read/write status
-    $config->set_status(phase => 'Running');
-    $config->add_node_status({ name => 'cp-1', ... });
-    $config->save_status;
-
 =head1 DESCRIPTION
 
-OCP::Config manages two files:
-
-=over 4
-
-=item * C<ocp.yaml> - Cluster specification (what you want)
-
-=item * C<.ocp/status.yaml> - Cluster status (what exists)
-
-=back
-
-The spec file is meant to be version controlled. The status file is
-meant to be gitignored as it changes frequently during operations.
+OCP::Config reads C<ocp.yaml>, the cluster specification (what you want). It
+is meant to be version controlled. What exists lives in the cluster itself:
+its state is recorded on the C<OCPCluster> object and the OCPNodes (see
+L<OCP::ClusterObject>), not in a local file.
 
 =head2 control_planes[].node_ip
 

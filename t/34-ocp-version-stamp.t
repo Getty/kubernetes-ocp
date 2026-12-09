@@ -60,7 +60,7 @@ subtest 'apply stamps the OCP version into the cluster object' => sub {
     $apply->_stamp_ocp_version($config);
 
     is $object->release, $OCP::VERSION, 'the running OCP version is recorded in the object';
-    ok !-e $config->status_file, 'no .ocp/status.yaml written';
+    ok !-e $file->parent->child('.ocp', 'status.yaml'), 'no .ocp/status.yaml written';
 };
 
 # The stamp update reads is the object's too (k480 step 4); the three answers

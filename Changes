@@ -1,6 +1,10 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `OCP::Config` no longer reads or writes `.ocp/status.yaml` or
+      `.ocp/deployed.yaml`; the status accessors (`status`, `nodes_status`,
+      `set_status`, `save_status`, `save_node_status`, `status_file`,
+      `deployed_file`) are gone.
     - robocop joins a control plane with the cluster's tls-san list from the
       cluster object (OCPCluster `status.apiServer.tlsSans`); without one it
       joins as before and says so. A failed read holds the join until the
