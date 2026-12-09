@@ -70,9 +70,11 @@ sub machines_spec_paths {
 
 # Every machine of this cluster that exists, as { name, address, role }: the
 # OCPNodes when the cluster can be asked (every role -- status.publicIP, else
-# spec.host, the address OCP installed them over), the control planes of
-# ocp.yaml with a known address, the recorded one. The OCPNodes go first, so
-# their addresses win.
+# spec.host, the address OCP installed them over; the control planes' too),
+# the control planes of ocp.yaml with a known address, and the first one at
+# the address cluster_status finds for it. The OCPNodes go first, so their
+# addresses win. Nothing is read of .ocp/status.yaml: its nodes: list had no
+# control-plane writer since February 2026 (k480).
 #
 # One machine shows up under several sources, and not always under the same
 # address: an ssh control plane is a hostname in ocp.yaml and may be an IP in
@@ -110,12 +112,13 @@ sub _machines {
                  : $provider eq 'hetzner' ? 'police'.++$hetzner : undef );
         $add->($name, $cp->{host} // $cp->{public_ip}, 'control-plane');
     }
-    for my $node (grep { ($_->{role} // 'control-plane') !~ /worker/ } @{ $config->nodes_status }) {
-        $add->($node->{name}, $node->{public_ip}, 'control-plane');
-    }
-    # Its name is made up ("cp-1") when nothing recorded one: the address alone.
-    my $status = $config->cluster_status;
-    $add->(undef, $status->{public_ip} // $status->{host}, 'control-plane');
+    # The first control plane where ocp.yaml names no address for it (a
+    # Hetzner one without a pinned public_ip, no OCPNode to say it): the host
+    # of the kubeconfig's API server. Under the name apply gives its OCPNode,
+    # so an OCPNode that already said it at another address (NAT, a private
+    # network) keeps it one machine.
+    my $status = $config->cluster_status(api => $api);
+    $add->($config->control_plane_node_name(0), $status->{public_ip}, 'control-plane');
 
     my %named = map { $_->{metadata}{name} => 1 } @nodes;
     my @pending =
@@ -357,7 +360,10 @@ before the age key, a PIN or the cluster.
 C<_machines> lists every machine of the cluster as C<< { name, address, role } >>:
 each OCPNode in C<ocp-system> when the cluster can be asked (at
 C<status.publicIP>, else C<spec.host>), plus the control planes of
-F<ocp.yaml> and the recorded one, deduplicated by name or address. Its second
+F<ocp.yaml>, the first one at the address L<OCP::Config/cluster_status>
+finds for it (with the API handle, so a Hetzner control plane without a
+pinned C<public_ip> is found at the kubeconfig's API server), deduplicated by
+name or address. F<.ocp/status.yaml> is not read. Its second
 return are the F<ocp.yaml> pool hosts that have no OCPNode yet. A kubeconfig
 whose cluster does not answer dies before anything is changed;
 C<_ocpnodes_unreadable> is the consumer's say in that message.

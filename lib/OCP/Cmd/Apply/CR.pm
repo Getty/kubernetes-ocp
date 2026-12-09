@@ -678,7 +678,8 @@ sub ensure_cp_ocpnode {
 # machine that drives workers -- OCP::Node installs a control-plane role as an
 # RKE2 server that joins police1's embedded etcd, so the CR carries every
 # provider hint a worker CR does (serverType/location/image, or host for ssh).
-# The police{N} names extend the RoboCop naming cp_identity gives police1.
+# The police{N} names extend the RoboCop naming cp_identity gives police1;
+# OCP::Config::control_plane_node_name has the rule for both (k480).
 #
 # RKE2-only by decision: k3s HA is out of scope, so a k3s cluster writes no
 # join CRs here and only police1 is built -- the honest guard in
@@ -694,7 +695,7 @@ sub ensure_control_plane_ocpnodes {
     my @crs;
     for my $i (1 .. $#$cps) {
         my $cp   = $cps->[$i];
-        my $name = 'police' . ($i + 1);
+        my $name = $config->control_plane_node_name($i);
         my $type = $cp->{provider} // 'hetzner';
 
         my $spec = {
@@ -1063,13 +1064,14 @@ sub count_failed {
 }
 
 # The control planes ocp.yaml asks for, by the name their Node registers
-# with: the first by cp_identity, police2+ on RKE2 by the names
-# ensure_control_plane_ocpnodes gives them (OCP::Node registers a joined node
-# under its OCPNode's name). k3s builds police1 only, by decision (k8).
+# with: OCP::Config::control_plane_node_name, the rule cp_identity and
+# ensure_control_plane_ocpnodes name them by (OCP::Node registers a joined
+# node under its OCPNode's name). police2+ on RKE2 only: k3s builds police1
+# only, by decision (k8).
 sub control_plane_names {
     my ($config) = @_;
-    my @names = (OCP::Cmd::Apply::Bootstrap::cp_identity($config)->{name});
-    push @names, map { 'police' . ($_ + 1) } 1 .. $#{ $config->control_planes }
+    my @names = ($config->control_plane_node_name(0));
+    push @names, map { $config->control_plane_node_name($_) } 1 .. $#{ $config->control_planes }
         if ($config->distribution || 'rke2') eq 'rke2';
     return @names;
 }

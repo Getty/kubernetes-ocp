@@ -1,6 +1,10 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp keys secure` and `ocp keys operator add|rm` find a Hetzner
+      control plane with no `public_ip` in `ocp.yaml` at the kubeconfig's API
+      server address, and no longer read `.ocp/status.yaml`. One rule names
+      the control plane's OCPNode (`OCP::Config` control_plane_node_name).
     - `ocp apply` (reconcile), `ocp update`, `ocp node add` and `ocp
       deploy-robocop` find a Hetzner control plane with no `public_ip` in
       `ocp.yaml` at the kubeconfig's API server address.

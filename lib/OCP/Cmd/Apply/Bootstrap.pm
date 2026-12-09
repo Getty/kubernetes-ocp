@@ -127,19 +127,19 @@ sub cp_identity {
     my $first_cp = $config->control_planes->[0] // {};
     my $provider = $first_cp->{provider} // 'hetzner';
 
-    my ($name, $hostname, $domain);
+    # The name has one rule, OCP::Config's (k480).
+    my $name = $config->control_plane_node_name(0);
+    my ($hostname, $domain);
     my $set_hostname = 1;
     if ($provider eq 'ssh' && $first_cp->{host}) {
         ($hostname, $domain) = host_name_parts($first_cp->{host});
-        $name = $hostname;
         # An IP names the Node and the OCPNode (k218), not the machine: the
         # host keeps the hostname it has (k229). The dashed form is no name
         # anybody gave that host, and setting it threw away the one it had
         # (agent-lab-2 became 10-230-30-212, lab 2026-10-15).
         $set_hostname = 0 if is_address($first_cp->{host});
     } else {
-        $name     = 'police1';  # RoboCop naming!
-        $hostname = $config->name . "-" . $name;
+        $hostname = $config->name . "-" . $name;   # police1, RoboCop naming
         $domain   = '';
     }
 
