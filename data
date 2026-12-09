@@ -1,0 +1,17 @@
+---
+class: standard
+created: 2026-12-09T19:30:11Z
+id: 492
+priority: low
+status: backlog
+tags:
+- claude-setup
+title: 'Claude setup: ocp-rules.md is 98 lines, over the per-turn limit of about 90'
+updated: 2026-12-09T19:30:11Z
+---
+
+Found by the hub house check (fleet-housecheck) on 2026-12-09.
+
+`.claude/rules/ocp-rules.md` has 98 lines. Rules files load on every turn; the house limit is about 90 lines. Move reference material into the core skill (or a reference file it links) and keep the rules to lanes, delegation, karr and the release lock.
+
+Done when: fleet-housecheck reports no error for kubernetes-ocp.
