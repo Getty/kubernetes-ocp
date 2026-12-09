@@ -8,6 +8,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k353: what `ocp destroy` still left unsaid, or said wrong, after k345 and
@@ -400,7 +408,7 @@ subtest 'a local control plane with no host: its public_ip is shape-checked, as 
           . "PIN or touches the cluster or a machine. Fix the line above and run it again.\n",
             "public_ip: $ip -- refused with validate()'s line";
         is_deeply $r->{events}, [], "public_ip: $ip -- nothing read, asked or deleted";
-        ok -f $config->status_file, "public_ip: $ip -- status.yaml kept";
+        ok -f legacy_file($config, q{status}), "public_ip: $ip -- status.yaml kept";
     }
 
     # Checked with a control plane recorded too: whether the fallback runs is

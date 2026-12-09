@@ -832,7 +832,8 @@ YAML
 
     ok -f $status,   'status.yaml kept on the early-return path';
     ok -f $deployed, 'deployed.yaml kept on the early-return path';
-    is $err, '', 'nothing on STDERR';
+    like $err, qr/\A\[WARN\] --keep_status goes away in the next release\..*which goes with the cluster\.\n\z/s,
+        'on STDERR only the note that --keep_status goes away (k480)';
 };
 
 done_testing;

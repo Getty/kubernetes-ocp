@@ -7,7 +7,15 @@ use Path::Tiny qw(path);
 
 use OCP;
 use OCP::Config;
+use OCP::ClusterObject ();
 use OCP::Cmd::Destroy;
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # karr k140: `ocp destroy` downgraded a failed provider delete to a STDERR
@@ -112,7 +120,7 @@ sub run_destroy {
 
 subtest 'a failed delete keeps status.yaml, reports incomplete, exits non-zero' => sub {
     my $config      = project($STATUS);
-    my $status_file = $config->status_file;
+    my $status_file = legacy_file($config, q{status});
     ok -f $status_file, 'status.yaml exists before destroy';
 
     my $r = run_destroy($config, die_on_id => '222');
@@ -143,7 +151,7 @@ subtest 'a failed delete keeps status.yaml, reports incomplete, exits non-zero' 
 
 subtest 'the all-succeeded path is unchanged' => sub {
     my $config      = project($STATUS);
-    my $status_file = $config->status_file;
+    my $status_file = legacy_file($config, q{status});
 
     my $r = run_destroy($config, die_on_id => undef);
 

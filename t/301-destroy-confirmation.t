@@ -8,6 +8,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k301: `ocp destroy` asked "Are you sure you want to destroy this cluster?
@@ -92,7 +100,7 @@ sub project {
 
 sub state_files {
     my ($config) = @_;
-    return ($config->status_file, $config->deployed_file,
+    return (legacy_file($config, q{status}), legacy_file($config, q{deployed}),
             $config->project_dir->child('kubeconfig.yaml'));
 }
 

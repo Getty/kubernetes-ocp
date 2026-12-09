@@ -8,6 +8,13 @@ use JSON::MaybeXS qw(encode_json);
 use Path::Tiny qw(path);
 use POSIX ();
 
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
+
 # Absolute, so a module required after a child's chdir into its project is
 # still this tree's.
 use lib "$FindBin::Bin/../lib";
@@ -20,6 +27,7 @@ use OCP;
 use OCP::ClusterKey;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
 use OCP::Keys;
 use OCP::Password;
 use OCP::Provider::Local;
@@ -262,7 +270,7 @@ subtest 'an ssh node with no host recorded: said on STDERR, named at the end, ex
     is $r->{ret}, 1, 'exit 1: two machines keep their install';
     is_deeply deleted($r), [ 'hetzner 111' ], 'police1 still deleted';
     ok !(grep { $_->[0] eq 'ssh key' } @{ $r->{events} }), 'no PIN2 asked: no ssh node has a host';
-    ok !-f $config->status_file, 'the local state still goes, as for every uninstall left (k180)';
+    ok !-f legacy_file($config, q{status}), 'the local state still goes, as for every uninstall left (k180)';
 };
 
 # ---------------------------------------------------------------- claim 2

@@ -9,6 +9,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k181: a Hetzner node with a providerId was skipped WITHOUT A WORD when
@@ -214,7 +222,7 @@ subtest 'no local token: the provider CR\'s Secret deletes the servers' => sub {
     is_deeply deleted($r), { 999 => 'cr-token', 111 => 'cr-token' },
         'the worker and the control plane are both deleted, with the CR token';
     is $r->{ret}, 0, 'exit 0' or diag $r->{err};
-    ok !-f $config->status_file, 'a clean teardown removes status.yaml';
+    ok !-f legacy_file($config, q{status}), 'a clean teardown removes status.yaml';
 };
 
 subtest 'each node is deleted with the token of its own provider' => sub {
@@ -293,7 +301,7 @@ YAML
     like $r->{err}, qr/not found/, 'with the reason the Secret could not be read';
     like $r->{err}, qr/token/i, 'and what is missing';
     unlike $r->{out}, qr/Cluster destroyed/, 'no success line';
-    ok -f $config->status_file, 'status.yaml untouched';
+    ok -f legacy_file($config, q{status}), 'status.yaml untouched';
 };
 
 subtest 'no token and no API: the status.yaml server is named, not skipped' => sub {
@@ -303,7 +311,7 @@ subtest 'no token and no API: the status.yaml server is named, not skipped' => s
     is $r->{ret}, 1, 'exit 1';
     is_deeply deleted($r), {}, 'nothing deleted';
     like $r->{err}, qr/police1.*111.*1\.1\.1\.1/, 'name, id and address on STDERR';
-    ok -f $config->status_file, 'status.yaml kept';
+    ok -f legacy_file($config, q{status}), 'status.yaml kept';
 };
 
 subtest 'with the local token nothing changes' => sub {

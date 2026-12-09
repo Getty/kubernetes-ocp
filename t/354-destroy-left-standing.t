@@ -8,6 +8,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k354: what `ocp destroy` leaves standing on purpose, and how the run ends
@@ -170,7 +178,7 @@ sub uninstalls { [ grep { $_->[0] eq 'delete' && $_->[1] ne 'hetzner' } @{ $_[0]
 
 sub state_files {
     my ($config) = @_;
-    return ($config->status_file, $config->deployed_file,
+    return (legacy_file($config, q{status}), legacy_file($config, q{deployed}),
             $config->project_dir->child('kubeconfig.yaml')->stringify);
 }
 
@@ -374,8 +382,8 @@ subtest '--keep_status: status.yaml and deployed.yaml kept, exit 1 all the same'
     my $config = project("$HCP$LOCAL_POOL", status => $POLICE1);
     my $r = run_destroy($config, api_down => 1, keep_status => 1);
     is $r->{ret}, 1, 'exit 1';
-    ok -f $config->status_file,   'status.yaml kept';
-    ok -f $config->deployed_file, 'deployed.yaml kept';
+    ok -f legacy_file($config, q{status}),   'status.yaml kept';
+    ok -f legacy_file($config, q{deployed}), 'deployed.yaml kept';
     ok !-f $config->project_dir->child('kubeconfig.yaml'), 'the kubeconfig removed, as always';
     is $r->{out}, "${POLICE1_OUT}Encrypted kubeconfig removed.\n", 'only the kubeconfig named';
     like $r->{err}, qr/\Q$CLOSING\E\z/, 'the closing line';

@@ -9,6 +9,7 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Choices;
 use OCP::ClusterKey ();
+use OCP::ClusterObject ();
 use OCP::Config;
 use OCP::ErrorLine ();
 use OCP::Provider;
@@ -25,8 +26,11 @@ option force => (
 
 option keep_status => (
     is  => 'ro',
-    doc => 'Keep the local cluster state (.ocp/status.yaml, .ocp/deployed.yaml)',
+    doc => 'Keep a leftover .ocp/status.yaml and .ocp/deployed.yaml (goes away in the next release)',
 );
+
+# Names the class that knows where the legacy files are, once (k480).
+sub _cluster_object_class { 'OCP::ClusterObject' }
 
 # What destroy reads of ocp.yaml, declared as its spec_paths: OCP::Role::Cmd
 # refuses their lines, validate()'s own, before a PIN is asked or the cluster
@@ -259,7 +263,8 @@ sub _cluster_api {
 
 # Every machine this cluster has, one entry each, workers first (k177).
 #
-# status.yaml records the control planes -- nothing else. Workers robocop
+# A leftover status.yaml records control planes -- nothing else, and only
+# for a checkout from before the cluster object (k480). Workers robocop
 # brought up exist only as OCPNodes, so while the API answers those are read
 # as the source of truth; the Hetzner label search and the ocp.yaml worker
 # pools are merged in on every run, not only when status.yaml is empty, so a
@@ -297,7 +302,7 @@ sub _collect_nodes {
         return 1;
     };
 
-    $add->({ %$_ }) for @{ $config->nodes_status };
+    $add->($_) for $self->_legacy_nodes($config);
 
     $add->(@$_) for $self->_ocpnode_entries($api);
 
@@ -423,6 +428,23 @@ sub _collect_nodes {
     my @workers = grep { ($_->{role} // '') eq 'worker' } @nodes;
     my @rest    = grep { ($_->{role} // '') ne 'worker' } @nodes;
     return [ @workers, @rest ];
+}
+
+# The nodes: list of a leftover .ocp/status.yaml, one copy of each entry that
+# is a mapping (k480). `ocp apply` writes that file no more: it adopts it into
+# the cluster object, but keeps it while it names a machine no OCPNode
+# carries -- a control plane recorded before February 2026 -- and this is
+# where destroy still finds and deletes that machine. Read here, not through
+# OCP::Config, and for one release: the next one reads no status.yaml at all.
+# A file that is no YAML stops the run before anything is touched, as it did
+# when OCP::Config read it.
+sub _legacy_nodes {
+    my ($self, $config) = @_;
+    my %file = $self->_cluster_object_class->legacy_files($config);
+    return unless -f $file{status};
+    my $status = $config->ocp->load_file($file{status});
+    return unless ref $status eq 'HASH' && ref $status->{nodes} eq 'ARRAY';
+    return map { +{ %$_ } } grep { ref $_ eq 'HASH' } @{ $status->{nodes} };
 }
 
 # What identifies a machine across the sources: its name, its address, its
@@ -923,6 +945,8 @@ sub execute {
 
     my $config = OCP::Config->new(file => $file);
 
+    $self->_say_keep_status_goes if $self->keep_status;
+
     my $secrets = OCP::Secrets->new(project_dir => $config->project_dir);
     # Initialize Hetzner provider if token available
     my $hetzner_token = $secrets->hetzner_token;
@@ -1273,8 +1297,8 @@ sub execute {
                    $node->{name}, $node->{provider},
                    $node->{providerId} // $node->{public_ip} // '?';
         }
-        print  STDERR "     .ocp/status.yaml is kept so a re-run can find them by\n";
-        print  STDERR "     providerId: fix the cause, then run `ocp destroy` again.\n";
+        print  STDERR "     The local state is kept so a re-run can find them again:\n";
+        print  STDERR "     fix the cause, then run `ocp destroy` again.\n";
     }
 
     # The machines that are not billed but not clean either (k180). The same
@@ -1346,9 +1370,12 @@ sub _said_left_standing {
 # was never rolled out. Nothing on the way to that was an error, so nothing
 # reported one.
 #
-# --keep_status is the documented opt-out; it covers status.yaml and
-# deployed.yaml only. The encrypted kubeconfig is removed unconditionally —
-# it is cluster access material, not cluster state.
+# Since the cluster object (k480) `ocp apply` writes neither file: they are
+# leftovers of a checkout from before it, found where
+# OCP::ClusterObject->legacy_files says, and the cluster's state is in the
+# object, which goes with the cluster. --keep_status keeps the leftovers for
+# this one release (see _say_keep_status_goes). The encrypted kubeconfig is
+# removed unconditionally — it is cluster access material, not cluster state.
 sub _cleanup_project_state {
     my ($self, $config) = @_;
 
@@ -1365,9 +1392,22 @@ sub _cleanup_project_state {
 # goes.
 sub _project_state_files {
     my ($self, $config) = @_;
+    my %legacy = $self->_cluster_object_class->legacy_files($config);
     return grep { -f $_ }
-        ($self->keep_status ? () : ($config->status_file, $config->deployed_file)),
+        ($self->keep_status ? () : map { "$_" } @legacy{qw( status deployed )}),
         $self->_kubeconfig_file($config);
+}
+
+# --keep_status, said once on STDERR before anything else (k480): what it
+# keeps, a leftover .ocp/status.yaml and .ocp/deployed.yaml, no `ocp apply`
+# writes any more, and the option goes with the next release.
+sub _say_keep_status_goes {
+    my ($self) = @_;
+    print STDERR "[WARN] --keep_status goes away in the next release. This run still keeps a\n";
+    print STDERR "       leftover .ocp/status.yaml and .ocp/deployed.yaml; ocp apply writes\n";
+    print STDERR "       neither any more: the cluster's state is in its cluster object\n";
+    print STDERR '       ('.$OCP::ClusterObject::KIND.' '.$OCP::ClusterObject::NAMESPACE.'/'
+               . $OCP::ClusterObject::NAME."), which goes with the cluster.\n";
 }
 
 sub _kubeconfig_file {
@@ -1383,7 +1423,7 @@ __END__
 
     ocp destroy            # prompts for confirmation
     ocp destroy --force    # skip prompt
-    ocp destroy --keep_status   # leave .ocp/status.yaml and .ocp/deployed.yaml behind
+    ocp destroy --keep_status   # keep a leftover .ocp/status.yaml and .ocp/deployed.yaml
 
 =description
 
@@ -1401,7 +1441,7 @@ project uploaded is left in place and may be re-used by a later C<ocp apply>.
 The token comes from where the server came from.  A node whose
 OCPNode names an C<OCPNodeProvider> is deleted with the token in that
 provider's Secret, read while the cluster API answers; a node that names
-none (a control plane from C<status.yaml>) with the local token from
+none (a control plane from a leftover C<status.yaml>) with the local token from
 C<secrets.yaml>, else the one in C<hetzner-default>.  The label search runs
 under every distinct token.  A server that no token reaches stops the
 teardown B<before anything is deleted>: its name, id and address and the
@@ -1486,8 +1526,8 @@ a C<name> of C<''> or C<0> (searched as written) -- is still torn down, so a
 newer C<validate()> never stands between a cluster and its teardown.
 
 The node list is merged from every source, one entry per machine
-(matched by name, address or provider id): C<.ocp/status.yaml> (the
-control planes); every OCPNode in the cluster, all roles, while the
+(matched by name, address or provider id): the C<nodes:> list of a
+leftover C<.ocp/status.yaml> (see below); every OCPNode in the cluster, all roles, while the
 cluster API answers (the only record of the workers robocop or
 C<ocp node add> brought up); the Hetzner servers carrying this cluster's
 label (L<OCP::Provider::Hetzner/list_servers_by_cluster>); and the worker
@@ -1541,23 +1581,33 @@ zero first so it does not provision a replacement for a worker it sees
 disappear.  A Hetzner server is deleted together with its known_hosts
 entries.
 
-After the run, both C<.ocp/status.yaml> and C<.ocp/deployed.yaml> are
-removed (unless C<--keep_status> is set) and the encrypted C<kubeconfig.yaml>
-is deleted.  Leaving C<deployed.yaml> behind was the bug behind C<ADR 0004>:
+C<ocp apply> keeps what the cluster became in its cluster object,
+C<OCPCluster ocp-system/cluster>, which lives in the cluster and goes with it:
+destroy does not touch it.  A checkout from before that object may still hold
+F<.ocp/status.yaml> and F<.ocp/deployed.yaml>, the files the state was kept
+in then (L<OCP::ClusterObject/legacy_files>).  C<ocp apply> adopts them into
+the object, but keeps F<status.yaml> while it names a machine no OCPNode
+carries, and destroy reads that file's C<nodes:> list itself, so such a
+machine is still found and deleted.  This release only: the next one reads no
+F<status.yaml>.
+
+After the run, a leftover C<.ocp/status.yaml> and C<.ocp/deployed.yaml> are
+removed (unless C<--keep_status> is set), each said on STDOUT, and the
+encrypted C<kubeconfig.yaml> is deleted.  Leaving C<deployed.yaml> behind was the bug behind C<ADR 0004>:
 a fresh C<ocp apply> compared a brand-new cluster against the hash file of
 the previous one and announced every component as "up to date" against a
 registry that was never rolled out.  Cleanup runs even when no nodes were
 found to delete — a teardown that discovers nothing on the
 wire is exactly the shape a project directory takes after a cluster was
 torn down out of band.  It is asked for first, the way the teardown is:
-an empty node list is also what a stale C<status.yaml> or a failed
+an empty node list is also what a failed
 read looks like while the cluster is alive, and the kubeconfig is the way in.
 The question names the files that would go; it needs a person at a terminal
 or C<--force>, and a no keeps every file and returns 1.  With nothing to
 remove nothing is asked.  It is B<skipped>, though, when any provider delete
-failed: the survivor is still running (and still billing) and
-C<status.yaml> is the only local record of its C<providerId>, so keeping it
-is what lets a re-run finish the job.
+failed: the survivor is still running (and still billing), and the
+kubeconfig that reaches its OCPNode, or a leftover C<status.yaml> that
+records its C<providerId>, is what lets a re-run find it and finish the job.
 
 A teardown that leaves something standing on purpose B<returns 1>.  Each
 such thing is said on STDERR as the run meets it, with B<NOT torn down>: a
@@ -1594,11 +1644,12 @@ local state is removed.
 
     --keep-status
 
-Keep C<.ocp/status.yaml> and C<.ocp/deployed.yaml> in place after
-teardown.  Useful when the next step is C<ocp apply> against the same
-spec and you want the reconcile path to start from a known-good hash set.
-It changes what is removed, not the exit code: a teardown that leaves
-something standing returns 1 either way.
+Keep a leftover C<.ocp/status.yaml> and C<.ocp/deployed.yaml> in place
+after teardown.  B<This option goes away in the next release>, and says so
+on STDERR when it is given: C<ocp apply> writes neither file any more, and
+the state of a cluster is in its cluster object, which goes with the
+cluster.  It changes what is removed, not the exit code: a teardown that
+leaves something standing returns 1 either way.
 
 =method execute
 

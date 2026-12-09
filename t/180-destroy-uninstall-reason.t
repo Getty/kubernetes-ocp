@@ -8,6 +8,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k180: since k175, OCP::Role::Provider::ExistingHost::delete_server dies
@@ -163,7 +171,7 @@ subtest 'a machine left with its install makes the run incomplete, exit 1' => su
     like $r->{err}, qr/rke2-uninstall\.sh/, 'the manual step is named';
     unlike $r->{out}, qr/Cluster destroyed/, 'no success line';
 
-    ok !-f $config->status_file,
+    ok !-f legacy_file($config, q{status}),
         'local state is still removed: an existing host is not a billed server';
 };
 

@@ -1,6 +1,10 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp destroy` still finds and deletes a machine that only a leftover
+      `.ocp/status.yaml` records, and removes leftover `.ocp/status.yaml` and
+      `.ocp/deployed.yaml`; `--keep_status` keeps them in this release and
+      says on STDERR that it goes away in the next one.
     - `ocp keys secure` and `ocp keys operator add|rm` find a Hetzner
       control plane with no `public_ip` in `ocp.yaml` at the kubeconfig's API
       server address, and no longer read `.ocp/status.yaml`. One rule names

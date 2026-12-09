@@ -8,6 +8,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k177: `ocp destroy --force` on an ssh-provider cluster whose worker robocop
@@ -208,7 +216,7 @@ subtest 'OCPNode workers are torn down, before the control plane' => sub {
     is_deeply $r->{events}[$stop_idx], [ patch => 'Deployment', 'robocop',
         { spec => { replicas => 0 } } ], 'scaled to zero replicas';
 
-    ok !-f $config->status_file, 'status.yaml removed on a clean teardown';
+    ok !-f legacy_file($config, q{status}), 'status.yaml removed on a clean teardown';
 };
 
 subtest 'a spec host-form worker already known as an OCPNode is uninstalled once' => sub {

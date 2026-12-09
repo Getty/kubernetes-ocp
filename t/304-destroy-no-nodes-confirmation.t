@@ -8,6 +8,14 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::Cmd::Destroy;
 use OCP::Config;
+use OCP::ClusterObject ();
+
+# A leftover legacy file of the project, where OCP::ClusterObject says (k480).
+sub legacy_file {
+    my ($config, $which) = @_;
+    my %f = OCP::ClusterObject->legacy_files($config);
+    return "$f{$which}";
+}
 
 #
 # k304: when `ocp destroy` found no nodes it printed "No nodes to destroy."
@@ -88,7 +96,7 @@ sub project {
 
 sub status_files {
     my ($config) = @_;
-    return ($config->status_file, $config->deployed_file);
+    return (legacy_file($config, q{status}), legacy_file($config, q{deployed}));
 }
 sub kubeconfig { $_[0]->project_dir->child('kubeconfig.yaml') }
 
@@ -313,7 +321,8 @@ subtest 'nothing to remove: nothing to ask' => sub {
     $r = run_destroy($config, stdin => "n\n", interactive => 0, keep_status => 1);
     is $r->{ret}, 0, '--keep_status, no kubeconfig: exit 0';
     is $r->{rest}, "n\n", 'STDIN was not read';
-    is $r->{err}, '', 'nothing on STDERR';
+    like $r->{err}, qr/\A\[WARN\] --keep_status goes away in the next release\..*\(OCPCluster ocp-system\/cluster\), which goes with the cluster\.\n\z/s,
+        'on STDERR only the note that --keep_status goes away (k480)';
     ok -f $_, path($_)->basename.' is kept' for status_files($config);
 };
 
