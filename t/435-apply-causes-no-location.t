@@ -11,6 +11,11 @@ use lib 'lib';
 use OCP;
 use OCP::Config;
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::AMDGPU;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Deploy;
@@ -186,7 +191,10 @@ sub run_reconcile {
     local *OCP::Cmd::Apply::_resource_exists      = sub { 1 };
     local *OCP::Cmd::Apply::_setup_cilium_gateway = sub { 'unchanged' };
     local *OCP::Cmd::Apply::_setup_lb_ipam        = $dies;
-    local *OCP::Cmd::Apply::_ensure_crds          = $dies;
+    # The node-CR block's first write; the CRDs went before it, with the
+    # cluster object (k480).
+    local *OCP::Cmd::Apply::CR::warn_install_time_changes     = sub { };
+    local *OCP::Cmd::Apply::_ensure_providers                 = $dies;
     local *OCP::Cmd::Apply::CR::missing_worker_ocpnodes       = sub { () };
     local *OCP::Cmd::Apply::CR::check_worker_phases           = $dies;
     local *OCP::Cmd::Apply::CR::sync_worker_meta              = sub { { patched => [], failed => [] } };
@@ -257,7 +265,7 @@ sub run_deploy {
     local *OCP::Cmd::Apply::_save_deployed_hash                   = $done;
     local *OCP::Cmd::Apply::_setup_cilium_gateway                 = $done;
     local *OCP::Cmd::Apply::_setup_lb_ipam                        = $dies;
-    local *OCP::Cmd::Apply::_ensure_crds                          = sub { die "STOP\n" };
+    local *OCP::Cmd::Apply::_ensure_providers                     = sub { die "STOP\n" };
     local *OCP::Cmd::Apply::AMDGPU::step = sub { { failed => [] } };
     return capture { OCP::Cmd::Apply::Deploy::deploy($apply, {
         config => $config, api => CrApi->new, cp_name => 'police1', cp_ip => '10.0.0.1',

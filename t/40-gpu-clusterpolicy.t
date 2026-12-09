@@ -10,6 +10,11 @@ use Scalar::Util qw(looks_like_number);
 use YAML::XS ();
 
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Share;
 use OCP::Versions;
 

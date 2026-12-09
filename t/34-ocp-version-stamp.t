@@ -10,6 +10,9 @@ use OCP::Config;
 use OCP::Cmd::Apply;
 use OCP::Cmd::Update;
 
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+
 #
 # `ocp update` gates on status.ocpVersion and `ocp version` reports it. The
 # only writer was update itself, at the end of a run it refused to start —
@@ -42,22 +45,27 @@ package Local::FakeOCP {
     sub verbose { 0 }
 }
 
-subtest 'apply stamps the OCP version into the status file' => sub {
+# Since k480 the stamp goes to the cluster object (status.release.ocpVersion),
+# not to .ocp/status.yaml: a second operator with the keys has no copy of
+# that file. t/480 covers the write over a fake API; here, that apply's stamp
+# reaches the object and leaves the status file alone.
+subtest 'apply stamps the OCP version into the cluster object' => sub {
     my $file   = project('stamped');
     my $config = OCP::Config->new(file => $file->stringify, ocp => $ocp);
+    my $object = OCPTest::FakeClusterObject->new;
+    my $apply  = OCP::Cmd::Apply->new(command_chain => [ Local::FakeOCP->new(config => "$file") ]);
 
-    ok !$config->status->{ocpVersion}, 'nothing recorded before';
+    no warnings 'redefine';
+    local *OCP::Cmd::Apply::_cluster_object = sub { $object };
+    $apply->_stamp_ocp_version($config);
 
-    OCP::Cmd::Apply::_stamp_ocp_version(undef, $config);
-
-    is $config->status->{ocpVersion}, $OCP::VERSION,
-        'the running OCP version is recorded';
-
-    my $reread = OCP::Config->new(file => $file->stringify, ocp => $ocp);
-    is $reread->status->{ocpVersion}, $OCP::VERSION,
-        'and it survives a reload, so update sees it in the next process';
+    is $object->release, $OCP::VERSION, 'the running OCP version is recorded in the object';
+    ok !-e $config->status_file, 'no .ocp/status.yaml written';
 };
 
+# The stamp update reads is the object's too (k480 step 4); the three answers
+# of that read are t/480-update-cluster-object.t's. Here: no cluster at all is
+# still told apart from a cluster that records no version.
 subtest 'update tells the two situations apart' => sub {
     my $undeployed = OCP::Cmd::Update->new(
         command_chain => [Local::FakeOCP->new(
@@ -67,12 +75,15 @@ subtest 'update tells the two situations apart' => sub {
     like $@, qr/not yet deployed/,
         'no cluster at all: says so';
 
+    my $object = OCPTest::FakeClusterObject->new;
+    no warnings 'redefine';
+    local *OCP::Cmd::Update::_cluster_object = sub { $object };
     my $unstamped = OCP::Cmd::Update->new(
         command_chain => [Local::FakeOCP->new(
             config => project('unstamped', deployed => 1)->stringify)],
     );
     eval { $unstamped->execute([], []) };
-    like $@, qr/did not record its version/,
+    like $@, qr/records no OCP version/,
         'a deployed cluster without a stamp is not called undeployed';
     unlike $@, qr/not yet deployed/,
         'and is not sent to `ocp apply first` as if nothing existed';

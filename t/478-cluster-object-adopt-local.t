@@ -17,6 +17,9 @@
 #     no OCPNode (also with no OCPNode CRD at all); an OCPNode list that fails
 #     for any other reason dies; deployed.yaml is judged on its own; a file that
 #     is no mapping is kept
+#   * no file goes before every read, the write and the read-back succeeded: a
+#     failing OCPNode list keeps deployed.yaml too, and adopts nothing
+#   * adopt_local prints nothing; lines and warnings go back to the caller
 #
 # Network-free and cluster-free: the same inline fake api as
 # t/477-cluster-object.t, project dirs under File::Temp.
@@ -386,6 +389,50 @@ subtest 'an OCPNode list that fails for another reason dies, status.yaml stays' 
     $api = FakeApi->new(object => object_with(), list_fail => "connect: Connection refused\n");
     ($r, $err) = adopt($api, project('status.yaml' => { nodes => $NODES }));
     like $err, qr/could not read OCPNodes in ocp-system: .*Connection refused/, 'a transport failure the same';
+};
+
+subtest 'a failing OCPNode list leaves deployed.yaml in place too, and writes nothing' => sub {
+    # deployed.yaml sorts before status.yaml: removing files as they are judged
+    # deleted it before the list that decides about status.yaml failed.
+    my $config = project('status.yaml' => { ocpVersion => '0.001', nodes => $NODES }, 'deployed.yaml' => { registry => 'abc' });
+    my $api = FakeApi->new(object => object_with(), list_fail => "Kubernetes API error (list OCPNode): 403 Forbidden\n");
+    my ($r, $err) = adopt($api, $config);
+    like $err, qr/\Acould not read OCPNodes in ocp-system: .*403/, 'the list failure reaches the caller';
+    ok -f status_file($config), 'status.yaml stays';
+    ok -f deployed_file($config), 'deployed.yaml stays';
+    is_deeply -f deployed_file($config) ? YAML::XS::LoadFile(''.deployed_file($config)) : undef,
+        { registry => 'abc' }, 'unchanged';
+    is_deeply $api->{status_writes}, [], 'nothing adopted: every read comes before the write';
+};
+
+subtest 'nothing is removed before the read-back, whichever file sorts first' => sub {
+    my $config = project('status.yaml' => { nodes => $NODES }, 'deployed.yaml' => { registry => 'abc' });
+    my $api = FakeApi->new(object => object_with(), drop_status => 1, ocpnodes => [
+        { status => { providerId => '123' } }, { status => { providerId => '456' } },
+    ]);
+    my ($r, $err) = adopt($api, $config);
+    like $err, qr/does not hold the hash of registry/, 'the read-back fails';
+    ok -f status_file($config) && -f deployed_file($config), 'both files stay';
+};
+
+#### the caller prints
+
+subtest 'adopt_local prints nothing: lines and warnings are the caller\'s to print' => sub {
+    # apply puts lines on STDOUT and warnings on STDERR; a print in here would
+    # bypass that split. A run that adopts, removes a file and keeps one.
+    my $config = project('status.yaml' => { ocpVersion => '0.001', nodes => $NODES }, 'deployed.yaml' => { registry => 'abc' });
+    my $api = FakeApi->new(object => object_with(), ocpnodes => []);
+    my ($out, $errout, $r, $err) = ('', '');
+    {
+        local *STDOUT; local *STDERR;
+        open STDOUT, '>', \$out    or die $!;
+        open STDERR, '>', \$errout or die $!;
+        ($r, $err) = adopt($api, $config);
+    }
+    is $err, '', 'no error';
+    ok scalar(@{ $r->{lines} }) && scalar(@{ $r->{warnings} }), 'it had lines and warnings to hand back';
+    is $out,    '', 'nothing on STDOUT';
+    is $errout, '', 'nothing on STDERR';
 };
 
 #### files that are no mappings

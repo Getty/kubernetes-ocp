@@ -32,6 +32,10 @@ use OCP::Config;
 use OCP::Secrets;
 use OCP::Provider;
 use OCP::Cmd::Apply;
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Deploy;

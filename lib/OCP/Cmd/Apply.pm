@@ -13,6 +13,7 @@ use YAML::XS ();
 use Digest::MD5;
 use HTTP::Tiny;
 
+use OCP::ClusterObject;
 use OCP::Config;
 use OCP::Drift;
 use OCP::K8s;
@@ -405,9 +406,25 @@ sub _find_share_dir {
 }
 
 #
-# Deploy hash tracking (.ocp/deployed.yaml) — see OCP::Cmd::Apply::DeployedHash.
-# Forwarders exist so the test surface and the callers inside this file keep
-# the same names.
+# The cluster object (OCPCluster ocp-system/cluster, k480): where apply records
+# the hashes of what it rolled out and the OCP release. One per call, on the
+# apply's API; the override point for tests.
+#
+
+sub _cluster_object {
+    my ($self) = @_;
+    return OCP::ClusterObject->new(api => $self->_k8s_api);
+}
+
+sub _ensure_cluster_object {
+    my ($self, $api, $config, %opt) = @_;
+    return OCP::Cmd::Apply::CR::ensure_cluster_object($self, $api, $config, %opt);
+}
+
+#
+# Deploy hash tracking (the cluster object's status.hashes) — see
+# OCP::Cmd::Apply::DeployedHash. Forwarders exist so the test surface and the
+# callers inside this file keep the same names.
 #
 
 sub _load_deployed_hashes {

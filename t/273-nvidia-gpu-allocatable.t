@@ -11,6 +11,11 @@ use YAML::XS ();
 use lib 'lib';
 
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::Deploy;
 use OCP::Cmd::Apply::Drift;
 use OCP::Cmd::Apply::Workloads;
@@ -223,7 +228,8 @@ sub gpu_step {
     my ($waits, $rv, $out, $err, $died) = with_cluster(sub {
         capture { OCP::Cmd::Apply::Workloads::setup_gpu_operator(new_apply($api), $config) }
     });
-    my $hashes = -f $config->deployed_file ? YAML::XS::LoadFile($config->deployed_file) : {};
+    # The record lives in the cluster's object since k480.
+    my $hashes = { %{ OCPTest::FakeClusterObject->for_api($api)->{hashes} } };
     return { outcome => $rv, out => $out, err => $err, died => $died, waits => $waits,
              reads => $api->{reads}, hashes => $hashes };
 }
@@ -408,7 +414,8 @@ subtest 'apply k285, the fresh deploy: a node short of its GPU after the rollout
         local *OCP::Cmd::Apply::_setup_nfd              = $done;
         local *OCP::Cmd::Apply::_setup_cilium_gateway   = $done;
         local *OCP::Cmd::Apply::AMDGPU::step            = sub { { failed => [] } };
-        local *OCP::Cmd::Apply::_ensure_crds            = sub { die "STOP\n" };
+        # The first step after the GPU ones; the CRDs went first of all (k480).
+        local *OCP::Cmd::Apply::_ensure_providers       = sub { die "STOP\n" };
         capture { OCP::Cmd::Apply::Deploy::deploy($apply, {
             config => $config, api => $api, cp_name => 'otho', cp_ip => '10.230.30.52',
             provider => 'ssh', ssh_key_path => '/nonexistent', deploy_step => 2,

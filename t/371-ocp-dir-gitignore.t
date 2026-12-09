@@ -14,7 +14,6 @@ use OCP::Keys;
 use OCP::KnownHosts;
 use OCP::Password;
 use OCP::Secrets;
-use OCP::Cmd::Apply::DeployedHash;
 
 #
 # k371: only `ocp init` wrote .ocp/.gitignore. A clone's .ocp/ is made by
@@ -27,8 +26,9 @@ use OCP::Cmd::Apply::DeployedHash;
 #      init's content, and git sees nothing under .ocp/;
 #   2. every writer that can make .ocp/ first does the same: the read unlock
 #      (k370), the write that caches the key (k360), generate_age_key,
-#      generate_ssh_key, status.yaml, deployed.yaml, the project's
-#      known_hosts;
+#      generate_ssh_key, status.yaml, the project's known_hosts (apply
+#      writes no deployed.yaml since k480: its hashes live in the cluster
+#      object);
 #   3. a .gitignore that is there is never replaced; a .ocp/ without one (made
 #      before this) gains one on the next write;
 #   4. only a .ocp/ gets one: a kubeconfig decrypted elsewhere does not;
@@ -122,8 +122,6 @@ subtest "a clone's first unlock: .ocp/ ignores itself, and git sees nothing in i
 };
 
 # Every writer that can be the first into .ocp/, each on a project with none.
-my $apply = bless {}, 'Local::Apply';
-sub Local::Apply::ocp { $ocp }
 
 my @writers = (
     [ 'the read unlock (k370): read_kubeconfig' => sub {
@@ -141,9 +139,6 @@ my @writers = (
           OCP::Secrets->new(project_dir => $_[0], ocp => $ocp)->generate_ssh_key } ],
     [ 'status.yaml (OCP::Config)' => sub {
           OCP::Config->new(file => $_[0]->child('ocp.yaml')->stringify)->save_status } ],
-    [ 'deployed.yaml (DeployedHash)' => sub {
-          my $config = OCP::Config->new(file => $_[0]->child('ocp.yaml')->stringify);
-          OCP::Cmd::Apply::DeployedHash::save($apply, $config, 'k371', 'hash-k371') } ],
     [ 'known_hosts (OCP::KnownHosts)' => sub {
           OCP::KnownHosts->new(file => OCP::KnownHosts->project_file($_[0]))->ensure_dir } ],
 );

@@ -8,6 +8,11 @@ use Path::Tiny qw(path);
 use lib 'lib';
 
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Config;
 use OCP::Rex;
 use OCP::Secrets;
@@ -97,7 +102,8 @@ subtest 'reconcile repairs the things it does not own' => sub {
 
     # A pre-existing cluster otherwise keeps an OCPNode with no status.
     like $reconcile, qr/_ensure_cp_ocpnode/, 'control-plane OCPNode is ensured';
-    like $reconcile, qr/_ensure_crds/,       'CRDs are ensured';
+    # The CRDs go first, with ocp-system and the cluster object (k480).
+    like $reconcile, qr/_ensure_cluster_object/, 'CRDs and the cluster object are ensured';
     like $reconcile, qr/_ensure_providers/,  'provider CRs are ensured';
 
     like $reconcile, qr/_setup_cilium_gateway/, 'Cilium Gateway is reconciled';
@@ -362,9 +368,11 @@ COREFILE
 # _setup_gpu_operator, _apply_cert_manager + _wait_cert_manager_and_create_issuers
 # (server-side applies), _configure_registry_dns (GET first, then a ConfigMap
 # apply when it differs — the read half is what OCP::Drift does read-only
-# anyway), _setup_cilium_gateway, _setup_lb_ipam, _ensure_crds,
-# _ensure_providers (writes Secrets), _migrate_legacy_nodes, _ensure_cp_ocpnode,
-# and _save_deployed_hash, which writes .ocp/deployed.yaml on disk.
+# anyway), _setup_cilium_gateway, _setup_lb_ipam, _ensure_cluster_object (the
+# CRDs, ocp-system, the cluster object's spec and the adoption of .ocp/'s
+# files, k480), _ensure_providers (writes Secrets), _migrate_legacy_nodes,
+# _ensure_cp_ocpnode, and _save_deployed_hash, which writes the cluster
+# object's status.hashes.
 #
 # The AMD GPU stack (k251) is no forwarder: OCP::Cmd::Apply::AMDGPU::setup is
 # recorded as 'AMDGPU::setup'. Its writes go through Rex::Rancher::K8s with a
@@ -383,7 +391,7 @@ my @WRITERS = qw(
     _save_deployed_hash
     _setup_cilium_gateway
     _setup_lb_ipam
-    _ensure_crds
+    _ensure_cluster_object
     _ensure_providers
     _migrate_legacy_nodes
     _ensure_cp_ocpnode
@@ -688,7 +696,7 @@ subtest 'the same run with the flag off does write' => sub {
 
     for my $step (qw(_setup_registry _setup_nfd _setup_gpu_operator AMDGPU::setup
                      _setup_cilium_gateway _setup_lb_ipam _configure_registry_dns
-                     _ensure_crds _ensure_cp_ocpnode)) {
+                     _ensure_cluster_object _ensure_cp_ocpnode)) {
         ok scalar(grep { $_ eq $step } @{ $r->{touched} }), "$step runs normally";
     }
 
@@ -1720,8 +1728,9 @@ subtest 'k278: reconcile -- a node-CR block that fails is unfinished, on STDERR'
     my $ok = reconcile(yaml => "nocert: true\n");
     unlike $ok->{out} . $ok->{err}, qr/node CR reconcile failed/, 'control: the block went through';
 
+    # The CRDs left this block for the start of the run (k480): their
+    # failure is the next subtest's.
     for my $case (
-        [ _ensure_crds       => "share/robocop/crds not found: this ocp ships no OCP CRDs\n" ],
         [ _ensure_providers  => "apply OCPNodeProvider/ssh-default failed: HTTP 403 forbidden\n" ],
         [ _ensure_cp_ocpnode => "apply OCPNode/cortex failed: HTTP 422 spec.nodeIP: field not declared\n" ],
     ) {
@@ -1735,6 +1744,21 @@ subtest 'k278: reconcile -- a node-CR block that fails is unfinished, on STDERR'
         is_deeply $r->{failed}, ['node CRs'], "$step: counted for the exit";
         unlike $r->{out}, qr/All \d+ component\(s\) up to date/, "$step: not summarised as up to date";
     }
+};
+
+# k480: the CRDs, ocp-system and the cluster object come first, and a run that
+# cannot set them up stops there -- before any step writes, since none of
+# them could record what it rolled out. It used to be the node-CR block's
+# counted [!!] and the run went on.
+subtest 'k480: reconcile -- a cluster object that cannot be set up stops the run first' => sub {
+    my $death = "Could not set up the cluster object (OCPCluster ocp-system/cluster), "
+              . "where ocp apply records what it rolls out: share/robocop/crds not found\n";
+    no warnings 'redefine';
+    local *OCP::Cmd::Apply::_ensure_cluster_object = sub { push @touched, '_ensure_cluster_object'; die $death };
+    my $r = eval { reconcile(yaml => "nocert: true\n") };
+    is $@, $death, 'the run dies with the cause, in one line';
+    is_deeply [ @touched ], [ '_ensure_cluster_object' ],
+        'no step after it was reached' or diag explain \@touched;
 };
 
 subtest 'k278: reconcile -- registry.local DNS and NFD failures are said on STDERR, not counted' => sub {

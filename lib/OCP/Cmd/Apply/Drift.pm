@@ -124,7 +124,7 @@ that failed holds that line back as well.
 The AMD GPU stack is covered by L<OCP::Cmd::Apply::AMDGPU/dry_run>, from
 the plan its step acts on: per component, what a real run would
 deploy, update or remove and on which nodes, with no call into
-Rex::Rancher::K8s and no write to F<.ocp/deployed.yaml>. A component a drift
+Rex::Rancher::K8s and no write to the cluster object. A component a drift
 entry already names is not counted a second time.
 
 C<run_remedy> is the only step here that leaves the process over SSH, and
@@ -180,6 +180,13 @@ sub reconcile_components {
     # --dry-run stops here. Everything below this line writes — see
     # dry_run_report for why that is the whole list and what it costs.
     return dry_run_report($self, $config, $cp_ip, $secrets) if $self->dry_run;
+
+    # OCP's CRDs, ocp-system and the cluster object first (k480): the steps
+    # below read and record the hashes of what they rolled out there, and an
+    # older cluster's .ocp/ files are adopted into it before the first read.
+    # Dies when it cannot be set up -- nothing was rolled out yet, and without
+    # the object nothing this run rolls out could be recorded.
+    $self->_ensure_cluster_object($self->_k8s_api, $config);
 
     my $updated = 0;
     my $checked = 0;
@@ -497,8 +504,8 @@ sub reconcile_components {
         }
     }
 
-    # The CR layer: CRDs, provider CRs and the observational control-plane
-    # OCPNode. All idempotent ensures, a handful of API calls, no waiting.
+    # The CR layer: provider CRs and the observational control-plane OCPNode
+    # (the CRDs went first, with the cluster object). All idempotent ensures, a handful of API calls, no waiting.
     #
     # Without this, a cluster bootstrapped by an older OCP kept an OCPNode with
     # no status forever — `ocp node ls` showed its control plane as Pending
@@ -509,7 +516,7 @@ sub reconcile_components {
         print "  [..] Checking node CRs...\n";
         eval {
             my $api = $self->_k8s_api;
-            $self->_ensure_crds($api);
+            # The CRDs were applied at the start of the run (k480).
             # Before the write below, which records ocp.yaml's value (k359).
             OCP::Cmd::Apply::CR::warn_install_time_changes($self, $api, $config);
             $self->_ensure_providers($api, $config, $secrets);
@@ -526,10 +533,10 @@ sub reconcile_components {
             });
             1;
         } or do {
-            # STDERR with its cause, and not complete (k278): this block is
-            # what puts a newer OCPNode/OCPNodeProvider CRD on the cluster
-            # (k291), the update `ocp node add --node_ip` sends the user to
-            # `ocp apply` for (k290).
+            # STDERR with its cause, and not complete (k278). The newer
+            # OCPNode/OCPNodeProvider CRD (k291), the update `ocp node add
+            # --node_ip` sends the user to `ocp apply` for (k290), went on
+            # with the cluster object at the start of the run (k480).
             # The cause in one line, without a Perl source location (k435).
             print STDERR '  [!!] node CR reconcile failed: '.OCP::ErrorLine::cause_line($@)."\n";
             push @unresolved, 'node CRs';
@@ -709,8 +716,9 @@ sub reconcile_components {
 # What runs instead is read-only: OCP::Drift is a detector by contract (its
 # own POD says so — "Detection is read-only"), and nothing else is called.
 # That is also why a dry run returns short of OCP::Cmd::Apply::Health::finish:
-# the health gate only reads the cluster, but it stamps status.ocpVersion on
-# its way out, and a run that changed nothing must not claim a version.
+# the health gate only reads the cluster, but it stamps the OCP release (the
+# cluster object, k480) on its way out, and a run that changed nothing must
+# not claim a version.
 #
 # What this can see is what the detector can name: component versions, the
 # registry.local record, addresses that moved away from the spec. What it

@@ -8,6 +8,11 @@ use Path::Tiny qw(path);
 use OCP;
 use OCP::ClusterKey;
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Drift;
@@ -599,6 +604,9 @@ subtest 'ocp update on k3s hands every Rex task the drift remedy params (k163)' 
     # cert-manager is upgraded over the cluster API (k198), so only Cilium is a
     # Rex task with remedy params to compare.
     my %task = (cilium => 'upgrade_cilium');
+    # _update_component records the version in the cluster object (k480).
+    no warnings 'redefine';
+    local *OCP::Cmd::Update::_cluster_object = sub { $CLUSTER_OBJECT };
     for my $comp (sort keys %task) {
         my $version = OCP::Versions->get_component_version($comp);
         my ($out, $err, $calls) = capture(sub {

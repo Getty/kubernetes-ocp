@@ -69,8 +69,8 @@ on a node whose allocation switched to DRA would hand out the same GPU twice.
 =item Reconcile
 
 Each component's options (version pin, affinity, resource naming) are hashed
-into C<.ocp/deployed.yaml>; an equal hash with the DaemonSet still in the
-cluster, running its pin, is C<unchanged>, anything else re-deploys. Its pin
+into the cluster object (C<status.hashes>, L<OCP::ClusterObject>); an equal
+hash with the DaemonSet still in the cluster, running its pin, is C<unchanged>, anything else re-deploys. Its pin
 is read as the drift probe on that DaemonSet reads it
 (L<OCP::Drift/version_against_pin>): an image changed in the cluster with the
 hash unchanged is the drift C<ocp status> counts as one C<ocp apply> closes,
@@ -662,7 +662,7 @@ sub step {
     my @found = OCP::Cmd::Apply::AMDGPU::dry_run($apply, $config);   # ocp apply --dry-run
 
 What L</setup> would do, said and not done: the same plan, the same
-comparison against F<.ocp/deployed.yaml> and the cluster, then no call into
+comparison against the recorded hashes and the cluster, then no call into
 Rex::Rancher::K8s and no write. On STDOUT, under C<[amd]>: the marker nodes
 with their allocation, and per component that a real run would deploy,
 redeploy, update or remove, what it finds and what it would do, with the pin
@@ -720,7 +720,7 @@ sub dry_run {
         my ($is, $verb) = $outcome eq 'restored' ? ('is gone from the cluster', 'redeploy')
                         : $off                   ? ("runs $off->[0], expected $off->[1]", 'update')
                         : $outcome eq 'updated'  ? ('was deployed with other options', 'update')
-                        : $present               ? ('has no record in .ocp/deployed.yaml', 'deploy')
+                        : $present               ? ('has no record in the cluster object', 'deploy')
                         :                          ('is not deployed', 'deploy');
         print "  [amd] $label $is\n"
             . "          would $verb it ($opts->{version}) on $on\n";

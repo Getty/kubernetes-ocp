@@ -55,7 +55,10 @@ no warnings 'once';
 #      node-ip to hold it against;
 #   5. `ocp apply` writes spec.nodeIP only after it ensured the CRDs, on the
 #      deploy path and the reconcile path, and a CRD apply that fails writes
-#      no OCPNode after it.
+#      no OCPNode after it. Since k480 the CRDs go first of all, with the
+#      ocp-system namespace and the cluster object, before the registry (the
+#      first step that records a hash); on the reconcile path a CRD apply
+#      that fails stops the run, where it used to go on without the CRDs.
 #
 
 my $ASKED    = '10.230.30.50';
@@ -450,11 +453,29 @@ subtest 'stored as asked: neither line' => sub {
 # and reconcile) and ensure_control_plane_ocpnodes (police2+, deploy only).
 # Neither reads the CRD: they rely on _ensure_crds having applied the one this
 # OCP ships first. Every other step of both paths is a no-op here; the CR
-# steps record the order they ran in.
+# steps, the namespace, the cluster object and the registry record the order
+# they ran in.
+#
+# k480 moved the CRDs from the CR block to the start of both paths, with the
+# ocp-system namespace and the cluster object's spec: the registry and every
+# later step record their hashes in that object. The claim above holds and
+# gets stricter -- CRDs, namespace and object before the first hash-gated
+# step. What it replaces: on the reconcile path a CRD apply that fails used
+# to leave the run going without the CRDs (the CR block's [!!]); now it stops
+# the run with its cause, since nothing the run rolls out could be recorded.
 
 package BootOcp    { sub new { bless {}, shift } sub verbose { 0 } }
 package ReconDrift { sub detect { [] } sub probe_targets { () } }
-package NoApi      { sub new { bless {}, shift } }
+package NoApi      {
+    sub new    { bless { order => $_[1] }, $_[0] }
+    sub ensure { push @{ $_[0]{order} }, 'namespace' if ($_[1]{kind} // '') eq 'Namespace'; 1 }
+}
+package OrderObject {
+    sub new          { bless { order => $_[1] }, $_[0] }
+    sub ensure_spec  { push @{ $_[0]{order} }, 'cluster object'; 1 }
+    sub adopt_local  { { lines => [], warnings => [] } }
+    sub legacy_files { () }
+}
 
 package main;
 
@@ -505,7 +526,8 @@ subtest 'deploy: CRDs first, then the OCPNodes that carry spec.nodeIP' => sub {
     my $apply = OCP::Cmd::Apply->new(command_chain => [ BootOcp->new ]);
     my $done = sub { 'unchanged' };
     no warnings 'redefine';
-    local *OCP::Cmd::Apply::_setup_registry                       = $done;
+    local *OCP::Cmd::Apply::_cluster_object = sub { OrderObject->new(\@order) };
+    local *OCP::Cmd::Apply::_setup_registry = sub { push @order, 'registry'; 'unchanged' };
     local *OCP::Cmd::Apply::_configure_registry_dns               = $done;
     local *OCP::Cmd::Apply::_setup_nfd                            = $done;
     local *OCP::Cmd::Apply::_setup_gpu_operator                   = $done;
@@ -522,11 +544,13 @@ subtest 'deploy: CRDs first, then the OCPNodes that carry spec.nodeIP' => sub {
     local *OCP::Cmd::Apply::_ensure_cp_ocpnode              = $step{cp};
     local *OCP::Cmd::Apply::_ensure_control_plane_ocpnodes  = sub { $step{cps}->(); die "STOP\n" };
     my $r = capture { OCP::Cmd::Apply::Deploy::deploy($apply, {
-        config => config_for($HA), api => NoApi->new, cp_name => 'otho', cp_ip => '10.230.30.52',
+        config => config_for($HA), api => NoApi->new(\@order), cp_name => 'otho', cp_ip => '10.230.30.52',
         provider => 'ssh', ssh_key_path => '/nonexistent', deploy_step => 2,
     }) };
     is $r->{died}, "STOP\n", 'deploy reached the police2+ OCPNodes' or return diag $r->{died};
-    is_deeply \@order, [ 'crds', 'police1 OCPNode', 'police2+ OCPNodes' ], 'in this order';
+    is_deeply \@order, [ 'crds', 'namespace', 'cluster object', 'registry',
+                         'police1 OCPNode', 'police2+ OCPNodes' ], 'in this order'
+        or diag explain \@order;
     ok writes_after_crds(\@order), 'no spec.nodeIP written before the CRD that declares it';
 };
 
@@ -535,15 +559,16 @@ sub reconcile_order {
     my @order;
     my %step = cr_steps(\@order, %o);
     my $apply = OCP::Cmd::Apply->new(command_chain => [ BootOcp->new ]);
-    $apply->{_k8s_api} = NoApi->new;
+    $apply->{_k8s_api} = NoApi->new(\@order);
     my $noop = sub { 0 };
     no warnings 'redefine';
+    local *OCP::Cmd::Apply::_cluster_object = sub { OrderObject->new(\@order) };
     local *OCP::Secrets::read_kubeconfig  = sub { "apiVersion: v1\n" };
     local *OCP::Cmd::Apply::_k8s_api      = sub { $_[0]{_k8s_api} };
     local *OCP::Cmd::Apply::rex_prober    = sub { undef };
     local *OCP::Drift::new                = sub { bless {}, 'ReconDrift' };
     local *OCP::Cmd::Apply::AMDGPU::step  = sub { { changed => 0, failed => [] } };
-    local *OCP::Cmd::Apply::_setup_registry         = $noop;
+    local *OCP::Cmd::Apply::_setup_registry         = sub { push @order, 'registry'; 0 };
     local *OCP::Cmd::Apply::_configure_registry_dns = $noop;
     local *OCP::Cmd::Apply::_setup_nfd              = $noop;
     local *OCP::Cmd::Apply::_setup_gpu_operator     = $noop;
@@ -564,15 +589,19 @@ sub reconcile_order {
 subtest 'reconcile: CRDs first, then police1\'s OCPNode' => sub {
     my $r = reconcile_order();
     is $r->{died}, '', 'the reconcile ran' or return diag $r->{died};
-    is_deeply $r->{order}, [ 'crds', 'police1 OCPNode' ],
+    is_deeply $r->{order}, [ 'crds', 'namespace', 'cluster object', 'registry', 'police1 OCPNode' ],
         'in this order; police2+ are not written here' or diag explain $r->{order};
     ok writes_after_crds($r->{order}), 'no spec.nodeIP written before the CRD that declares it';
 };
 
-subtest 'reconcile: a CRD apply that fails writes no OCPNode after it' => sub {
+subtest 'reconcile: a CRD apply that fails writes no OCPNode after it, and stops the run' => sub {
     my $r = reconcile_order(crds_dies => "server-side apply of CustomResourceDefinition failed: 403\n");
-    is $r->{died}, '', 'the reconcile went on' or return diag $r->{died};
-    is_deeply $r->{order}, [ 'crds' ], 'police1\'s OCPNode was not written onto the CRD that was there';
+    is $r->{died}, 'Could not set up the cluster object (OCPCluster ocp-system/cluster), '
+                 . 'where ocp apply records what it rolls out: '
+                 . "server-side apply of CustomResourceDefinition failed: 403\n",
+        'the run stops with the cause, in one line' or diag $r->{died};
+    is_deeply $r->{order}, [ 'crds' ],
+        'nothing after it: no namespace, no object, no registry, no OCPNode on the CRD that was there';
 };
 
 done_testing;

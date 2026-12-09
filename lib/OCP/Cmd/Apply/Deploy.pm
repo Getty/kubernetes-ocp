@@ -94,8 +94,10 @@ cert-manager ready + issuers created (we let it start during Gateway
 
 =item *
 
-CR layer (CRDs, providers, CP OCPNode) — observational, runs even
-without workers.
+CR layer (providers, CP OCPNode) — observational, runs even
+without workers. OCP's CRDs, the C<ocp-system> namespace and the cluster
+object (L<OCP::Cmd::Apply::CR/ensure_cluster_object>) come before the
+registry, the first step that records a hash (k480).
 
 =item *
 
@@ -127,6 +129,14 @@ sub deploy {
     my $provider     = $args->{provider};
     my $ssh_key_path = $args->{ssh_key_path};
     my $deploy_step  = $args->{deploy_step} // 2;
+
+    # OCP's CRDs, ocp-system and the cluster object before anything else
+    # (k480): every hash-gated step below reads and records what it rolled
+    # out in that object, and the release stamp at the end goes there too.
+    # Fresh: this cluster was just bootstrapped, so .ocp/ files left in the
+    # project are an earlier cluster's -- dropped, never adopted (k43).
+    print "  [..] Ensuring OCP's CRDs and the cluster object...\n";
+    $self->_ensure_cluster_object($api, $config, fresh => 1);
 
     # Deploy registry (pull-through cache + local) FIRST after node Ready.
     # MUST succeed: all image pulls go through this.
@@ -227,8 +237,8 @@ sub deploy {
     }
 
     # CR-first worker flow:
-    #   1. Ensure CRDs always (regardless of robocop_enabled) so observational
-    #      CP CR + any future node tooling can work.
+    #   1. The CRDs are there already: _ensure_cluster_object applied them
+    #      first, regardless of robocop_enabled (k480).
     #   2. Ensure OCPNodeProvider + Secret CRs for every provider referenced.
     #   3. Write CP OCPNode CR (phase=Ready, observational).
     #   4. If robocop_enabled: deploy robocop -- with or without workers.
@@ -238,8 +248,7 @@ sub deploy {
     #      OCP::Node.
     my $workers = $config->workers;
     print "\n";
-    print "Step " . ($deploy_step + 1) . ": Ensure CRDs and provider CRs\n";
-    $self->_ensure_crds($api);
+    print "Step " . ($deploy_step + 1) . ": Ensure provider and node CRs\n";
     $self->_ensure_providers($api, $config, $secrets);
     $self->_migrate_legacy_nodes($api);
     # deploy runs right after the bootstrap, which handed its install exactly

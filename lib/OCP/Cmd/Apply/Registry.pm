@@ -22,10 +22,11 @@ Two parts of the cluster the apply path always owns: the docker.io pull-through
 cache (ocp-cache) and the local registry (ocp-registry) — either of which can
 be replaced with an external cache/upstream, and both default to a built-in
 container registry fronted by a NodePort service. Plus C<stamp_ocp_version>,
-which writes C<status.ocpVersion> so C<ocp update> knows what is deployed.
+which records this OCP's release in the cluster object
+(L<OCP::ClusterObject/stamp_release>) so C<ocp update> knows what is deployed.
 
-The "up to date" verdict here is interesting: the deploy-hash file in
-.ocp/deployed.yaml is only one of two inputs. C<registry_running> asks the
+The "up to date" verdict here is interesting: the recorded deploy hash (the
+cluster object's C<status.hashes>) is only one of two inputs. C<registry_running> asks the
 cluster whether the deployment is actually there before deciding — otherwise
 an `ocp destroy` left a record of a registry that no longer existed, and the
 next apply happily declared it up to date (see the comment on
@@ -216,14 +217,15 @@ sub generate_manifest {
     return $self->ocp->dump(@resources);
 }
 
-# `ocp update` and `ocp version` both read status.ocpVersion — update refuses
-# to run without it, version cannot name what is deployed. Nothing ever wrote
-# it except update itself, so on a cluster this very CLI had just bootstrapped
-# `ocp update` answered "Cluster not yet deployed. Run 'ocp apply' first."
+# `ocp update` and `ocp version` both read the OCP release rolled out — update
+# refuses to run without it, version cannot name what is deployed. Nothing ever
+# wrote it except update itself, so on a cluster this very CLI had just
+# bootstrapped `ocp update` answered "Cluster not yet deployed. Run 'ocp apply'
+# first." Recorded in the cluster object (k480), not in .ocp/status.yaml: a
+# second operator with the keys has no copy of that file.
 sub stamp_ocp_version {
     my ($self, $config) = @_;
-    $config->set_status('ocpVersion', $OCP::VERSION);
-    $config->save_status;
+    $self->_cluster_object->stamp_release;
     return;
 }
 

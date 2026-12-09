@@ -13,6 +13,11 @@ use YAML::XS ();
 use lib 'lib';
 
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::Drift;
 use OCP::Cmd::Apply::K8s;
 use OCP::Cmd::Apply::Workloads;

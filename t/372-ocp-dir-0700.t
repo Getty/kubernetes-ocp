@@ -16,7 +16,6 @@ use OCP::KnownHosts;
 use OCP::Password;
 use OCP::Secrets;
 use OCP::StateDir;
-use OCP::Cmd::Apply::DeployedHash;
 
 #
 # k372: .ocp/ was made with Path::Tiny's mkpath default, 0777 less the umask
@@ -28,7 +27,7 @@ use OCP::Cmd::Apply::DeployedHash;
 #   1. every writer that can make .ocp/ first makes it 0700 under umask 022:
 #      ocp init's step 3, generate_age_key, generate_ssh_key, the first PIN1
 #      unlock on a clone (spew_secure), decrypt_kubeconfig_to_file into
-#      .ocp/, status.yaml (OCP::Config), deployed.yaml (DeployedHash), the
+#      .ocp/, status.yaml (OCP::Config) (no deployed.yaml since k480), the
 #      project's known_hosts, a kubeconfig merged or written (-o) into .ocp/;
 #   2. each of them leaves a 0755 .ocp/ that is there at 0755 -- and so does
 #      restore_age_recipient, which needs .ocp/age.key and so never makes it;
@@ -107,8 +106,6 @@ my $origin = origin();
 my $keyfile = path(tempdir(CLEANUP => 1))->child('age.key');
 $origin->child('.ocp', 'age.key')->copy($keyfile);
 
-my $apply = bless {}, 'Local::Apply';
-sub Local::Apply::ocp { $ocp }
 
 # [ name, writer, what the project needs first ]: nothing for an empty
 # directory with an ocp.yaml, 'bare' for one without, 'clone' for the
@@ -135,9 +132,6 @@ my @writers = (
       }, 'sops' ],
     [ 'status.yaml (OCP::Config)' => sub {
           OCP::Config->new(file => $_[0]->child('ocp.yaml')->stringify)->save_status } ],
-    [ 'deployed.yaml (DeployedHash)' => sub {
-          my $config = OCP::Config->new(file => $_[0]->child('ocp.yaml')->stringify);
-          OCP::Cmd::Apply::DeployedHash::save($apply, $config, 'k372', 'hash-k372') } ],
     [ 'known_hosts (OCP::KnownHosts)' => sub {
           OCP::KnownHosts->new(file => OCP::KnownHosts->project_file($_[0]))->ensure_dir } ],
     [ 'a kubeconfig merged into .ocp/ (OCP::Kubeconfig)' => sub {

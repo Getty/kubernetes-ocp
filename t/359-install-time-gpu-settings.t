@@ -16,6 +16,11 @@ use Kubernetes::REST::APIError;
 use OCP;
 use OCP::Config;
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Drift;
 use OCP::Cmd::Apply::Workloads;
@@ -283,7 +288,8 @@ subtest 'apply: a read that fails is said with its cause, and stops nothing' => 
 
 subtest 'the reconcile path compares before it writes the CR; its dry run says it too' => sub {
     my $src = path('lib/OCP/Cmd/Apply/Drift.pm')->slurp_utf8;
-    like $src, qr/Checking node CRs.*?\$self->_ensure_crds\(\$api\);\s*(?:#[^\n]*\n\s*)*OCP::Cmd::Apply::CR::warn_install_time_changes\(\$self, \$api, \$config\);\s*\$self->_ensure_providers\(/s,
+    # The CRDs left this block for the start of the run in k480.
+    like $src, qr/Checking node CRs.*?my \$api = \$self->_k8s_api;\s*(?:#[^\n]*\n\s*)*OCP::Cmd::Apply::CR::warn_install_time_changes\(\$self, \$api, \$config\);\s*\$self->_ensure_providers\(/s,
         'reconcile: right before _ensure_providers, which records ocp.yaml\'s value';
     like $src, qr/sub dry_run_report \{.*?OCP::Cmd::Apply::CR::warn_install_time_changes\(\$self, \$self->_k8s_api, \$config\);.*?^\}/ms,
         'the dry run of the reconcile path';
@@ -411,6 +417,9 @@ sub status_of {
     local *OCP::Kubernetes::new                = sub { $k8s };
     local *OCP::Drift::detect                  = sub { [] };
     local *OCP::Cmd::Status::rex_prober        = sub { undef };
+    # k480: the OCP release line reads the cluster object; not this test's claim
+    # (t/482 holds it).
+    local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
     return capture { $cmd->execute([], []) };
 }
 

@@ -329,6 +329,24 @@ sub adopt_local {
         $want->("the hash of $_", $deployed->{$_}, 'hashes', $_) for sort keys %$deployed;
     }
 
+    # Judge every file before anything is written or removed: the OCPNode list
+    # can fail, and a file removed before it did would be lost with the run.
+    my (@remove, @keep);
+    for my $which (@present) {
+        my $why;
+        if (!$local{$which}) {
+            $why = 'it is not a mapping, so nothing in it was read';
+        }
+        elsif ($which eq 'status') {
+            my @left = $self->_unrecorded_legacy_nodes($local{status});
+            $why = 'it is the only record of '
+                 . join(', ', map { ($_->{name} // 'a node').' (provider id '.$_->{providerId}.')' } @left)
+                 . ', which no OCPNode carries'
+                if @left;
+        }
+        defined $why ? push(@keep, [ $file{$which}, $why ]) : push(@remove, $file{$which});
+    }
+
     if (@expect) {
         $self->patch_status(%patch);
 
@@ -348,28 +366,16 @@ sub adopt_local {
             . join(', ', @{ $result{adopted} }).'.';
     }
 
-    for my $which (@present) {
-        my $path = $file{$which};
-        my $name = '.ocp/'.$path->basename;
-        my $why;
-        if (!$local{$which}) {
-            $why = 'it is not a mapping, so nothing in it was read';
-        }
-        elsif ($which eq 'status') {
-            my @left = $self->_unrecorded_legacy_nodes($local{status});
-            $why = 'it is the only record of '
-                 . join(', ', map { ($_->{name} // 'a node').' (provider id '.$_->{providerId}.')' } @left)
-                 . ', which no OCPNode carries'
-                if @left;
-        }
-        if (defined $why) {
-            push @{ $result{kept} }, "$path";
-            push @{ $result{warnings} }, "$name is kept: $why.";
-            next;
-        }
+    # Every read and the read-back succeeded: only now does a file go.
+    for my $k (@keep) {
+        my ($path, $why) = @$k;
+        push @{ $result{kept} }, "$path";
+        push @{ $result{warnings} }, '.ocp/'.$path->basename." is kept: $why.";
+    }
+    for my $path (@remove) {
         $path->remove;
         push @{ $result{removed} }, "$path";
-        push @{ $result{lines} }, "Removed $name: the cluster object holds the cluster's state now.";
+        push @{ $result{lines} }, 'Removed .ocp/'.$path->basename.": the cluster object holds the cluster's state now.";
     }
 
     return \%result;
@@ -411,6 +417,11 @@ C<nodes:> list is not adopted; the OCPNodes hold the nodes.
 
 =item * What was written is read back, and a value that is not there is an
 error with both files kept: a dropped status write answers 2xx (ADR 0009).
+
+=item * No file is removed before every read (the object, the files, the
+OCPNode list), the write and the read-back have succeeded; a failure in any
+of them leaves both files where they were. A failed OCPNode list also comes
+before the write, so then nothing is adopted either.
 
 =item * F<.ocp/status.yaml> is kept, with a warning, while its C<nodes:> list
 names a C<providerId> no OCPNode carries: the file is then the only record

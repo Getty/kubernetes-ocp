@@ -19,6 +19,9 @@ use OCP::Config;
 use OCP::Drift;
 use OCP::Versions;
 
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+
 # Loaded before any glob below is set, so its own subs cannot replace them.
 require Rex::Rancher::K8s;
 
@@ -252,6 +255,8 @@ sub new_apply {
 # (the step's options), on_wait (called with the seconds waited so far after
 # each wait: the cluster moving on), run (called with the apply command and
 # the config instead of the step).
+my %OBJECT;    # project dir => its OCPTest::FakeClusterObject
+
 sub run_step {
     my ($api, %o) = @_;
     my $dir    = $o{dir} // project();
@@ -260,9 +265,13 @@ sub run_step {
     my %impl   = (fake_lib($api), %{ $o{impl} // {} });
     my $waited = 0;
     my ($r, $out, $err);
+    # The project's cluster object (k480): one per project dir, kept across
+    # runs as the dir is -- the hashes live in its status.hashes.
+    my $object = $OBJECT{$dir} //= OCPTest::FakeClusterObject->new;
     {
         no strict 'refs';
         no warnings qw( redefine once );
+        local *OCP::Cmd::Apply::_cluster_object = sub { $object };
         local (*Rex::Rancher::K8s::deploy_amd_device_plugin, *Rex::Rancher::K8s::deploy_amd_node_labeller,
                *Rex::Rancher::K8s::deploy_amd_dra_driver,    *Rex::Rancher::K8s::deploy_amd_metrics_exporter,
                *Rex::Rancher::K8s::remove_amd_device_plugin, *Rex::Rancher::K8s::remove_amd_node_labeller,
@@ -285,8 +294,7 @@ sub run_step {
     $api->{calls} = [];
     return { r => $r, out => $out, err => $err, dir => $dir, apply => $apply, waited => $waited,
              calls => \@calls, fns => [ map { $_->[0] } @calls ],
-             hashes => (-f $dir->child('.ocp/deployed.yaml')
-                        ? YAML::XS::LoadFile($dir->child('.ocp/deployed.yaml')) : {}) };
+             hashes => { %{ $object->{hashes} } } };
 }
 
 sub call_opts { my ($res, $fn) = @_; my ($c) = grep { $_->[0] eq $fn } @{ $res->{calls} }; $c && $c->[1] }
@@ -390,7 +398,7 @@ subtest 'trigger: a marker node gets the plugin and the labeller, with the pins'
     like $res->{out}, qr/\[ok\] AMD GPU node labeller deployed/, 'labeller reported';
     is $res->{r}{changed}, 2, 'two changes';
     ok $res->{hashes}{'amd-gpu-device-plugin'} && $res->{hashes}{'amd-gpu-node-labeller'},
-        'both recorded in deployed.yaml';
+        'both recorded in the cluster object';
     ok !exists $res->{hashes}{'amd-gpu-dra-driver'}, 'no DRA record';
     is $res->{err}, '', 'nothing on STDERR';
 };
@@ -749,6 +757,9 @@ subtest 'DeployedHash: forget drops a record, removed is a change' => sub {
     my $dir    = project();
     my $config = config_for($dir);
     my $apply  = new_apply(AmdApi->new);
+    my $object = OCPTest::FakeClusterObject->new;
+    no warnings 'redefine';
+    local *OCP::Cmd::Apply::_cluster_object = sub { $object };
     OCP::Cmd::Apply::DeployedHash::save($apply, $config, $_, 'h') for qw(a b);
     OCP::Cmd::Apply::DeployedHash::forget($apply, $config, 'a');
     is_deeply OCP::Cmd::Apply::DeployedHash::load($apply, $config), { b => 'h' }, 'only that one';
@@ -1044,8 +1055,8 @@ subtest 'k277 after the worker join: a read that fails is not "no AMD node"' => 
 # claims:
 #   1. per component, on STDOUT, what a real run would do and on which nodes;
 #      a component nothing selects and nothing has is not named;
-#   2. no call into Rex::Rancher::K8s, .ocp/deployed.yaml byte for byte as it
-#      was;
+#   2. no call into Rex::Rancher::K8s, the recorded hashes (the cluster
+#      object's, k480) as they were and not written;
 #   3. the real run that follows changes exactly what the dry run said;
 #   4. a read it could not make is "could not be checked" with its cause on
 #      STDERR and an error entry -- never a guess either way.
@@ -1054,17 +1065,20 @@ subtest 'k277 after the worker join: a read that fails is not "no AMD node"' => 
 my %V = map { $_ => OCP::Versions->get_component_version($_) }
         qw( amd_device_plugin amd_dra_driver amd_metrics_exporter );
 
-# The dry run against $api (%o as for run_step), with deployed.yaml as it was
-# before and after.
+# The dry run against $api (%o as for run_step), with the recorded hashes as
+# they were before and after, and the writes made to them.
 sub dry_step {
     my ($api, %o) = @_;
     my $dir    = $o{dir} // project();
-    my $file   = $dir->child('.ocp', 'deployed.yaml');
-    my $before = -f $file ? $file->slurp_raw : undef;
+    my $object = $OBJECT{$dir} //= OCPTest::FakeClusterObject->new;
+    my $before = { %{ $object->{hashes} } };
+    my $calls  = @{ $object->calls };
     my $res    = run_step($api, %o, dir => $dir,
         run => sub { [ OCP::Cmd::Apply::AMDGPU::dry_run(@_) ] });
     $res->{deployed_before} = $before;
-    $res->{deployed_after}  = -f $file ? $file->slurp_raw : undef;
+    $res->{deployed_after}  = { %{ $object->{hashes} } };
+    $res->{hash_writes} = [ grep { $_->[0] =~ /\A(?:set_hash|forget_hash)\z/ }
+                            @{ $object->calls }[ $calls .. $#{ $object->calls } ] ];
     return $res;
 }
 
@@ -1088,7 +1102,8 @@ sub dry_changes {
 sub untouched {
     my ($dry, $what) = @_;
     is_deeply $dry->{fns}, [], "$what: no Rex::Rancher::K8s call";
-    is $dry->{deployed_after}, $dry->{deployed_before}, "$what: .ocp/deployed.yaml as it was";
+    is_deeply $dry->{deployed_after}, $dry->{deployed_before}, "$what: the recorded hashes as they were";
+    is_deeply $dry->{hash_writes}, [], "$what: no hash written";
 }
 
 subtest 'k261: a fresh AMD node -- the deploys and where, none of them made' => sub {
@@ -1191,7 +1206,7 @@ subtest 'k261: a DaemonSet gone, an option changed, one OCP never recorded' => s
     my $nolab = "gpu:\n  amd:\n    labeller: false\n";
     $dry = dry_step($api, gpu => $nolab);
     untouched($dry, 'unrecorded');
-    like $dry->{out}, qr/^  \[amd\] AMD GPU device plugin has no record in \.ocp\/deployed\.yaml\n {10}would deploy it \(\Q$V{amd_device_plugin}\E\) on synapse$/m,
+    like $dry->{out}, qr/^  \[amd\] AMD GPU device plugin has no record in the cluster object\n {10}would deploy it \(\Q$V{amd_device_plugin}\E\) on synapse$/m,
         'in the cluster, not recorded, selected: deployed';
     like $dry->{out}, qr/^  \[amd\] AMD GPU node labeller is no longer selected \(gpu\.amd\.labeller is false\)\n {10}would remove it$/m,
         'in the cluster, not recorded, not selected: removed';
@@ -1269,7 +1284,7 @@ subtest 'k261: a Rex::Rancher without the functions -- the WARN, and a real run 
 
 #
 # k350: a DaemonSet of the stack that runs another image than its pin while
-# .ocp/deployed.yaml still holds the hash OCP deployed it with -- changed
+# the recorded hash is still the one OCP deployed it with -- changed
 # outside OCP (kubectl set image, an edit). The k250 probe names it as drift a
 # real run closes (self_healing), and ocp status counts it so. The step judged
 # by the hash alone: up to date, nothing deployed, and the next ocp status

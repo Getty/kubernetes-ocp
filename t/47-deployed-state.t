@@ -8,11 +8,15 @@ use YAML::XS ();
 
 use OCP::Config;
 use OCP::Cmd::Apply;
+
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
 use OCP::Cmd::Destroy;
 
 #
-# .ocp/deployed.yaml records the manifest hash of every component OCP rolled
-# out, and a component whose hash is unchanged is skipped (ADR 0008). What the
+# .ocp/deployed.yaml recorded the manifest hash of every component OCP rolled
+# out -- the cluster object's status.hashes since k480 -- and a component
+# whose hash is unchanged is skipped (ADR 0008). What the
 # file never was is evidence: it says what OCP did, not what the cluster has.
 #
 # `ocp destroy` removed .ocp/status.yaml and the encrypted kubeconfig but left
@@ -146,10 +150,8 @@ sub setup_registry {
     my $dir = path(tempdir(CLEANUP => 1));
     my $config = FakeConfig->new(dir => $dir, %{ $opt{config} // {} });
 
-    if (my $hashes = $opt{deployed}) {
-        $dir->child('.ocp')->mkpath;
-        YAML::XS::DumpFile($config->deployed_file, $hashes);
-    }
+    # The record lives in the cluster object since k480 (status.hashes).
+    my $object = OCPTest::FakeClusterObject->new(hashes => { %{ $opt{deployed} // {} } });
 
     my $apply = OCP::Cmd::Apply->new(command_chain => [ FakeOcp->new ]);
     my $api = FakeApi->new(have => $opt{have} // {}, strategy => $opt{strategy} // {});
@@ -157,6 +159,8 @@ sub setup_registry {
 
     @applied = ();
     @events  = ();
+    no warnings 'redefine';
+    local *OCP::Cmd::Apply::_cluster_object = sub { $object };
     my ($out, $outcome) = capture_stdout { $apply->_setup_registry($config) };
 
     return {
@@ -165,8 +169,8 @@ sub setup_registry {
         applied => [@applied],
         events  => [@events],
         patches => $api->{patches} // [],
-        hashes  => -f $config->deployed_file
-            ? YAML::XS::LoadFile($config->deployed_file) : {},
+        hashes  => { %{ $object->{hashes} } },
+        legacy  => -e $dir->child('.ocp', 'deployed.yaml'),
     };
 }
 
@@ -176,6 +180,7 @@ subtest 'a cluster with no registry gets one' => sub {
     is $r->{outcome}, 'deployed', 'reported as a first deployment';
     is scalar @{ $r->{applied} }, 1, 'the manifest was applied';
     ok $r->{hashes}{registry}, 'and the hash was recorded';
+    ok !$r->{legacy}, 'in the cluster object: no .ocp/deployed.yaml written (k480)';
 
     $REGISTRY_MANIFEST_HASH = $r->{hashes}{registry};
 };
@@ -523,9 +528,8 @@ lbipam: true
 YAML
     $dir->child('.ocp')->mkpath;
 
-    if (my $hashes = $opt{deployed}) {
-        YAML::XS::DumpFile($dir->child('.ocp', 'deployed.yaml'), $hashes);
-    }
+    # The record lives in the cluster object since k480 (status.hashes).
+    my $object = OCPTest::FakeClusterObject->new(hashes => { %{ $opt{deployed} // {} } });
 
     my $config = OCP::Config->new(file => $dir->child('ocp.yaml')->stringify);
 
@@ -570,6 +574,8 @@ YAML
         *OCP::Cmd::Apply::_setup_cilium_gateway       = sub { 'unchanged' };
         *OCP::Cmd::Apply::_setup_lb_ipam              = sub { 1 };
         *OCP::Cmd::Apply::_ensure_crds                = sub { 1 };
+        *OCP::Cmd::Apply::_cluster_object             = sub { $object };
+        *OCP::Cmd::Apply::_ensure_cluster_object      = sub { 1 };
         *OCP::Cmd::Apply::_ensure_providers           = sub { 1 };
         *OCP::Cmd::Apply::_migrate_legacy_nodes       = sub { 1 };
         *OCP::Cmd::Apply::_ensure_cp_ocpnode          = sub { 1 };

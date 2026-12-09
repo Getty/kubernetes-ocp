@@ -11,6 +11,11 @@ use YAML::XS ();
 use lib 'lib';
 
 use OCP::Cmd::Apply;
+use lib 't/lib';
+use OCPTest::FakeClusterObject;
+# k480: apply keeps its hashes and release stamp in the cluster object; here
+# an in-memory one (t/480 drives the real one over a fake API).
+my $CLUSTER_OBJECT = OCPTest::FakeClusterObject->install;
 use OCP::Cmd::Apply::Drift;
 use OCP::Cmd::Apply::K8s;
 use OCP::Cmd::Apply::Workloads;
@@ -22,7 +27,7 @@ use OCP::Versions;
 #
 # k351: NFD (Deployment node-feature-discovery/nfd-master) or the GPU Operator
 # (Deployment gpu-operator/gpu-operator) runs another image than its pin while
-# .ocp/deployed.yaml still holds the hash OCP deployed it with -- changed
+# the recorded hash is still the one OCP deployed it with -- changed
 # outside OCP (kubectl set image, an edit). The OCP::Drift probe reads that
 # image and names it as drift a real run closes (self_healing), and ocp status
 # counts it so. setup_nfd and setup_gpu_operator judged by the hash and
@@ -255,8 +260,8 @@ sub run_step {
             : capture { $WL{$c}{step}->($apply, $config) };
     };
     $r->{patches} = $api->{patches};
-    my $file = $dir->child('.ocp', 'deployed.yaml');
-    $r->{record}  = -f $file ? YAML::XS::LoadFile("$file") : {};
+    # The record is the cluster object's status.hashes since k480.
+    $r->{record}  = { %{ OCPTest::FakeClusterObject->for_api($api)->{hashes} } };
     return $r;
 }
 
@@ -293,6 +298,8 @@ sub deployed {
     my $first = run_step($api, $dir, $c);
     die "the first deploy of $c failed: $first->{died}" if $first->{died};
     die "the first deploy of $c was '@{ $first->{rv} }'\n" unless "@{ $first->{rv} }" eq 'deployed';
+    # "the record as it was" below means nothing over an empty one.
+    die "the first deploy of $c recorded no $WL{$c}{record} hash\n" unless $first->{record}{ $WL{$c}{record} };
     return ($api, $dir, $first);
 }
 

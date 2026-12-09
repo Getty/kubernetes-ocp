@@ -11,6 +11,7 @@ use YAML::XS ();
 
 use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::K8s ();
+use OCP::ClusterObject ();
 use OCP::Config ();
 use OCP::Drift ();
 use OCP::ErrorLine ();
@@ -23,7 +24,9 @@ use OCP::SSH;
 
 =head1 SYNOPSIS
 
+    OCP::Cmd::Apply::CR::ensure_cluster_object($apply, $api, $config);
     OCP::Cmd::Apply::CR::ensure_crds($apply, $api);
+    OCP::Cmd::Apply::CR::ensure_system_namespace($apply, $api);
     my $left    = OCP::Cmd::Apply::CR::skip_newer_crd($cmd, $api, $crd_doc);
     OCP::Cmd::Apply::CR::ensure_providers($apply, $api, $config, $secrets);
     OCP::Cmd::Apply::CR::ensure_cp_ocpnode($apply, $api, $cp_info);
@@ -70,6 +73,25 @@ L<OCP::Drift/crd_schema_diff>. A CRD it cannot read is not written over
 blind: it dies with the cause. C<skip_newer_crd> is that judgement for one
 CRD document, and C<ocp deploy-robocop> (L<OCP::Cmd::DeployRobocop>) makes it
 too.
+
+C<ensure_cluster_object> is the first write of both apply paths, right
+after the API handle exists (k480): C<ensure_crds>, the C<ocp-system>
+namespace (C<ensure_system_namespace>) and the cluster object's spec
+(L<OCP::ClusterObject/ensure_spec>), then
+L<OCP::ClusterObject/adopt_local> -- what it adopted and removed as C<[ok]>
+lines on STDOUT, a legacy file it kept and why as a C<[WARN]> on STDERR,
+counted in C<{_apply_warnings}>. Every hash-gated step after it reads and
+records what it rolled out in that object. A failure of the CRDs, the
+namespace or the spec dies C<Could not set up the cluster object (OCPCluster
+ocp-system/cluster), where ocp apply records what it rolls out: CAUSE>, one
+line, before anything is adopted; a failed adoption dies with its cause too.
+With C<fresh =E<gt> 1> (the deploy path, right after a bootstrap) nothing is
+adopted: no cluster existed before the run, so the legacy files belong to
+one that is gone, and C<drop_legacy_files> removes them, one STDOUT line
+each (none in a dry run) -- except a F<status.yaml> whose C<nodes:> list
+names a C<providerId>: kept, with a C<[WARN]> on STDERR counted in
+C<{_apply_warnings}>, since a machine of that cluster may still exist and
+the file is its only record. Nothing of it is adopted either way.
 
 C<ensure_cp_ocpnode> writes the first control plane's OCPNode with the phase
 its Node has at that moment: C<Ready> when the Node named after the control
@@ -165,16 +187,104 @@ sub skip_newer_crd {
     return 1;
 }
 
+# The ocp-system namespace OCP's own objects live in (idempotent via ensure).
+sub ensure_system_namespace {
+    my ($self, $api) = @_;
+    $api->ensure({
+        apiVersion => 'v1',
+        kind       => 'Namespace',
+        metadata   => { name => 'ocp-system' },
+    });
+    return;
+}
+
+# The first writes of both apply paths, right after the API handle exists
+# (k480): OCP's CRDs, ocp-system and the cluster object's spec, then what an
+# older cluster kept in .ocp/ adopted into it. Every hash-gated step after this
+# reads and records what it rolled out in that object, so it has to be there
+# first -- the hashes used to be saved long before the CRDs were applied.
+# adopt_local prints nothing: what it did goes to STDOUT, a file it kept and
+# why to STDERR. A failure stops the run with its cause: without the object
+# there is nowhere to record what the run rolls out.
+#
+# fresh => 1 is the deploy path, right after a bootstrap: no cluster existed
+# before this run, so .ocp/status.yaml and .ocp/deployed.yaml left in the
+# project belong to one that is gone. Adopting them would bring the k43 bug
+# back (its hashes make apply skip components this cluster never had); they
+# are removed instead, one STDOUT line each. A dry run removes nothing.
+sub ensure_cluster_object {
+    my ($self, $api, $config, %opt) = @_;
+    my $object = $self->_cluster_object;
+    my $ok = eval {
+        $self->_ensure_crds($api);
+        ensure_system_namespace($self, $api);
+        $object->ensure_spec($config);
+        1;
+    };
+    die 'Could not set up the cluster object ('.$OCP::ClusterObject::KIND.' '
+        . $OCP::ClusterObject::NAMESPACE.'/'.$OCP::ClusterObject::NAME
+        . '), where ocp apply records what it rolls out: '
+        . OCP::ErrorLine::cause_line($@)."\n"
+        unless $ok;
+    print '  [ok] ensured '.$OCP::ClusterObject::KIND.'/'.$OCP::ClusterObject::NAME."\n";
+
+    return drop_legacy_files($self, $config) if $opt{fresh};
+
+    my $adopted = eval { $object->adopt_local($config, dry_run => $self->dry_run) }
+        or die 'Could not adopt .ocp/status.yaml and .ocp/deployed.yaml into the cluster object: '
+             . OCP::ErrorLine::cause_line($@)."\n";
+    print "  [ok] $_\n" for @{ $adopted->{lines} };
+    if (my @kept = @{ $adopted->{warnings} }) {
+        print STDERR "  [WARN] $_\n" for @kept;
+        push @{ $self->{_apply_warnings} }, 'local state kept';
+    }
+    return $adopted;
+}
+
+# The legacy state files of a cluster that is gone, removed and named on
+# STDOUT; nothing of them goes into the object. Returns the removed paths.
+# One exception: a status.yaml whose nodes: list holds a providerId is kept,
+# with a [WARN] on STDERR counted as an apply warning -- a machine of that
+# earlier cluster may still exist at the provider, and the file is its only
+# record (the case adopt_local and `ocp destroy` keep it for).
+sub drop_legacy_files {
+    my ($self, $config) = @_;
+    return [] if $self->dry_run;
+    my %file = $self->_cluster_object->legacy_files($config);
+    my @removed;
+    for my $which (sort keys %file) {
+        my $path = $file{$which};
+        next unless -e $path;
+        if ($which eq 'status' && (my @ids = legacy_provider_ids($self, $config, $path))) {
+            print STDERR '  [WARN] .ocp/'.$path->basename.' is kept: it names provider id(s) '
+                . join(', ', @ids).' of an earlier cluster; a machine may still exist at the'
+                . " provider, and this file is its only record\n";
+            push @{ $self->{_apply_warnings} }, 'local state kept';
+            next;
+        }
+        $path->remove;
+        push @removed, "$path";
+        print '  [ok] Dropped .ocp/'.$path->basename
+            . ": left over from an earlier cluster, not this one\n";
+    }
+    return \@removed;
+}
+
+# The providerIds the nodes: list of a legacy status.yaml names.
+sub legacy_provider_ids {
+    my ($self, $config, $path) = @_;
+    my $status = $config->ocp->load_file("$path");
+    return unless ref $status eq 'HASH' && ref $status->{nodes} eq 'ARRAY';
+    return map  { "$_->{providerId}" }
+           grep { ref $_ eq 'HASH' && defined $_->{providerId} && !ref $_->{providerId}
+                  && length $_->{providerId} } @{ $status->{nodes} };
+}
+
 sub ensure_providers {
     my ($self, $api, $config, $secrets) = @_;
     my $ns = 'ocp-system';
 
-    # Ensure ocp-system namespace exists (idempotent via ensure).
-    $api->ensure({
-        apiVersion => 'v1',
-        kind       => 'Namespace',
-        metadata   => { name => $ns },
-    });
+    ensure_system_namespace($self, $api);
 
     my %seen;
     for my $entry (@{$config->control_planes}, @{$config->workers}) {

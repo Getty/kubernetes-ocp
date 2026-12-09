@@ -4,6 +4,8 @@ package OCP::Cmd::Apply::Health;
 use strict;
 use warnings;
 
+use OCP::ErrorLine ();
+
 =head1 SYNOPSIS
 
     my $health = OCP::Cmd::Apply::Health::check($apply, $api);
@@ -380,6 +382,17 @@ sub finish {
     print "API Endpoint: ", $config->api_url($args{cp_ip}), "\n" if $args{cp_ip};
     print "\n";
 
+    # The OCP release this run rolled out, in the cluster object (k480): what
+    # `ocp update` and `ocp version` read. An API write now, not a local file,
+    # so it can fail -- and a release that is not recorded leaves `ocp update`
+    # unable to tell what is deployed: [!!] with its cause, counted, before the
+    # closing lines that name what did not complete.
+    eval { $self->_stamp_ocp_version($config); 1 } or do {
+        print STDERR '  [!!] Could not record the OCP release in the cluster object: '
+            . OCP::ErrorLine::cause_line($@)."\n";
+        push @{ $self->{_failed_components} }, 'OCP release record';
+    };
+
     my @failed = @{ $self->{_failed_components} // [] };
 
     if ($unhealthy) {
@@ -407,8 +420,6 @@ sub finish {
         print STDERR "Apply did not complete: " . join(', ', @failed) . " failed.\n";
         print STDERR "The cluster is not at spec; fix the cause and run ocp apply again.\n";
     }
-
-    $self->_stamp_ocp_version($config);
 
     return ($unhealthy || @failed) ? 1 : 0;
 }
