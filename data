@@ -1,0 +1,26 @@
+---
+class: standard
+created: 2026-12-09T17:36:53Z
+id: 490
+priority: medium
+status: todo
+tags:
+- choices
+- infra
+- state
+title: 'kubernetes.etcd: choose etcd or SQLite for a K3s cluster'
+updated: 2026-12-09T17:36:53Z
+---
+
+Maintainer decision 2026-12-09: RKE2 always runs on etcd. With K3s it is a choice in ocp.yaml, with etcd or without. The default is WITHOUT (false) -- confirmed by the maintainer -- which is exactly what a K3s cluster gets today, so no existing ocp.yaml changes meaning.
+
+WHY: an OCP K3s cluster runs on SQLite today, because OCP sets no cluster-init (found while verifying k483). etcd is what ocp snapshot / ocp restore (k483, k484) work on and what several K3s control planes (k488) need; SQLite is the lighter choice for a small dev machine.
+
+PLAN
+1. choices: kubernetes.etcd, a boolean validated like the other switches. On rke2, etcd: false is refused (RKE2 has no such choice); etcd: true on rke2 is accepted, it says what is the case anyway.
+2. infra: the first K3s server gets cluster-init when the key is true. Rex::Rancher writes the config; if it has no way to pass cluster-init, that is a card on the rex-rancher board, not a local workaround.
+3. Changing the key on a running cluster: false -> true is a documented K3s conversion (restart with cluster-init); true -> false is not possible. Both are reported as drift with the step; apply never converts silently. Whether ocp update does the conversion: decide on the card.
+4. The comment at share/Rexfile:599 (first server (cluster-init)) is false for K3s today -- correct it with this.
+5. ocp snapshot on a K3s cluster without etcd refuses with one line naming this key.
+
+DONE: t/ for the choices lines and the generated config; one real K3s run with etcd: true (smoke); docs/configuration.md.
