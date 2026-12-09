@@ -21,7 +21,9 @@ small controller that runs *inside* the cluster and manages worker nodes, so
 nodes can come and go while your laptop is closed.
 
 This README takes you from nothing to a running cluster and back, with
-copy-paste commands. No prior Kubernetes, RKE2 or Cilium knowledge assumed.
+copy-paste commands. You do not have to study RKE2 or Cilium to install the
+cluster. OCP does no monitoring, and it does not replace Kubernetes knowledge:
+running workloads on the cluster and debugging them is still yours.
 
 ---
 
@@ -32,12 +34,12 @@ the one before it:
 
 | | Component | What it is for |
 |---|---|---|
-| **1** | **RKE2** (or K3s) | The Kubernetes distribution itself. Pinned version, not "whatever is newest". Pick either — OCP treats them as equals. |
+| **1** | **RKE2** (or K3s) | The Kubernetes distribution itself. Pinned version, not "whatever is newest". RKE2 is the default and the choice for a live cluster; K3s is the alternative for a small or dev setup and runs one control plane. Several control planes need RKE2. |
 | **2** | **Registry cache + local registry** | `ocp-cache` pulls through to docker.io so image pulls stop hammering the internet; `ocp-registry` is an in-cluster store for your own images. CoreDNS is patched so `registry.local` resolves; a `coredns-custom` snippet of your own for that name on K3s is respected and reported if it points elsewhere, but OCP does not maintain it. Comes up first — everything else pulls through it. |
 | **3** | **Node Feature Discovery** | Labels each node with what the hardware actually is. Always installed; the GPU step reads its labels. |
 | **4** | **NVIDIA GPU stack** | GPU Operator, container toolkit, device plugin and DCGM exporter — installed **only** when NFD reports an NVIDIA card. No card, no GPU pods, no noise. |
 | **5** | **cert-manager** | Issues TLS certificates. Self-signed out of the box; add `ssl.email` to `ocp.yaml` and you get Let's Encrypt issuers too. |
-| **6** | **Cilium** | The entire network layer: eBPF CNI, kube-proxy *replaced* (not supplemented), Gateway API for ingress, and LB-IPAM to hand out LoadBalancer IPs. |
+| **6** | **Cilium** | The entire network layer: eBPF CNI, kube-proxy *replaced* (not supplemented), Gateway API for ingress, and LB-IPAM to hand out LoadBalancer IPs. Installed as a Helm release, because upstream offers nothing else; Helm is used nowhere else. Pod traffic between nodes is not encrypted by OCP; if you need that, set it through `cilium.helm_values` in `ocp.yaml` (OCP does not test it). |
 | **7** | **CRDs + `robocop`** | `OCPNode` and `OCPNodeProvider` resources, and the controller that reconciles them, so the cluster can grow and shrink on its own. |
 
 At the end, `ocp apply` does not just report that its own steps finished. It
@@ -54,7 +56,9 @@ The things you would otherwise have to remember yourself:
   CRDs, for instance) are pinned together.
 - **It notices when reality drifts.** `ocp status` compares the running cluster
   against your spec and the pinned versions, and says what diverged. `ocp
-  update` closes the gap for what can be fixed in place.
+  update` closes the gap for what can be fixed in place. A Kubernetes
+  (RKE2/K3s) version upgrade is not one of those: it is manual today, and
+  `ocp update` only reports it.
 - **Your spec lives in git; the cluster's status does not.** `ocp.yaml` is what
   you want. What *is* gets read back from the cluster, never cached into your
   config behind your back.
@@ -79,7 +83,10 @@ nothing else to install.
 **2. Somewhere to put a cluster.** Either:
 
 - a **Hetzner Cloud API token** — Hetzner Cloud console → your project →
-  Security → API tokens. OCP creates and destroys the servers for you; or
+  Security → API tokens. OCP creates and destroys the servers for you. The
+  token is also stored in the cluster as a Kubernetes Secret, readable by any
+  cluster admin: use one Hetzner project per cluster
+  ([details](docs/security.md#the-hetzner-api-token-in-the-cluster)); or
 - **a server you can SSH into as root** — bare metal, a VM, or your own
   laptop. OCP installs Kubernetes onto it but never creates or deletes the
   machine itself.
@@ -135,20 +142,17 @@ Check that it works:
 ocp --help
 ```
 
-Prefer to make it permanent? Put the alias in your `~/.bashrc` or `~/.zshrc`.
-`latest` is the newest release. To pin one instead, use its version as the
-tag: `raudssus/ocp:0.001`.
+To make it permanent, put the alias in your `~/.bashrc` or `~/.zshrc`.
+`latest` is the newest release; to pin one, use its version as the tag:
+`raudssus/ocp:0.001`.
 
-The same image is published to a second location, so you are never stuck
-waiting for one registry to come back:
+The same image is also published to GitHub's registry, built from the same
+release tag. The rest of this guide uses the Docker Hub name:
 
 ```bash
 docker pull raudssus/ocp                    # Docker Hub — the default
 docker pull ghcr.io/getty/kubernetes-ocp    # GitHub Container Registry
 ```
-
-CI builds and pushes both from the same release tag. Use
-whichever you prefer; the rest of this guide assumes the Docker Hub name.
 
 ## Step 2 — Create your project
 
@@ -437,13 +441,12 @@ ocp keys authorized-keys | ssh root@yourworker 'cat >> ~/.ssh/authorized_keys'
 ocp keys authorized-keys --purpose admin | ssh root@yourserver 'cat >> ~/.ssh/authorized_keys'
 ```
 
-**Put the PIN2 layer back on an admin key that was stored without it.** Before
-the fix for a PIN2 of `"0"`, `ocp init` and `ocp keys secure` stored the admin
-key under PIN1 alone. `ocp keys add-pin2` finds every such key, asks a new PIN2
-twice and re-encrypts the same key under both layers, so no machine needs
-anything. When every admin key has its PIN2 layer it says so and changes
-nothing; without a terminal (or `--pins-stdin`) it refuses and writes nothing.
-Commit `keys.yaml` afterwards:
+**Put the PIN2 layer back on an admin key that was stored without it** (an
+older `ocp init` or `ocp keys secure` with a PIN2 of `"0"` stored it under PIN1
+alone). `ocp keys add-pin2` asks a new PIN2 twice and re-encrypts the same key
+under both layers, so no machine needs anything. When every admin key has its
+PIN2 layer it changes nothing; without a terminal (or `--pins-stdin`) it
+refuses. Commit `keys.yaml` afterwards:
 
 ```bash
 ocp keys add-pin2
@@ -492,8 +495,16 @@ Stated plainly, so nothing surprises you halfway through:
   front of them: the kubeconfig and every other client keeps pointing at the
   first control plane's address, so losing that one machine still costs you
   API access even though the rest of the cluster is fine.
-- **k3s does not support multiple control planes at all.** Configure more than
-  one and `ocp apply` prints a loud warning and bootstraps only the first.
+- **k3s runs one control plane.** Several control planes with k3s are planned,
+  not built: configure more than one and `ocp apply` prints a loud warning and
+  bootstraps only the first.
+- **No backup that leaves the machine.** RKE2 keeps its own scheduled etcd
+  snapshots on each control plane's disk (its default: every 12 hours, five
+  kept); OCP changes nothing about that, copies none of them off the machine and
+  has no restore yet. A K3s cluster from OCP runs without etcd and has no such
+  snapshots. Several control planes protect against a dead server, not against
+  a mistake.
+- **A Kubernetes version upgrade is manual.** `ocp update` only reports it.
 - **`robocop.security_level: inject` does not survive a pod restart.** The
   key lives only in robocop's memory; after a restart robocop is not Ready
   and holds back the OCPNodes that need SSH until you run `ocp inject-key`
@@ -504,6 +515,13 @@ Stated plainly, so nothing surprises you halfway through:
   fails is named and the project stays in dev mode until a re-run gets it.
 - **Not on CPAN, ever.** This distribution builds with `no_cpan = 1`. Docker
   image or git checkout.
+
+### Planned, not built
+
+Decided, but none of this exists yet: a cluster object and a cluster-wide lock
+(k480–k487 hold the cards), `ocp snapshot` and `ocp restore`, `ocp node
+rebuild`, an RKE2 upgrade through `ocp update`, and robocop off by default or
+running outside the cluster.
 
 ## Where to read more
 

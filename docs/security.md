@@ -211,6 +211,18 @@ now and what to rotate. A machine that cannot be reached does not hold up the
 revocation: it is named, with the line to remove there by hand, the exit code
 is 1, and the entry and the recipient go anyway.
 
+## The Hetzner API token in the cluster
+
+On a Hetzner cluster `ocp apply` also stores the Hetzner API token in the
+cluster, as the Kubernetes Secret `hetzner-api-token-hetzner` in `ocp-system`
+(key `token`), because robocop and the CLI's node reconcile read it back from
+there to create servers. Any cluster admin can read that Secret, and the token
+can create and delete every server in its Hetzner project.
+
+Use **one Hetzner project per cluster**. Then a compromised cluster reaches no
+further than itself. `ocp.yaml` and the committed files do not hold the token
+in the clear; this Secret is the one place it is.
+
 ## What goes into git
 
 **Commit these** — all encrypted, safe in a public repo:

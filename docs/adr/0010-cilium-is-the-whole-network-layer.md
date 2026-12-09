@@ -17,7 +17,8 @@ is spoken for.
 
 Cilium covers the whole list in one component: CNI, L3/L4/L7 network policy,
 kube-proxy replacement via eBPF, WireGuard encryption, Gateway API ingress,
-service-mesh features, DNS policy and Hubble observability.
+service-mesh features, DNS policy and Hubble observability. *(amended
+2026-12-09, see below)*
 
 *Rationale partly reconstructed:* the code and commit history record the moves
 (Traefik removed in favour of Cilium Gateway API, `a5a598d`, 2026-02-16; Cilium
@@ -67,3 +68,40 @@ sshd and the apiserver.
   is the deliberate default, and NodePort plus the Gateway is the answer.
 - The `cilium` CLI is downloaded per architecture, which is one of the places
   ADR 0020 has to hold.
+
+## Amendment 2026-12-09
+
+The context above counted two features among the reasons for Cilium:
+
+> Cilium covers the whole list in one component: CNI, L3/L4/L7 network policy,
+> kube-proxy replacement via eBPF, WireGuard encryption, Gateway API ingress,
+> service-mesh features, DNS policy and Hubble observability.
+
+OCP enables neither of them. Nothing in `lib/` or `share/` turns on WireGuard
+or Hubble: `_cilium_opts` in `share/Rexfile` passes no encryption and no
+Hubble values, and `Rex::Rancher::Cilium` adds none of its own. What runs is
+the Cilium chart's default. That default has transparent encryption off
+(`encryption.enabled: false`) and leaves the agent's own Hubble server on
+(`hubble.enabled: true`) but Hubble Relay and the UI off, so there is no
+cluster-wide flow view and nothing in OCP reads one (Cilium Helm reference,
+checked 2026-12-09). Both words came from the planning document of the first
+commit (`392ddb1`, 2026-02-15), which listed them as part of the target
+picture. They were never built, and they are not part of why OCP chose Cilium.
+The maintainer confirmed this on 2026-12-09.
+
+The decision does not move: Cilium is still the only network component OCP
+installs, for the reasons that remain (CNI, network policy, kube-proxy
+replacement, Gateway API, LB-IPAM).
+
+What follows from it, and was not written down:
+
+- **Pod traffic between nodes is not encrypted.** A packet from a pod on one
+  node to a pod on another crosses the network in the clear unless the
+  application speaks TLS itself.
+- **Whoever needs encryption or Hubble sets it themselves** through
+  `cilium.helm_values` in `ocp.yaml` (k210). Those values are deep-merged over
+  what `Rex::Rancher::Cilium` generates and travel with every
+  `upgrade_cilium`. OCP does not test any such setting: nothing in `t/` or
+  `xt/smoke.sh` enables WireGuard, Relay or the Hubble UI.
+
+Recorded under k489.

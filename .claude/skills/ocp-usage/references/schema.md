@@ -18,7 +18,7 @@ control_planes:             # Hash, Hash + "nodes: N", or Array of hashes
   server_type: cx32
   location: fsn1
   image: debian-13
-  # host / private_ip / public_ip / name (pinned after apply);
+  # host / private_ip / public_ip / name (optional, set by you; apply does not write them back);
   # `nodes: N` on the mapping form only. Any other key is
   # refused (k347), `count:`, `service:` and `network_interface:` included
   node_ip: 10.0.0.5         # optional; a join takes its route's address; see "node_ip" below

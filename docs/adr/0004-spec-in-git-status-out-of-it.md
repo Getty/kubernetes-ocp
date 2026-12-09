@@ -25,6 +25,7 @@ Split them by that exact question — *could the user have set this?*
 - **`ocp.yaml` (spec, git-tracked)** holds everything the user could have set.
   Computed defaults flow back into it and are pinned after the first apply, so
   the repository alone describes the cluster it built. Written by `OCP::Config`.
+  *(amended 2026-12-09, see below)*
 - **`.ocp/status.yaml` (transient, gitignored)** holds only what the user could
   not have set: provider IDs, join tokens, phases, timestamps, and the
   `ocpVersion` stamp.
@@ -69,7 +70,7 @@ There is no key normalisation and there are no camelCase aliases:
   cluster. Losing `ocp.yaml` costs the cluster's definition.
 - Every new computed value has to be classified on the way out. Getting it
   wrong is not obvious: a token in the spec is a leak, an IP only in the status
-  is undetectable drift.
+  is undetectable drift. *(amended 2026-12-09, see below)*
 - Drift can only compare what was pinned. A value the spec never pinned cannot
   drift, which is the tradeoff for keeping `ocp.yaml` small.
 - `ocp update` and `ocp version` refuse to work without `status.ocpVersion`,
@@ -134,3 +135,56 @@ A new file under `.ocp/` therefore has to answer three questions, not two:
   something that outlives the cluster?
 
 Recorded under k172.
+
+## Amendment 2026-12-09
+
+Two sentences describe a write-back that OCP does not do:
+
+> Computed defaults flow back into it and are pinned after the first apply, so
+> the repository alone describes the cluster it built. Written by `OCP::Config`.
+
+> Every new computed value has to be classified on the way out. Getting it
+> wrong is not obvious: a token in the spec is a leak, an IP only in the status
+> is undetectable drift.
+
+Nothing in `lib/` writes `ocp.yaml` after an apply. It is written by
+`ocp init` alone: `OCP::Config->write_spec` and the `dump_file` in
+`OCP::Cmd::Init` are its only writers, both called from `ocp init`, and a search of
+the git history finds no writer of it outside `ocp init` and the tests. No computed value —
+not a Hetzner-assigned IP, not a server type, not a component version — is
+pinned into it. The maintainer confirmed on 2026-12-09 that `ocp.yaml` is
+what the human wants and that OCP never writes it after `ocp init`.
+
+What that means for the rest of this ADR:
+
+- The split itself stands: the spec holds only what the user could have set,
+  and it holds only what the user (or `ocp init`) actually wrote.
+- **A value the user did not write is not pinned, so it cannot drift.**
+  `OCP::Drift::spec_drift` compares a control plane's `public_ip` only when
+  `ocp.yaml` names one. A Hetzner-assigned address that nobody wrote down
+  lives in the status alone, and a moved control plane is then the
+  "undetectable drift" the second sentence warned of — not as a
+  classification mistake, but as the normal case. The consequence "Drift can
+  only compare what was pinned" was right; "pinned" means written by a human.
+- The Rex `remedy` and the component pins are `OCP::Versions`', not
+  `ocp.yaml`'s (ADR 0014).
+
+### Decided, not built: status moves into the cluster
+
+On 2026-12-09 the maintainer decided that what this ADR puts in
+`.ocp/status.yaml` and `.ocp/deployed.yaml` moves into one custom resource in
+the cluster (k480). The chain becomes **`ocp.yaml` → cluster → cluster
+object**: `ocp.yaml` is what the human wants and OCP never writes it after
+`ocp init`; what only comes into being in the cluster (the control planes'
+real addresses and tls-san list, the OCP release and its pins, the hashes of
+the rolled-out components) lives in that object. The reason is the one this
+ADR's split cannot answer: both files are gitignored and local, so a second
+operator with the keys and a fresh checkout does not have them, and
+`ocp update` refuses without `status.ocpVersion`.
+
+Nothing of that is built. Today both files are where the decision above puts
+them, and every consequence above that names them still holds. The ADR for
+the cluster object, and the amendment of this one that retires the two files,
+come with k480.
+
+Recorded under k489.

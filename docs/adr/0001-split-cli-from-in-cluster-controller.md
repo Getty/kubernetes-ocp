@@ -38,7 +38,8 @@ Ship two components.
 `robocop` is off unless asked for: `robocop: true` in `ocp.yaml`, and
 `OCP::Config::robocop_enabled` turns it on automatically as soon as any control
 plane or worker pool uses the `hetzner` provider — the only configuration in
-which a controller can actually create a machine on its own.
+which a controller can actually create a machine on its own. *(see the note
+of 2026-12-09 below: decided to be reversed, not yet built)*
 
 When robocop is enabled but not ready within 60s, `ocp apply` falls back to
 reconciling the worker CRs itself, through the same state machine (ADR 0003).
@@ -68,3 +69,20 @@ reconciling the worker CRs itself, through the same state machine (ADR 0003).
 - Anything the controller needs must be reachable from inside the cluster: the
   robo-key, the join token and the server URL are passed in, not read from the
   project directory.
+
+## Note 2026-12-09 — decided, not built
+
+On 2026-12-09 the maintainer decided to reverse the automatic switch-on
+described above (k482). robocop is to be **off by default and on only when
+asked for** — no `hetzner` provider turns it on any more. When asked for, it
+runs either in the cluster, as today, or anywhere else, started by the user
+from what `ocp` hands out. With Hetzner it is the recommended setup, not the
+default.
+
+None of this is built. Today `OCP::Config::robocop_enabled` still returns true
+for any `hetzner` control plane or worker pool when `robocop:` is absent, and
+everything this ADR says about that holds until k482 lands. The full
+amendment of this ADR comes with k482, together with its own ADR for robocop
+running outside the cluster.
+
+Recorded under k489.

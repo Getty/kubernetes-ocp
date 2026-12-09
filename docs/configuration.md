@@ -24,7 +24,7 @@ control_planes:                # Hash (1 CP), Hash + `nodes: N` (N identical
   server_type: cx32            # rke2 deploys every entry; k3s only the first.
                                # At most 7 either way (etcd): `nodes:` and the
                                # list both. An even count gets a [WARN].
-  location: fsn1               # No HA client endpoint yet — see "Limits" in README.
+  location: fsn1               # No HA client endpoint yet — see "What OCP can't do yet" in README.
   image: debian-13
   network: cai-live            # optional, hetzner only: an EXISTING Hetzner
                                # network (name or id) the server joins. OCP
@@ -722,7 +722,9 @@ release of OCP pins, not to whatever is newest upstream. The manifest lives in
 `OCP::Versions` and covers RKE2/K3s, Cilium and its Gateway API CRD bundle,
 cert-manager, and the whole GPU stack. `ocp version` prints the set in effect;
 `ocp status` reports drift away from it, and `ocp update` closes the gap for
-the components that can be updated in place.
+the components that can be updated in place. `ocp.yaml` is written by `ocp
+init` only; `ocp apply` pins nothing back into it. A Kubernetes (RKE2/K3s)
+version upgrade is manual: `ocp update` only reports it.
 
 ## See also
 

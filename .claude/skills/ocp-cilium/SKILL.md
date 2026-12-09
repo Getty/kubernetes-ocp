@@ -12,13 +12,16 @@ Cilium replaces multiple components:
 - CNI (Pod Networking)
 - kube-proxy (eBPF replacement)
 - Network Policies (L3/L4/L7)
-- Encryption (WireGuard)
 - Ingress (Gateway API)
 - Service Mesh features
-- Observability (Hubble)
 - DNS Policies
 
 No Istio, no Canal, no nginx ingress needed.
+
+Cilium is installed as a Helm release (upstream offers nothing else); Helm is
+used nowhere else in OCP. OCP does not encrypt pod traffic between nodes and
+configures no Hubble; `cilium.helm_values` can set either, which OCP does not
+test.
 
 ## eBPF kube-proxy Replacement
 

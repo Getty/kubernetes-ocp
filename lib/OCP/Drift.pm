@@ -2579,11 +2579,13 @@ __END__
 
 =head1 DESCRIPTION
 
-OCP writes computed values back into F<ocp.yaml> and pins component versions
-in L<OCP::Versions>. Reality can move away from both: a server gets a new
-address, a component was upgraded by hand, a deploy half-finished. This
-module compares the two and reports every difference it finds, together with
-the step that would fix it where such a step exists.
+F<ocp.yaml> holds what the operator wrote, and OCP never writes it after
+C<ocp init>; the component versions are pinned in L<OCP::Versions>. Reality
+can move away from both: a server gets a new address, a component was
+upgraded by hand, a deploy half-finished. This module compares them with the
+cluster and reports every difference it finds, together with the step that
+would fix it where such a step exists. An address F<ocp.yaml> does not name
+is not pinned, so it cannot be reported as moved.
 
 Detection is read-only. Applying the remedies is L<OCP::Cmd::Apply>'s job.
 

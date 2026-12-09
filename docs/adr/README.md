@@ -81,6 +81,10 @@ ADR here.
 | [0029](0029-robocop-watches-ocpnode-through-net-async-kubernetes.md) | Trigger robocop's reconcile from an OCPNode watch through Net::Async::Kubernetes |
 | [0030](0030-trust-machine-host-keys-on-first-use.md) | Trust a machine's host key on first use, record it in a local known_hosts, and verify it on every later connection |
 | [0031](0031-one-place-per-concern.md) | Render errors, reach the cluster and check the ocp.yaml shape in one place each, not per command |
+| [0032](0032-ocp-promises-the-install-not-the-operation.md) | Promise a complete cluster from one install, on a fixed stack, on any machine — and watch nothing |
+| [0033](0033-an-operator-machine-runs-ocp-on-its-own-identity.md) | Let an operator machine run ocp unattended on its own age identity and its own SSH key |
+| [0034](0034-ocp-update-moves-the-distribution.md) | Leave Kubernetes distribution upgrades to a human for now, and make them part of `ocp update` |
+| [0035](0035-ship-the-image-not-a-cpan-upload.md) | Ship OCP as its Docker image, and do not upload it to CPAN |
 
 ## Provenance
 
@@ -224,6 +228,30 @@ also says that such a Corefile stops resolving the name only after a CoreDNS
 restart, because a reload keeps the previous configuration. k440 brought the
 wording in `lib/` in line, and made two server blocks that share a key a
 rejected Corefile as well, refused by the writer and reported by the probe.
+
+The product grilling of 2026-12-09 brought one pass under k489, and no
+decision of an existing ADR moved in it. Five ADRs were amended where the code
+had contradicted them. 0010 no longer counts WireGuard and Hubble among the reasons for Cilium:
+OCP enables neither, so pod traffic between nodes is unencrypted unless the
+user sets it through `cilium.helm_values`. 0011 names Cilium as the one Helm
+release OCP runs. It was one when 0011 was written, through `cilium install`,
+and it still is through `Rex::Rancher::Cilium`. 0012 says what "equals" means:
+k3s for one control plane, RKE2 for several, and k3s with several planned
+under k488. 0002 adds `local` to the provider types. 0004 drops the pin
+write-back into `ocp.yaml`, which nothing in `lib/` ever did. These five carry
+`## Amendment 2026-12-09`. Two decisions of that day are not built yet: status
+moving into a cluster object (k480) and robocop going from auto-enabled to on
+request (k482). 0004 (inside its amendment) and 0001 carry only a dated note
+on them, and the amendments that retire what they describe come with those
+cards. A note is not an amendment: it says
+what is decided and that the code does not do it yet.
+
+0032–0035 record decisions that were in the code, or stated in the grilling,
+without an ADR: the product scope, the operator machine (built under k216 in
+October 2026, decided 2026-10-01), distribution upgrades (manual today, part
+of `ocp update` once k485 lands), and no CPAN upload. 0032 and 0035 rest on
+the maintainer's statements of 2026-12-09. Their rejected alternatives follow
+from those statements and say that they were not weighed one by one.
 
 Two ADRs carry rationale that could only be reconstructed, and say so inline:
 [0010](0010-cilium-is-the-whole-network-layer.md) (the rejection of Istio and

@@ -32,7 +32,7 @@ the reasoning.
 Helm is never the default path. OCP installs from plain manifests and Kustomize,
 applied through the one Server-Side Apply helper. `helm template` is acceptable
 as a build-time renderer — turning a chart into a manifest that OCP then owns —
-but no Helm release is created at runtime.
+but no Helm release is created at runtime. *(amended 2026-12-09, see below)*
 
 Helm is not forbidden; it is simply never how OCP itself installs something.
 
@@ -43,7 +43,8 @@ Helm is not forbidden; it is simply never how OCP itself installs something.
   own helm-controller.
 - **Helm for third-party components only** — the split is exactly where
   ownership disputes live; the GPU operator's ClusterPolicy and Cilium's CRDs
-  are precisely the objects OCP needs to own.
+  are precisely the objects OCP needs to own. *(amended 2026-12-09, see
+  below)*
 
 ## Consequences
 
@@ -61,3 +62,55 @@ Helm is not forbidden; it is simply never how OCP itself installs something.
   looked up under both names.
 - Upgrading a third-party component means diffing its manifests, not bumping a
   chart version.
+
+## Amendment 2026-12-09
+
+Two sentences above are false for one component, and were false on the day
+they were written:
+
+> `helm template` is acceptable as a build-time renderer — turning a chart
+> into a manifest that OCP then owns — but no Helm release is created at
+> runtime.
+
+> the GPU operator's ClusterPolicy and Cilium's CRDs are precisely the objects
+> OCP needs to own.
+
+Cilium is a Helm release. Today `install_cilium` and `upgrade_cilium` in
+`share/Rexfile` go through `Rex::Rancher::Cilium` (k155, `6e420c8`,
+2026-09-25), which reads the release in `kube-system` and installs, upgrades
+or purges a stale one; the values OCP adds (`_cilium_opts`, plus
+`cilium.helm_values` from `ocp.yaml`, k210) are Helm values. Before k155 the
+Rexfile ran `cilium install` from the `cilium` CLI, which installs the same
+chart as a Helm release too. The removed code said so itself: it cleaned
+"stale Helm release records" first, because otherwise `cilium install` exited
+0 without installing anything. So when this ADR was written on 2026-08-12,
+Cilium was already the exception it did not name.
+
+The maintainer's account, confirmed on 2026-12-09: Cilium is the one forced
+exception. Upstream offers no other supported way to install and upgrade it,
+neither a plain manifest nor a Kustomize base, only the chart (directly or
+through the `cilium` CLI). OCP follows that rather than rendering the chart
+and owning the output, which would make every Cilium upgrade a diff of a
+rendered chart that upstream does not support.
+
+The decision does not move for anything else. Helm stays off every other
+path: cert-manager, the registries, NFD, the GPU stacks and robocop are plain
+manifests applied through Server-Side Apply, and the reasons against Helm
+above (a second convergence model, collisions with the distributions'
+`helm-controller`) stand. A second Helm release needs a reason of the same
+kind — no supported install without it — and an amendment here naming it.
+
+What the exception costs, and was not written down:
+
+- **For Cilium the Helm release is the record of what is installed**, not the
+  manifest hash of ADR 0008. `OCP::Drift` probes the running
+  `cilium-operator` for its version, and `upgrade_cilium` refuses a release
+  with no deployed revision or with a Helm operation still pending, naming
+  the command that clears it (k206).
+- **Values must travel on every upgrade.** A Helm upgrade drops what the
+  install set unless it is passed again, which is why `cilium.helm_values`
+  goes to every `upgrade_cilium` and not only to the install (k210).
+- **Cilium's CRDs belong to Cilium**, not to OCP. What OCP owns in that area
+  is the Gateway API CRD bundle, which it applies before Cilium.
+
+Recorded under k489.

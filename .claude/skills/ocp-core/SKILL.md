@@ -26,14 +26,17 @@ auto-true when any hetzner provider is configured.
 
 ## Stack decisions — and why
 
-- **RKE2/K3s** — both supported as distribution (`--dist`).
+- **RKE2/K3s** — both supported as distribution (`--dist`). RKE2 is the
+  default and the choice for live clusters; K3s is the alternative for a
+  small/dev setup and runs ONE control plane (several need RKE2; K3s with
+  several is planned, not built).
 - **Cilium does almost everything**: CNI, Network Policies (L3/L4/L7),
-  kube-proxy replacement (eBPF), WireGuard encryption, Ingress via Gateway API,
-  service mesh features, Hubble observability, DNS policies. **No Istio** —
-  overkill, eats RAM. No Canal.
-- **No Helm as default.** Kustomize (built into kubectl), plain manifests from
-  GitHub releases, `helm template` only for build-time rendering. Helm is not
-  forbidden — just never the default path.
+  kube-proxy replacement (eBPF), Ingress via Gateway API, LB-IPAM. **No
+  Istio** — overkill, eats RAM. No Canal. OCP does not encrypt pod traffic
+  between nodes; `cilium.helm_values` can set it (untested by OCP).
+- **Helm only for Cilium.** Cilium is installed as a Helm release (via
+  Rex::Rancher::Cilium) because upstream offers nothing else; Helm is used
+  nowhere else. Everything else is Kustomize or plain manifests.
 
 ## Hard invariants
 
@@ -69,8 +72,8 @@ auto-true when any hetzner provider is configured.
 ## Spec vs Status separation
 
 - **ocp.yaml (spec, git-versioned)** — everything the user *could* have set.
-  Computed defaults flow back and are pinned after first apply (e.g. a Hetzner
-  IP that wasn't specified). Written by `OCP::Config`.
+  Written by `ocp init` only; `ocp apply` does not write pins, versions or
+  computed defaults back into it.
 - **.ocp/status.yaml (transient)** — only what the user could *not* set:
   provider-internal IDs, join tokens, kubeconfig, phase/timestamps.
 - **Drift detection (`OCP::Drift`)** compares pinned spec values and component

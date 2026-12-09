@@ -1,4 +1,4 @@
-# 0012. Support RKE2 and k3s as equals
+# 0012. Support RKE2 and k3s as equals *(amended 2026-12-09, see below)*
 
 Date: 2026-08-12
 Status: accepted
@@ -29,7 +29,8 @@ They are not, however, interchangeable in the places that matter:
 
 ## Decision
 
-Both are first-class, selected by `kubernetes.dist: rke2|k3s`. Every
+Both are first-class, selected by `kubernetes.dist: rke2|k3s` *(amended
+2026-12-09, see below)*. Every
 distribution-dependent fact is derived from that key rather than assumed, and
 the derivation lives in one place per fact:
 `OCP::Config::supervisor_port`, `_dist_label` for user-facing text,
@@ -37,6 +38,7 @@ the derivation lives in one place per fact:
 the two can never look in different places.
 
 Neither distribution is the "real" one that the other is patched into.
+*(amended 2026-12-09, see below)*
 
 ### Alternatives rejected
 
@@ -61,3 +63,45 @@ Neither distribution is the "real" one that the other is patched into.
   recorded that way rather than reported as done.
 - Version pins come in pairs (`rke2` and `k3s` in `OCP::Versions`) and move
   together.
+
+## Amendment 2026-12-09
+
+The title and two sentences of the decision claim more than OCP builds:
+
+> Support RKE2 and k3s as equals
+
+> Both are first-class, selected by `kubernetes.dist: rke2|k3s`.
+
+> Neither distribution is the "real" one that the other is patched into.
+
+They are not equals in what they can build. Since k8 (built 2026-09-09,
+`628efea`) OCP brings up several control planes, and it does so on RKE2
+only. (k8 verified the calls against mocks; a second etcd member joining a
+real cluster is still to be seen, which is what k479's lab is for.) The maintainer decided on 2026-09-01 that multi-control-plane is
+RKE2-only and k3s HA is out of scope; the code refuses it in three places,
+among them `OCP::Node::_install_kubernetes`, which marks a control-plane
+OCPNode on a k3s cluster `Failed` ("control-plane join is RKE2-only; k3s HA
+is not supported (k8)"). There is no k3s server-join task in `share/Rexfile`.
+This ADR, written before k8, never said so.
+
+What holds, as the maintainer confirmed on 2026-12-09:
+
+- **k3s is the real alternative for the small setup with one control plane**
+  — a single machine, an appliance, a development cluster, with or without
+  workers. There both distributions are first-class, and everything in the
+  decision above about deriving each distribution-dependent fact from
+  `kubernetes.dist` still applies.
+- **Several control planes are RKE2.** A cluster that needs more than one
+  control plane is built on RKE2.
+- **k3s with several control planes is technically possible and planned, not
+  built.** k3s can run several servers on embedded etcd as RKE2 does. The
+  decision of 2026-09-01 meant "not now", not "never"; the work is k488
+  (backlog), and it needs a k3s server-join task and a real multi-node run
+  (k479) before it can be called built.
+
+The decision itself — no distribution is a patched copy of the other, and
+every distribution fact is derived in one place — does not move. What moves
+is the word "equals": equal for one control plane, RKE2 alone for several,
+until k488 lands.
+
+Recorded under k489.

@@ -26,7 +26,7 @@ Define two CRDs in `ocp.internal/v1`, namespace `ocp-system`:
 
 - **`OCPNodeProvider`** — infrastructure provider configuration
   (`type: hetzner|ssh`, location, server type, image, `tokenSecretRef` into a
-  `Secret`).
+  `Secret`). *(amended 2026-12-09, see below)*
 - **`OCPNode`** — one node: `spec.role`, `spec.providerRef`, overrides; and a
   `status` carrying `phase`, `providerId`, `publicIP`, `kubernetesNodeName`,
   `reconciler` and the reconcile lease.
@@ -60,3 +60,20 @@ resolves the `Secret` at reconcile time.
 - Two writers on one object require arbitration; see ADR 0003.
 - Legacy clusters that predate the CRs need migration, hence
   `_migrate_legacy_nodes`.
+
+## Amendment 2026-12-09
+
+The decision named the provider types as
+
+> (`type: hetzner|ssh`, location, server type, image, `tokenSecretRef` into a
+> `Secret`).
+
+The CRD's `spec.type` enum also allows `local`
+(`share/robocop/crds/ocpnodeprovider.yaml`): `hetzner`, `ssh`, `local`. It
+has since 2026-08-16 (`013e602`, k110): `OCP::Provider` already knew
+`local`, so `ocp provider add --type local` passed the CLI's validation and
+then failed at the API server against the two-value enum, and `t/75` now
+compares the enum with `OCP::Provider->types`. `local` is an existing-host provider like `ssh`
+(`OCP::Provider::Local`, `OCP::Role::Provider::ExistingHost`): it creates no
+machine and holds no token. The decision does not move; the list was
+incomplete. Recorded under k489.
