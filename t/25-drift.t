@@ -747,55 +747,111 @@ for my $optional (@OPTIONAL) {
 }
 
 #
-# Test: spec drift against recorded status
+# Test: spec drift against what the cluster reports (k480: from the OCPNodes,
+# no longer from .ocp/status.yaml)
 #
 
-{
-    my $config = write_config(
-        spec => <<'YAML',
+sub cp_ocpnode {
+    my ($name, %status) = @_;
+    return { metadata => { name => $name }, spec => { role => 'control-plane' }, status => \%status };
+}
+
+my $PINNED_SPEC = <<'YAML';
 name: testcluster
 control_planes:
   provider: hetzner
   public_ip: 1.2.3.4
 YAML
-        status => <<'YAML',
-nodes:
-  - name: police1
-    role: control-plane
-    public_ip: 9.9.9.9
-YAML
-    );
 
-    my @drift = OCP::Drift->new(config => $config)->spec_drift;
-    is(scalar @drift, 1, 'pinned IP that moved is drift');
+{
+    my $api = FakeApi->new(lists => {
+        OCPNode => { items => [ cp_ocpnode('police1', publicIP => '9.9.9.9', nodeIP => '10.0.0.2') ] },
+        Node    => { items => [ { metadata => { name => 'police1' },
+                                  status => { addresses => [ { type => 'InternalIP', address => '10.0.0.2' } ] } } ] },
+    });
+    my @drift = OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift;
+    is(scalar @drift, 1, 'pinned IP the cluster does not know is drift');
     is($drift[0]{kind}, 'spec', 'classified as spec drift');
     is($drift[0]{expected}, '1.2.3.4', 'expected from ocp.yaml');
-    is($drift[0]{actual}, '9.9.9.9', 'actual from status.yaml');
+    is($drift[0]{actual}, '9.9.9.9', 'actual from the OCPNode status.publicIP');
+    is($drift[0]{label}, 'police1', 'named by the OCPNode');
+    is($drift[0]{remedy}, undef, 'report-only');
+    like($drift[0]{message}, qr/\Apolice1: ocp\.yaml pins public_ip 1\.2\.3\.4, the cluster reports 9\.9\.9\.9\z/, 'message');
 }
 
 {
-    my $config = write_config(
-        spec => <<'YAML',
+    my $api = FakeApi->new(lists => { OCPNode => { items => [ cp_ocpnode('police1', publicIP => '1.2.3.4') ] } });
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift], [],
+        'matching publicIP is not drift');
+}
+
+{
+    # Behind NAT or on a private network: status.publicIP is the InternalIP,
+    # and the pinned public address is among the Node's addresses.
+    my $api = FakeApi->new(lists => {
+        OCPNode => { items => [ cp_ocpnode('police1', publicIP => '10.0.0.2') ] },
+        Node    => { items => [ { metadata => { name => 'police1' }, status => { addresses => [
+            { type => 'InternalIP', address => '10.0.0.2' }, { type => 'ExternalIP', address => '1.2.3.4' } ] } } ] },
+    });
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift], [],
+        'an address the Node reports is not drift');
+
+    $api = FakeApi->new(lists => { OCPNode => { items => [ cp_ocpnode('police1', publicIP => '10.0.0.2', nodeIP => '1.2.3.4') ] } });
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift], [],
+        'the OCPNode status.nodeIP is not drift');
+}
+
+{
+    my $api = FakeApi->new(lists => { OCPNode => { items => [] } });
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift], [],
+        'no OCPNode means nothing to compare');
+
+    $api = FakeApi->new(lists => { OCPNode => { items => [ cp_ocpnode('police1') ] } });
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift], [],
+        'an OCPNode with no address yet means nothing to compare');
+
+    $api = FakeApi->new(list_die => { OCPNode => "Kubernetes API error (list OCPNode): 404 NotFound\n" });
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift], [],
+        'no OCPNode CRD (404) means nothing to compare');
+
+    is_deeply([OCP::Drift->new(config => write_config(spec => $PINNED_SPEC))->spec_drift], [],
+        'no API means no spec drift');
+}
+
+{
+    my @warn;
+    local $SIG{__WARN__} = sub { push @warn, @_ };
+    my $api = FakeApi->new(list_die => { OCPNode => api_error(403, 'Forbidden', 'list OCPNode') });
+    my @drift = OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift;
+    is(scalar @drift, 1, 'a failed OCPNode list is one entry');
+    is($drift[0]{kind}, 'error', 'drift unknown, never "no drift" (k268)');
+    is($drift[0]{component}, 'spec', 'component spec');
+    ok(scalar @warn, 'said on stderr');
+
+    @warn = ();
+    $api = FakeApi->new(lists => { OCPNode => { items => [ cp_ocpnode('police1', publicIP => '9.9.9.9') ] } },
+                        list_die => { Node => api_error(403, 'Forbidden', 'list Node') });
+    @drift = OCP::Drift->new(config => write_config(spec => $PINNED_SPEC), api => $api)->spec_drift;
+    is(scalar @drift, 1, 'a failed Node list is one entry');
+    is($drift[0]{kind}, 'error', 'drift unknown, not a moved address');
+}
+
+{
+    # The second control plane is police2, matched by the name apply gives it.
+    my $config = write_config(spec => <<'YAML');
 name: testcluster
 control_planes:
-  provider: hetzner
-  public_ip: 1.2.3.4
-YAML
-        status => <<'YAML',
-nodes:
-  - name: police1
-    role: control-plane
+  - provider: hetzner
     public_ip: 1.2.3.4
+  - provider: hetzner
+    public_ip: 5.6.7.8
 YAML
-    );
-
-    is_deeply([OCP::Drift->new(config => $config)->spec_drift], [], 'matching IP is not drift');
-}
-
-{
-    # No status recorded yet: nothing to compare against
-    my $config = write_config(spec => "name: t\ncontrol_planes:\n  public_ip: 1.2.3.4\n");
-    is_deeply([OCP::Drift->new(config => $config)->spec_drift], [], 'no status means no drift');
+    my $api = FakeApi->new(lists => { OCPNode => { items => [
+        cp_ocpnode('police1', publicIP => '1.2.3.4'), cp_ocpnode('police2', publicIP => '7.7.7.7') ] } });
+    my @drift = OCP::Drift->new(config => $config, api => $api)->spec_drift;
+    is(scalar @drift, 1, 'one of two control planes moved');
+    is($drift[0]{label}, 'police2', 'police2');
+    is($drift[0]{expected}, '5.6.7.8', 'its own pin');
 }
 
 #

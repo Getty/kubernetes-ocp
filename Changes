@@ -1,6 +1,12 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp status` and `ocp apply`: spec drift compares the control-plane
+      address in `ocp.yaml` against what the cluster reports (OCPNode and
+      Node addresses), no longer against `.ocp/status.yaml`. An `ocp apply`
+      on a checkout from before February 2026 no longer keeps
+      `.ocp/status.yaml` with a warning for a control plane its OCPNode
+      carries.
     - New CRD OCPCluster (`ocpclusters.ocp.internal`): one object named
       `cluster` in `ocp-system` holds the rolled-out release and the
       component hashes, and is meant to hold the control-plane addresses and

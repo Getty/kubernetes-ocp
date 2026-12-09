@@ -260,9 +260,18 @@ package FakeApi {
 
     sub list { return { items => [] } }
 
+    # The API server URL the handle talks to, the kubeconfig.yaml server
+    # (k480: cluster_status's fallback when ocp.yaml names no address).
+    sub server { $_[0]{endpoint} ? FakeServer->new($_[0]{endpoint}) : undef }
+
     # The raw GET of the GPU Operator CRDs, which this cluster has none of:
     # a 404 response, as the apiserver answers (k268).
     sub _request { FakeResponse->new }
+}
+
+package FakeServer {
+    sub new      { bless { endpoint => $_[1] }, $_[0] }
+    sub endpoint { $_[0]{endpoint} }
 }
 
 package FakeResponse {
@@ -294,19 +303,13 @@ control_planes:
   server_type: cx32
 YAML
 
-# A project with a control plane recorded in .ocp/status.yaml
+# A project whose ocp.yaml pins the control plane's address (it used to be
+# recorded in .ocp/status.yaml, which nothing reads since k480)
 sub config_at {
     my ($ip) = @_;
 
     my $dir = tempdir(CLEANUP => 1);
-    path($dir)->child('ocp.yaml')->spew_utf8($SPEC);
-    path($dir)->child('.ocp')->mkpath;
-    path($dir)->child('.ocp', 'status.yaml')->spew_utf8(<<"YAML");
-nodes:
-  - name: cortex
-    role: control-plane
-    public_ip: $ip
-YAML
+    path($dir)->child('ocp.yaml')->spew_utf8($SPEC . "  public_ip: $ip\n");
 
     return OCP::Config->new(file => path($dir)->child('ocp.yaml')->stringify);
 }
@@ -325,8 +328,6 @@ control_planes:
   host: $host
   provider: ssh
 YAML
-    path($dir)->child('.ocp')->mkpath;
-    path($dir)->child('.ocp', 'status.yaml')->spew_utf8("nodes: []\n");
 
     return OCP::Config->new(file => path($dir)->child('ocp.yaml')->stringify);
 }
@@ -336,7 +337,7 @@ sub probe {
     my (%args) = @_;
 
     my $name = $args{name} // 'coredns';
-    my $api  = FakeApi->new(objects => {
+    my $api  = FakeApi->new(endpoint => $args{endpoint}, objects => {
         defined $args{corefile}
             ? ("ConfigMap/kube-system/$name" => { data => { Corefile => $args{corefile} } })
             : (),
@@ -458,6 +459,23 @@ subtest 'no CoreDNS ConfigMap under a name we know is drift ocp apply does not c
     ok $drift->{manual_step}, 'and says what a human does instead';
 };
 
+subtest 'no address in ocp.yaml: the API server host, as the writer gets it (k480)' => sub {
+    # A Hetzner control plane with no public_ip pinned: the address is the
+    # host of the kubeconfig server the handle talks to.
+    my $dir = tempdir(CLEANUP => 1);
+    path($dir)->child('ocp.yaml')->spew_utf8($SPEC);
+    my $unpinned = OCP::Config->new(file => path($dir)->child('ocp.yaml')->stringify);
+
+    is probe(config => $unpinned, endpoint => 'https://10.230.30.155:6443',
+             corefile => with_host($K3S_COREFILE, '10.230.30.155')), undef,
+        'the record holds the API server host: no drift';
+
+    my $drift = probe(config => $unpinned, endpoint => 'https://10.230.30.155:6443',
+                      corefile => with_host($K3S_COREFILE, '10.0.0.99'));
+    ok $drift, 'a record elsewhere is drift';
+    is $drift->{expected}, '10.230.30.155', 'expected is the API server host';
+};
+
 subtest 'what the probe stays quiet about' => sub {
     my $api = FakeApi->new(objects => {
         'ConfigMap/kube-system/coredns' => { data => { Corefile => $K3S_COREFILE } },
@@ -467,14 +485,14 @@ subtest 'what the probe stays quiet about' => sub {
     my $unprovisioned = OCP::Config->new(file => path($dir)->child('ocp.yaml')->stringify);
 
     is(OCP::Drift->new(config => $unprovisioned, api => $api)->registry_dns_drift, undef,
-        'no control plane address recorded yet: nothing to compare against');
+        'no address in ocp.yaml and no API server URL: nothing to compare against');
 };
 
 #
 # The address has one derivation, not two.
 #
 # cortex is reached as cortex.ai.citilan.de and answers on 10.230.30.155, and
-# its .ocp/status.yaml records no nodes — so cluster_status hands the *name*
+# ocp.yaml pins no address for it — so cluster_status hands the *name*
 # back as the public_ip. A Corefile can only carry an address: `ocp apply`
 # resolves the name before writing it. The first version of this probe
 # compared the unresolved name against the written address and reported

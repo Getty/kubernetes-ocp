@@ -551,11 +551,10 @@ sub ocpnode {
 subtest 'ocp apply on the cluster that exists: a Failed node is not installed again, switch or not' => sub {
   my $config = project($HA_YAML);
   my $dir    = $config->project_dir;
-  # What the first deploy left: police1's kubeconfig.yaml and status, police2
-  # and police3 and the worker refused (k8, k26 -- all three through OCP::Node).
+  # What the first deploy left: police1's kubeconfig.yaml, police2 and
+  # police3 and the worker refused (k8, k26 -- all three through OCP::Node).
+  # Its address is the host ocp.yaml names (k480: no status.yaml read).
   $dir->child('kubeconfig.yaml')->spew("sops: {}\n");
-  $dir->child('.ocp', 'status.yaml')->spew(
-    "nodes:\n  - name: 10-230-30-51\n    role: control-plane\n    public_ip: 10.230.30.51\n");
 
   my $police2 = joined_refusal('install_rke2_server', 'police2');
   my $worker  = joined_refusal('install_rke2_agent', '10-230-30-50');

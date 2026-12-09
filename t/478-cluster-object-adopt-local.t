@@ -370,6 +370,45 @@ subtest 'one machine uncarried keeps the file, and only that one is named' => su
     unlike $r->{warnings}[0], qr/police1/, 'and not police1';
 };
 
+subtest 'a control plane is carried by the control-plane OCPNode of its name (Q6)' => sub {
+    # A checkout from before February 2026 recorded police1 with its Hetzner
+    # providerId; apply's control-plane OCPNode never writes one. Without this
+    # the file was kept, with a counted warning, on every apply -- and destroy
+    # finds that server by its labels, not by this file.
+    my $config = project('status.yaml' => { nodes => [
+        { name => 'police1', role => 'control-plane', providerId => '123' },
+        { name => 'police2', providerId => '456' },
+    ] });
+    my $api = FakeApi->new(object => object_with(), ocpnodes => [
+        { metadata => { name => 'police1' }, spec => { role => 'control-plane' }, status => { publicIP => '1.2.3.4' } },
+        { metadata => { name => 'police2' }, spec => { role => 'control-plane' } },
+    ]);
+    my ($r, $err) = adopt($api, $config);
+    is $err, '', 'no error';
+    ok !-e status_file($config), 'status.yaml removed';
+    is_deeply $r->{warnings}, [], 'no warning';
+};
+
+subtest 'an OCPNode of that name but another role carries nothing' => sub {
+    my $config = project('status.yaml' => { nodes => [ { name => 'police1', providerId => '123' } ] });
+    my $api = FakeApi->new(object => object_with(), ocpnodes => [
+        { metadata => { name => 'police1' }, spec => { role => 'worker' } },
+    ]);
+    my ($r, $err) = adopt($api, $config);
+    ok -f status_file($config), 'status.yaml stays';
+    like $r->{warnings}[0], qr/only record of police1 \(provider id 123\)/, 'police1 named';
+};
+
+subtest 'a worker entry is not carried by a control-plane OCPNode of its name' => sub {
+    my $config = project('status.yaml' => { nodes => [ { name => 'w1', role => 'worker', providerId => '789' } ] });
+    my $api = FakeApi->new(object => object_with(), ocpnodes => [
+        { metadata => { name => 'w1' }, spec => { role => 'control-plane' } },
+    ]);
+    my ($r, $err) = adopt($api, $config);
+    ok -f status_file($config), 'status.yaml stays';
+    like $r->{warnings}[0], qr/only record of w1 \(provider id 789\)/, 'w1 named';
+};
+
 subtest 'nodes without a providerId are no record of a machine' => sub {
     my $config = project('status.yaml' => { nodes => [ { name => 'a' }, { name => 'b', providerId => '' }, 'junk', { name => 'c', providerId => [1] } ] });
     my $api = FakeApi->new(object => object_with(), list_fail => "must not be asked\n");

@@ -257,6 +257,8 @@ package CpConfig {
     sub new { my ($c, %a) = @_; bless {%a}, $c }
     sub name           { $_[0]{name} }
     sub control_planes { $_[0]{cps} }
+    # The name rule cp_identity takes from OCP::Config (k480): the real one.
+    sub control_plane_node_name { OCP::Config::control_plane_node_name(@_) }
 }
 
 package main;
@@ -599,14 +601,8 @@ kubernetes:
 control_planes:
   provider: ssh
   host: cortex.ocp.invalid
+  public_ip: 10.230.30.155
 lbipam: true
-YAML
-    $dir->child('.ocp')->mkpath;
-    $dir->child('.ocp', 'status.yaml')->spew(<<'YAML');
-nodes:
-  - name: cortex
-    role: control-plane
-    public_ip: 10.230.30.155
 YAML
 
     my $config = OCP::Config->new(file => $dir->child('ocp.yaml')->stringify);
@@ -893,7 +889,7 @@ subtest 'k26: a worker without an OCPNode is created, the others are left alone'
     is_deeply $r->{driven}[0]{names}, ['pinky'],
         'and only for the missing worker — brain is not re-driven';
     is $r->{driven}[0]{cp_ip}, '10.230.30.155',
-        'workers join the control plane the status file names';
+        'workers join the control plane at the address ocp.yaml pins';
 
     like $r->{out}, qr/pinky/, 'progress names the worker being created';
     like $r->{out}, qr/1 component\(s\) updated/,
@@ -938,10 +934,12 @@ subtest 'k26: no workers in ocp.yaml, path unchanged' => sub {
     # One list stays: a worker added with `ocp node add` that went Failed is
     # named even when ocp.yaml lists no workers (k231, lab note 18).
     # The other is the host probes naming the workers they skipped (k234),
-    # the third the Failed control-plane check (k447), and the fourth the
-    # control-plane Ready check leaving the Failed ones to it (k417).
-    is scalar(grep { $_ eq 'LIST OCPNode' } @{ $r->{reads} }), 4,
-        'OCPNodes are listed for the host-probe warning, the two Failed checks and the Ready check, nothing more';
+    # the third the Failed control-plane check (k447), the fourth the
+    # control-plane Ready check leaving the Failed ones to it (k417), and the
+    # fifth the spec drift holding the pinned public_ip against the
+    # control plane's OCPNode (k480).
+    is scalar(grep { $_ eq 'LIST OCPNode' } @{ $r->{reads} }), 5,
+        'OCPNodes are listed for the host-probe warning, the two Failed checks, the Ready check and the spec drift, nothing more';
     ok !touched($r, '_drive_workers') && !touched($r, '_ensure_robocop')
         && !touched($r, '_wait_robocop_ready'), 'no worker step';
     unlike $r->{out}, qr/worker/i, 'and no worker line in the output';

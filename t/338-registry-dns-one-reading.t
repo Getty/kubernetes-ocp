@@ -125,23 +125,17 @@ package FakeApi {
 
 package main;
 
-# A project whose control plane is recorded at $CP
+# A project whose ocp.yaml pins its control plane at $CP
 my $CONFIG = do {
     my $dir = tempdir(CLEANUP => 1);
-    path($dir)->child('ocp.yaml')->spew_utf8(<<'YAML');
+    path($dir)->child('ocp.yaml')->spew_utf8(<<"YAML");
 name: testcluster
 kubernetes:
   dist: k3s
 control_planes:
   provider: hetzner
   server_type: cx32
-YAML
-    path($dir)->child('.ocp')->mkpath;
-    path($dir)->child('.ocp', 'status.yaml')->spew_utf8(<<"YAML");
-nodes:
-  - name: police1
-    role: control-plane
-    public_ip: $CP
+  public_ip: $CP
 YAML
     OCP::Config->new(file => path($dir)->child('ocp.yaml')->stringify);
 };

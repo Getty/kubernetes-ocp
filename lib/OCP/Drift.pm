@@ -793,8 +793,9 @@ L</component_drift>.
 sub detect {
     my ($self) = @_;
 
-    my @drift = $self->spec_drift;
+    my @drift;
     if ($self->api) {
+        push @drift, $self->spec_drift;
         push @drift, $self->component_drift;
         push @drift, $self->gpu_crd_drift;
         push @drift, $self->ocp_crd_drift;
@@ -817,45 +818,86 @@ All drift, as an arrayref of entries.
 =cut
 
 #
-# Spec drift: what ocp.yaml pinned vs. what we recorded as real
+# Spec drift: what ocp.yaml pinned vs. what the cluster reports
 #
 
 sub spec_drift {
     my ($self) = @_;
 
-    my $config  = $self->config;
-    my @status  = @{ $config->nodes_status };
-    my @cps     = @{ $config->control_planes };
-    my @drift;
+    my $config = $self->config;
+    my @cps    = @{ $config->control_planes };
 
-    my $index = 0;
-    for my $cp (@cps) {
-        $index++;
+    # The address OCP reaches each control plane at: private_ip under
+    # address: private (k453), else public_ip -- as cluster_status and
+    # _probe_hosts read it.
+    my @pinned;
+    for my $i (0 .. $#cps) {
+        my $cp = $cps[$i];
+        next unless ref $cp eq 'HASH';
+        my $key = $config->uses_private_address($cp) ? 'private_ip' : 'public_ip';
+        my $pin = $cp->{$key};
+        push @pinned, [ $config->control_plane_node_name($i), $key, $pin ]
+            if defined $pin && !ref $pin && length $pin;
+    }
+    return unless @pinned && $self->api;
 
-        my $pinned = $cp->{public_ip};
-        next unless defined $pinned && length $pinned;
+    my %unknown = (in => 'spec_drift', op => 'list', component => 'spec', label => 'Control-plane addresses');
 
-        # Match by name when the spec names the node. A single unnamed
-        # control plane maps onto the single recorded control plane.
-        my $name = $cp->{name};
-        my ($node) = $name
-            ? grep { ($_->{name} // '') eq $name } @status
-            : (@cps == 1 ? grep { ($_->{role} // 'control-plane') !~ /worker/ } @status : ());
-        next unless $node;
+    # The OCPNodes apply wrote for the control planes. No OCPNode CRD (a 404)
+    # is nothing to compare, ocp_crd_drift reports the CRD; any other failed
+    # list is drift unknown, never "no drift" (k268).
+    my $list = eval { $self->api->list('OCPNode', namespace => 'ocp-system') };
+    my $err  = $@;
+    return $self->_unknown_drift($err, %unknown, object => 'OCPNode in ocp-system') unless $list;
+    my %ocpnode;
+    my $items = _dig($list, 'items');
+    for my $item (ref $items eq 'ARRAY' ? @$items : ()) {
+        my $h = $self->_plain($item) or next;
+        my $name = _dig($h, qw(metadata name));
+        $ocpnode{$name} = $h if defined $name;
+    }
 
-        my $actual = $node->{public_ip};
-        next unless defined $actual && length $actual && $actual ne '-';
-        next if $actual eq $pinned;
+    my (%node_addresses, $nodes_read, @drift);
+    for my $p (@pinned) {
+        my ($name, $key, $pin) = @$p;
+        my $h = $ocpnode{$name} or next;
 
-        my $label = $name // $node->{name} // "cp-$index";
+        # Its status.publicIP is the Node's ExternalIP, else its InternalIP:
+        # behind NAT or on a private network that is not the pinned address.
+        # So the pin is drift only when it is none of the addresses the
+        # cluster knows the machine by.
+        my @reported = grep { defined $_ && !ref $_ && length $_ && $_ ne '-' }
+            map { _dig($h, 'status', $_) } qw(publicIP nodeIP);
+        next unless @reported;
+        next if grep { $_ eq $pin } @reported;
 
+        unless ($nodes_read++) {
+            my $nodes = eval { $self->api->list('Node') };
+            my $nerr  = $@;
+            unless ($nodes) {
+                my $u = $self->_unknown_drift($nerr, %unknown, object => 'Node');
+                return $u if $u;
+            }
+            my $node_items = $nodes ? _dig($nodes, 'items') : undef;
+            for my $item (ref $node_items eq 'ARRAY' ? @$node_items : ()) {
+                my $n = $self->_plain($item) or next;
+                my $nn = _dig($n, qw(metadata name));
+                next unless defined $nn;
+                my $addrs = _dig($n, qw(status addresses));
+                $node_addresses{$nn} = [ map { ref $_ eq 'HASH' ? $_->{address} // () : () }
+                                         @{ ref $addrs eq 'ARRAY' ? $addrs : [] } ];
+            }
+        }
+        next if grep { defined $_ && $_ eq $pin } @{ $node_addresses{$name} // [] };
+
+        my $actual = $reported[0];
         push @drift, {
             kind      => 'spec',
-            component => $label,
-            label     => $label,
-            expected  => $pinned,
+            component => $name,
+            label     => $name,
+            expected  => $pin,
             actual    => $actual,
-            message   => "$label: ocp.yaml pins public_ip $pinned, recorded state says $actual",
+            message   => "$name: ocp.yaml pins $key $pin, the cluster reports $actual",
             remedy    => undef,
         };
     }
@@ -863,9 +905,29 @@ sub spec_drift {
     return @drift;
 }
 
+# A listed item as a plain hash: an IO::K8s object through object_to_struct,
+# a hash as it is; undef when neither works.
+sub _plain {
+    my ($self, $item) = @_;
+    return $item if ref $item eq 'HASH';
+    return eval { $self->api->k8s->object_to_struct($item) };
+}
+
 =method spec_drift
 
-Values pinned in F<ocp.yaml> that no longer match F<.ocp/status.yaml>.
+    my @entries = $detector->spec_drift;
+
+The control-plane addresses F<ocp.yaml> pins, held against what the cluster
+reports. Only with an L</api>. The pinned address is C<private_ip> under
+C<address: private>, else C<public_ip>; control plane I<i> is matched to the
+OCPNode of the name apply gives it (L<OCP::Config/control_plane_node_name>).
+A pin is drift only when it is none of that OCPNode's C<status.publicIP> and
+C<status.nodeIP> and none of its Node's C<status.addresses>: one
+C<kind =E<gt> 'spec'> entry per control plane, with no C<remedy> -- a moved
+address is for a human to judge. No pin, no such OCPNode or no address on it is
+no entry. No OCPNode CRD (a 404) is none; any other failed list of the
+OCPNodes or Nodes is one C<kind =E<gt> 'error'> entry, component C<spec>,
+drift unknown.
 
 =cut
 
@@ -1434,9 +1496,11 @@ sub registry_dns_drift {
     my ($self) = @_;
 
     # The same value the writer is handed (OCP::Cmd::Apply's reconcile path
-    # passes cluster_status->{public_ip} straight into _configure_registry_dns)
-    # and, crucially, put through the same resolution — see resolve_address.
-    my $cp = $self->config->cluster_status->{public_ip};
+    # passes cluster_status(api => ...)->{public_ip} straight into
+    # _configure_registry_dns; without an address in ocp.yaml, both take the
+    # API server's host, k480) and, crucially, put through the same
+    # resolution — see resolve_address.
+    my $cp = $self->config->cluster_status(api => $self->api)->{public_ip};
     return unless defined $cp && length $cp && $cp ne '-';
 
     my $expected = resolve_address($cp);

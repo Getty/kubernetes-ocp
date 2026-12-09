@@ -10,6 +10,7 @@ use OCP::StateDir;
 use JSON::MaybeXS;
 use Path::Tiny qw(path);
 use Carp qw(croak);
+use Scalar::Util ();
 use Socket ();
 use YAML::XS ();
 
@@ -1368,20 +1369,14 @@ sub nodes_status {
     return $self->status->{nodes} //= [];
 }
 
-# The control plane we can reach: the recorded node status if we have one,
-# otherwise whatever the spec pins.
+# The control plane we can reach: what ocp.yaml pins for the first one, else
+# the host of the API server URL of the api => handle a caller passes.
 #
 # What it reads of the spec, the commands that call it declare through
 # OCP::Role::Cmd::first_control_plane_spec_paths: a new read here goes into
 # that list too, or t/401 says which (k401).
 sub cluster_status {
-    my ($self) = @_;
-
-    for my $node (@{ $self->nodes_status }) {
-        next if ($node->{role} // 'control-plane') =~ /worker/;
-        my $ip = $node->{public_ip};
-        return $node if defined $ip && length $ip && $ip ne '-';
-    }
+    my ($self, %opt) = @_;
 
     my $cp = $self->control_planes->[0] // {};
     # Under address: private its private_ip (k453), see join_host.
@@ -1401,9 +1396,55 @@ sub cluster_status {
         $ip = OCP::Provider->for_spec($cp)->advertised_host;
     }
 
+    # ocp.yaml names no address (a Hetzner control plane without a pinned
+    # public_ip): the host of the API server URL the caller's handle talks to,
+    # the kubeconfig.yaml server bootstrap wrote from the address it
+    # advertised. No network call, no new record; the .ocp/status.yaml nodes:
+    # list this used to read first has had no control-plane writer since
+    # February 2026 (k480).
+    $ip = $self->api_server_host($opt{api})
+        if !(defined $ip && length $ip) && $opt{api};
+
     # Its name, refused as validate() refuses it (k355).
     return {} unless defined $ip && length $ip;
     return { name => $self->_first_cp_string($cp, 'name') // 'cp-1', public_ip => $ip };
+}
+
+# The host of the API server URL a Kubernetes::REST handle talks to
+# (https://HOST:PORT, an IPv6 address in brackets), or undef when the handle
+# has none.
+sub api_server_host {
+    my ($self, $api) = @_;
+    return unless $api && Scalar::Util::blessed($api) && $api->can('server');
+    my $server   = $api->server or return;
+    my $endpoint = $server->can('endpoint') ? $server->endpoint : undef;
+    return unless defined $endpoint && !ref $endpoint;
+    my ($v6, $host) = $endpoint =~ m{\A[A-Za-z][\w+.-]*://(?:[^@/]*@)?(?:\[([^\]]+)\]|([^/:?#]+))};
+    my $found = $v6 // $host;
+    return defined $found && length $found ? $found : undef;
+}
+
+# The name of the OCPNode -- and so of the Node -- apply gives control plane
+# $index (0-based) of ocp.yaml: the first is named as
+# OCP::Cmd::Apply::Bootstrap::cp_identity names it (an ssh host's short name,
+# an IP address in full with its dots and colons as dashes, else police1),
+# police2+ as OCP::Cmd::Apply::CR::ensure_control_plane_ocpnodes names them.
+# The one rule for it here (k480 Q4); those two still carry their own copy.
+sub control_plane_node_name {
+    my ($self, $index) = @_;
+    return 'police'.($index + 1) if $index;
+
+    my $cp   = $self->control_planes->[0] // {};
+    my $host = $cp->{host};
+    return 'police1'
+        unless ($cp->{provider} // 'hetzner') eq 'ssh' && $host && !ref $host;
+
+    if ($host =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/ || $host =~ /:/) {
+        (my $name = lc $host) =~ s/[.:]/-/g;
+        $name =~ s/\A-+|-+\z//g;
+        return $name;
+    }
+    return (split /\./, $host, 2)[0];
 }
 
 sub set_status {

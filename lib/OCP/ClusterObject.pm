@@ -270,6 +270,12 @@ sub _value { defined $_[1] && !ref $_[1] && length $_[1] }
 # The nodes of a legacy status.yaml whose providerId no OCPNode carries: that
 # file is then the only record of the machine `ocp destroy` has to delete.
 # No OCPNode CRD (a 404) is no OCPNode; a list that fails otherwise dies.
+#
+# A control-plane entry (no role, as the old file mostly wrote it, counts as
+# one) is also carried by a control-plane OCPNode of its name: apply's
+# control-plane OCPNode never records a providerId, so a checkout from before
+# February 2026 kept its status.yaml, with a warning, on every apply. Destroy
+# finds that server by its labels, not by this file (k480 Q6).
 sub _unrecorded_legacy_nodes {
     my ($self, $status) = @_;
     my @nodes = grep { ref $_ eq 'HASH' && $self->_value($_->{providerId}) }
@@ -279,12 +285,21 @@ sub _unrecorded_legacy_nodes {
     my $api  = $self->api;
     my $list = OCP::Cmd::Apply::K8s::read_or_absent("OCPNodes in $NAMESPACE",
         sub { $api->list('OCPNode', namespace => $NAMESPACE) });
-    my %carried = map {
-        my $id = ($api->k8s->object_to_struct($_)->{status} // {})->{providerId};
-        defined $id ? ("$id" => 1) : ();
-    } @{ $list ? $list->items // [] : [] };
+    my (%carried, %cp_node);
+    for my $item (@{ $list ? $list->items // [] : [] }) {
+        my $h  = $api->k8s->object_to_struct($item);
+        my $id = ($h->{status} // {})->{providerId};
+        $carried{"$id"} = 1 if defined $id;
+        my $name = ($h->{metadata} // {})->{name};
+        $cp_node{$name} = 1
+            if defined $name && (($h->{spec} // {})->{role} // '') eq 'control-plane';
+    }
 
-    return grep { !$carried{ $_->{providerId} } } @nodes;
+    return grep {
+        !$carried{ $_->{providerId} }
+            && !( ($_->{role} // 'control-plane') eq 'control-plane'
+                  && defined $_->{name} && !ref $_->{name} && $cp_node{ $_->{name} } )
+    } @nodes;
 }
 
 sub adopt_local {
@@ -425,8 +440,11 @@ before the write, so then nothing is adopted either.
 
 =item * F<.ocp/status.yaml> is kept, with a warning, while its C<nodes:> list
 names a C<providerId> no OCPNode carries: the file is then the only record
-of that machine, and C<ocp destroy> needs it. A file that is no mapping is
-kept too.
+of that machine, and C<ocp destroy> needs it. A control-plane entry (one
+without a C<role> counts as one) is carried as well by an OCPNode of its name
+whose C<spec.role> is C<control-plane>: OCP never records a providerId on
+that OCPNode, and C<ocp destroy> finds the server by its labels. A file that
+is no mapping is kept too.
 
 =back
 
