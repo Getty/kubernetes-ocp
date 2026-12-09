@@ -35,7 +35,7 @@ like success, and the run reported resources it had not created.
 
 **Component convergence is hash-based**: the generated manifest (plus any CRD
 files that are part of it) is MD5-hashed and the hash recorded in
-`.ocp/deployed.yaml`. A component is redeployed when its hash is missing or has
+`.ocp/deployed.yaml` *(amended 2026-12-09, see below)*. A component is redeployed when its hash is missing or has
 changed. cert-manager is tracked by component version instead, because its
 version is readable from the running Deployment (`OCP::Drift`).
 
@@ -70,7 +70,7 @@ NVIDIA card, `gpu.enabled: false`) and counts as no change, so a GPU-free
 cluster does not read as "1 component updated" on every run.
 
 That holds by construction rather than by discipline: `reconcile_components`
-reads `.ocp/deployed.yaml` exactly once, in the cert-manager block, and every
+reads `.ocp/deployed.yaml` exactly once *(amended 2026-12-09, see below)*, in the cert-manager block, and every
 other component's verdict reaches it as a return value.
 
 ### Alternatives rejected
@@ -123,7 +123,7 @@ other component's verdict reaches it as a return value.
   between a setup step and whoever called it.
 - `.ocp/deployed.yaml` is disposable (ADR 0004): losing it costs one full
   redeploy, not correctness. Keeping it past the cluster it describes costs
-  more than that, which is why `ocp destroy` removes it.
+  more than that, which is why `ocp destroy` removes it. *(amended 2026-12-09, see below)*
 - Resources whose Kind is not in the resource map fall back to a path built
   from the resource hash, so unregistered CRs (Gateway, ClusterPolicy) still go
   through the same single write path.
@@ -206,3 +206,32 @@ the health gate (ADR 0017) when a pod breaks. The new behaviour is shown
 against a fake cluster in `t/351-workload-image-drift.t`, which failed on the
 `nfd-worker` cases before the change. It has not been seen on a live cluster.
 Recorded under k369.
+
+## Amendment 2026-12-09
+
+The decision did not move: convergence is still hash-gated, and the hash is
+still never the only input. What moved is where the hash is recorded. The
+Decision section above said:
+
+> the hash recorded in `.ocp/deployed.yaml`
+
+Since k480 the hashes are in `status.hashes` of the cluster object,
+`OCPCluster` `ocp-system/cluster` (ADR 0036). They are written through the
+`/status` subresource (ADR 0009). `OCP::Cmd::Apply::DeployedHash` keeps its
+three function names and delegates to `OCP::ClusterObject`. An older
+checkout's `.ocp/deployed.yaml` is adopted into the object on the next
+reconcile and then removed.
+
+Two consequences above are affected:
+
+- "`.ocp/deployed.yaml` is disposable … which is why `ocp destroy` removes
+  it": no local hash record remains. The record now dies with the cluster,
+  so the k43 case of a stale hash surviving a destroy cannot happen through
+  this record. The witness check still answers the second question (is the
+  component still there) for a component deleted by hand. A lost object costs
+  one full redeploy, as a lost file did.
+- The rejected alternative "hash as an annotation instead of a local file"
+  still stands. The object is neither an annotation nor a local file, and
+  noticing a deletion by hand still needs the witness check.
+
+Recorded under k480.

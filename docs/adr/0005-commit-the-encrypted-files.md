@@ -22,7 +22,7 @@ directory boundary carries the distinction:
 
 | Committed (encrypted)                                   | Gitignored (`.ocp/`)                            |
 |---------------------------------------------------------|-------------------------------------------------|
-| `keys.yaml`, `secrets.yaml`, `age.key.enc`, `kubeconfig.yaml` | `age.key`, `age.pub`, `id_ed25519`, `keys/`, `status.yaml`, `deployed.yaml` |
+| `keys.yaml`, `secrets.yaml`, `age.key.enc`, `kubeconfig.yaml` | `age.key`, `age.pub`, `id_ed25519`, `keys/`, `status.yaml`, `deployed.yaml` *(amended 2026-12-09, see below)* |
 
 Every plaintext artefact lives under `.ocp/`; every encrypted one lives in the
 project root. `.gitignore` therefore needs exactly one project-specific entry —
@@ -58,3 +58,15 @@ There is no project-local `.kube/`: `ocp kubeconfig -e` merges into
   key gets a second factor (ADR 0006).
 - Anything new that is written to the project root must be classified before it
   is written; the default answer for plaintext is "put it under `.ocp/`".
+
+## Amendment 2026-12-09
+
+The decision did not move. The table's gitignored column names two files that
+no longer exist on a current checkout: `status.yaml` and `deployed.yaml`.
+Since k480 the cluster's state lives in the cluster, in `OCPCluster`
+`ocp-system/cluster` (ADR 0036). A leftover copy from before k480 is adopted
+and removed by the next reconcile. `.ocp/` now holds `age.key`, `age.pub`,
+`keys/`, `id_ed25519` in dev mode, and `known_hosts` (ADR 0030). The
+directory boundary and the single `.gitignore` entry are unchanged.
+
+Recorded under k480.

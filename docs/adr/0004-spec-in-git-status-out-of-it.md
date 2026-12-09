@@ -1,7 +1,7 @@
 # 0004. Keep the spec in git and the status out of it
 
 Date: 2026-08-12
-Status: accepted
+Status: accepted; where the status lives superseded by [ADR 0036](0036-cluster-state-lives-in-one-cluster-object.md) (2026-12-09, k480)
 
 ## Context
 
@@ -28,20 +28,21 @@ Split them by that exact question — *could the user have set this?*
   *(amended 2026-12-09, see below)*
 - **`.ocp/status.yaml` (transient, gitignored)** holds only what the user could
   not have set: provider IDs, join tokens, phases, timestamps, and the
-  `ocpVersion` stamp.
+  `ocpVersion` stamp. *(superseded by ADR 0036, see below)*
 - **`.ocp/deployed.yaml` (transient, gitignored)** holds the manifest hash of
   every component OCP last rolled out (ADR 0008). Same question, same answer:
   nobody could have set it, it describes this cluster and no other, and it dies
   with the cluster. `OCP::Config->deployed_file` names the path — once —
   `ocp destroy` removes it in the same loop as `status.yaml` under the same
-  condition, and `--keep_status` keeps both *(amended 2026-08-15, see below)*.
+  condition, and `--keep_status` keeps both *(amended 2026-08-15, see below)*
+  *(superseded by ADR 0036, see below)*.
 
 `.ocp/` itself is not the rule. The same directory holds decrypted key material
 — `age.key`, `age.pub`, `keys/`, and in dev mode the `id_ed25519` pair — which
 is gitignored for a different reason (ADR 0005: commit the ciphertext, ignore
 the plaintext copy) and has to *outlive* the cluster: the age key is what
 decrypts the committed files that remain after it. `ocp destroy` therefore
-removes `status.yaml` and `deployed.yaml` and touches nothing else in there.
+removes `status.yaml` and `deployed.yaml` and touches nothing else in there. *(superseded by ADR 0036, see below)*
 The rule is "cluster status is transient", not "everything under `.ocp/` is". *(amended 2026-09-24, see below)*
 
 `OCP::Drift` is the consequence of the split, not an addition to it: it compares
@@ -75,13 +76,13 @@ There is no key normalisation and there are no camelCase aliases:
   drift, which is the tradeoff for keeping `ocp.yaml` small.
 - `ocp update` and `ocp version` refuse to work without `status.ocpVersion`,
   which apply stamps at the end — deliberately, so a run that could not reach
-  the cluster does not claim to manage it.
+  the cluster does not claim to manage it. *(superseded by ADR 0036, see below)*
 - Every locally held fact about the cluster owes an entry in destroy's cleanup
   loop, and a missing entry fails silently by construction: what is left behind
   is not wrong-looking, it is stale, and the next apply reads it as truth about
   a cluster that no longer exists (k43, ADR 0008). A second file therefore
   costs a line in that loop, not a second mechanism. *(amended
-  2026-09-24, see below)*
+  2026-09-24, see below)* *(superseded by ADR 0036, see below)*
 - A new file has to be classified in both places that carry the classification:
   ADR 0005's table decides whether it is plaintext and gets gitignored, this ADR
   decides whether it is cluster status and therefore dies with the cluster.
@@ -182,9 +183,50 @@ ADR's split cannot answer: both files are gitignored and local, so a second
 operator with the keys and a fresh checkout does not have them, and
 `ocp update` refuses without `status.ocpVersion`.
 
-Nothing of that is built. Today both files are where the decision above puts
+Nothing of that is built. *(built since: ADR 0036, see below)* Today both files are where the decision above puts
 them, and every consequence above that names them still holds. The ADR for
 the cluster object, and the amendment of this one that retires the two files,
 come with k480.
 
 Recorded under k489.
+
+## Superseded in part 2026-12-09
+
+ADR 0036 supersedes this ADR's answer to *where* the status lives. It does
+not supersede the split. The question "could the user have set this?" still
+decides between spec and status, and the no-aliases rule and drift's
+report-only rule are untouched. Until 0036, the two bullets above put the
+answer "no" into two gitignored files:
+
+> **`.ocp/status.yaml` (transient, gitignored)** holds only what the user could
+> not have set: provider IDs, join tokens, phases, timestamps, and the
+> `ocpVersion` stamp.
+
+> **`.ocp/deployed.yaml` (transient, gitignored)** holds the manifest hash of
+> every component OCP last rolled out (ADR 0008).
+
+Since k480 that answer lives in the cluster, in one custom resource:
+`OCPCluster` `ocp-system/cluster`. Its spec holds the release and the tls-san
+extras that a run aims for. Its status holds the release stamp, the component
+versions, the hashes, the effective tls-san list and the control planes. The
+CLI writes it through ADR 0008/0009, and robocop only reads it. The
+`nodes:` list was not carried over, because the OCPNodes hold the nodes
+(ADR 0002). Neither file is written any more. Reconcile adopts and removes
+leftovers, and a fresh deploy drops them. `ocp destroy` and `--keep_status`
+handle leftovers for one more release. All of this is in ADR 0036.
+
+What that does to the marked sentences:
+
+- `ocp update` and `ocp version` still refuse without a stamp, but now the
+  stamp is `status.release.ocpVersion` in the object. They tell three cases
+  apart: an object exists, a 404 ("run `ocp apply` once"), and an API that
+  does not answer (the cause, on STDERR). A run that cannot reach the cluster
+  cannot write the stamp at all.
+- Destroy's cleanup loop has no cluster facts left to hold. The record dies
+  with the cluster because it lives in the cluster. The loop survives for one
+  release, for the legacy files only.
+- `.ocp/` now holds only plaintext that belongs to this machine: the
+  decrypted key cache, the dev-mode key and `known_hosts`. "Cluster status is
+  transient" no longer describes any file in it.
+
+Recorded under k480.

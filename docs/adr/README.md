@@ -53,7 +53,7 @@ ADR here.
 | [0001](0001-split-cli-from-in-cluster-controller.md) | Split the ocp CLI from the robocop controller, and keep the controller opt-in |
 | [0002](0002-nodes-and-providers-as-crds.md) | Model nodes and providers as CRDs and let the cluster hold node-lifecycle state |
 | [0003](0003-one-trigger-neutral-node-state-machine.md) | Drive nodes from one trigger-neutral state machine, arbitrated by a lease |
-| [0004](0004-spec-in-git-status-out-of-it.md) | Keep the spec in git and the status out of it |
+| [0004](0004-spec-in-git-status-out-of-it.md) | Keep the spec in git and the status out of it *(where the status lives superseded by 0036)* |
 | [0005](0005-commit-the-encrypted-files.md) | Commit the encrypted files; gitignore only the decrypted state |
 | [0006](0006-two-tier-ssh-keys.md) | Split SSH access into a robo-key and a PIN-protected admin-key |
 | [0007](0007-no-kubectl-in-any-code-path.md) | Reach Kubernetes only through Kubernetes::REST and IO::K8s |
@@ -85,6 +85,7 @@ ADR here.
 | [0033](0033-an-operator-machine-runs-ocp-on-its-own-identity.md) | Let an operator machine run ocp unattended on its own age identity and its own SSH key |
 | [0034](0034-ocp-update-moves-the-distribution.md) | Leave Kubernetes distribution upgrades to a human for now, and make them part of `ocp update` |
 | [0035](0035-ship-the-image-not-a-cpan-upload.md) | Ship OCP as its Docker image, and do not upload it to CPAN |
+| [0036](0036-cluster-state-lives-in-one-cluster-object.md) | Keep the cluster's state in one custom resource, `OCPCluster ocp-system/cluster`, not in `.ocp/` |
 
 ## Provenance
 
@@ -252,6 +253,25 @@ October 2026, decided 2026-10-01), distribution upgrades (manual today, part
 of `ocp update` once k485 lands), and no CPAN upload. 0032 and 0035 rest on
 the maintainer's statements of 2026-12-09. Their rejected alternatives follow
 from those statements and say that they were not weighed one by one.
+
+0036 was written alongside the decision it records (k480). The maintainer
+made that decision in the grilling of 2026-12-09, and 0004's amendment of
+the same day noted it as decided but not built. Its rationale comes from
+k480's card and from commits 4e12f30 to 138ac9a. The card names three sets
+of choices, and 0036 lists each under "Who decided what":
+
+- the maintainer's: the chain, the one object, its content, the writers and
+  the reader
+- the main agent's: migration, `--keep_status`, the control-plane address
+  source, and robocop retrying a failed read
+- the state lane's design, accepted by the main agent: kind, fields and the
+  three reader states
+
+0004 is superseded in part: the split stands, and where the status lives
+does not. 0004 carries a `## Superseded in part 2026-12-09` section and a
+status line that points at 0036. 0005, 0008, 0017 and 0030 named
+`.ocp/status.yaml` or `.ocp/deployed.yaml` as current. Each carries an
+`## Amendment 2026-12-09` pointer to 0036, and none of their decisions moved.
 
 Two ADRs carry rationale that could only be reconstructed, and say so inline:
 [0010](0010-cilium-is-the-whole-network-layer.md) (the rejection of Istio and

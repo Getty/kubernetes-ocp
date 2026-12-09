@@ -56,7 +56,7 @@ reconcile path end in `_finish_apply`, which is the only caller of
 `_check_cluster_health` (k22). The failure mode was a path quietly walking
 past the check, so there is exactly one place it can be walked past.
 
-Correspondingly, `ocp apply` does not stamp `status.ocpVersion` when it could
+Correspondingly, `ocp apply` does not stamp `status.ocpVersion` *(amended 2026-12-09, see below)* when it could
 not decrypt the kubeconfig — claiming to manage a cluster it never reached is
 the same class of lie.
 
@@ -412,3 +412,16 @@ Consequences:
 
 Unverified: tested against fakes in `t/417-control-plane-ready.t`. It has not
 been seen on a live cluster. Recorded under k417.
+
+## Amendment 2026-12-09
+
+The decision did not move. The stamp the sentence above names was
+`ocpVersion` in `.ocp/status.yaml`. Since k480 it is
+`status.release.ocpVersion` of `OCPCluster` `ocp-system/cluster` (ADR 0036),
+written by `stamp_release` at the end of an apply. A run that cannot decrypt
+the kubeconfig cannot reach that object. It therefore cannot stamp anything,
+by construction and not only by a check. A stamp write that fails is a
+`[!!]` on STDERR and a failed component (`OCP release record`), which
+fails the run.
+
+Recorded under k480.

@@ -93,7 +93,7 @@ b658a13).
   `BUILD` exports it as `OCP_KNOWN_HOSTS` for a CLI run. This happens only for
   the `MooX::Cmd` construction, and an explicit `OCP_KNOWN_HOSTS` from the
   caller wins. The file sits next to `status.yaml` under the gitignored
-  `.ocp/`. A fresh clone learns the keys again on its first contact.
+  `.ocp/` *(amended 2026-12-09, see below)*. A fresh clone learns the keys again on its first contact.
 - **Entries are managed per machine, not per cluster.** `OCP::Provider::Hetzner`
   forgets an address's keys at two points:
   - in `wait_for_running`, the moment a server receives its address, before
@@ -211,3 +211,13 @@ k235 closed the remaining gaps:
   the lease or changes anything.
 
 The first contact is still unauthenticated; pinning stops later ones.
+
+## Amendment 2026-12-09
+
+The decision did not move. `.ocp/status.yaml`, which the sentence above names
+as `known_hosts`' neighbour, is gone since k480: the cluster's state lives in
+`OCPCluster` `ocp-system/cluster` (ADR 0036). `known_hosts` stays under the
+gitignored `.ocp/`, next to the decrypted key cache. It still outlives
+`ocp destroy`, for the reasons given above.
+
+Recorded under k480.
