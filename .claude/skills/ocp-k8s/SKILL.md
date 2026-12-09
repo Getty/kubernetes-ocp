@@ -36,7 +36,7 @@ $api->k8s->add('IO::K8s::Cilium', 'IO::K8s::CertManager', 'IO::K8s::GatewayAPI')
 
 ## Hash-Based Reconciliation
 
-Components track deployment state via MD5 hashes in `.ocp/deployed.yaml`:
+Components track deployment state via MD5 hashes in `status.hashes` of the `OCPCluster` object (`OCP::ClusterObject`; `OCP::Cmd::Apply::DeployedHash` keeps load/save/forget):
 
 ```perl
 my $hash = Digest::MD5::md5_hex($manifest);

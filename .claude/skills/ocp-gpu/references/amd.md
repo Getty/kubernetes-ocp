@@ -186,7 +186,7 @@ again (`marker_nodes`).
 upstream's names. OCP decides when (trigger), where (affinity), which version
 (pins), and what is removed again.
 
-| Role | DaemonSet | Other objects | Pin (image) | `.ocp/deployed.yaml` key |
+| Role | DaemonSet | Other objects | Pin (image) | `status.hashes` key (OCPCluster) |
 |---|---|---|---|---|
 | `device_plugin` | `amdgpu-device-plugin-daemonset` | none | `amd_device_plugin` (`rocm/k8s-device-plugin:<pin>`) | `amd-gpu-device-plugin` |
 | `labeller` | `amdgpu-labeller-daemonset` (privileged) | SA `node-labeller-sa`, ClusterRole `cr-node-labeller`, CRB `labeller` | `amd_device_plugin` (tag `labeller-<pin>`) | `amd-gpu-node-labeller` |
@@ -294,7 +294,7 @@ correct.
 ### Removal
 
 - A component that no marker node selects is removed when OCP recorded it in
-  `.ocp/deployed.yaml` or its DaemonSet exists. Its hash is forgotten
+  `status.hashes` of the OCPCluster object or its DaemonSet exists. Its hash is forgotten
   afterwards. The causes:
   - the last AMD node is gone;
   - `gpu.enabled: false`;

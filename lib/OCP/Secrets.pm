@@ -75,7 +75,7 @@ has age_key => (
 # (it is gitignored), and the first PIN1 unlock caches .ocp/age.key through
 # this sub -- sysopen alone died "No such file or directory" after PIN1. A
 # new .ocp/ is made 0700 by OCP::StateDir (k372), as by every other writer of
-# .ocp/ (ocp init, generate_age_key, known_hosts, status.yaml...), so its mode
+# .ocp/ (ocp init, generate_age_key, known_hosts...), so its mode
 # does not depend on which command ran first; each secret in it is 0600 on
 # its own as well. A directory that is there keeps its mode.
 sub spew_secure {

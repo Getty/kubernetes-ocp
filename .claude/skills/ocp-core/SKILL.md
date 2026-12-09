@@ -74,8 +74,16 @@ auto-true when any hetzner provider is configured.
 - **ocp.yaml (spec, git-versioned)** — everything the user *could* have set.
   Written by `ocp init` only; `ocp apply` does not write pins, versions or
   computed defaults back into it.
-- **.ocp/status.yaml (transient)** — only what the user could *not* set:
-  provider-internal IDs, join tokens, kubeconfig, phase/timestamps.
+- **OCPCluster `ocp-system/cluster` (status, in the cluster)** — only what the
+  user could *not* set: the OCP release + components, component hashes, API
+  server tls-sans, control planes, `lastApplyTime`; its spec mirrors ocp.yaml
+  (`clusterName`, `release`, `tlsSans`). Read/written only through
+  `OCP::ClusterObject`; the CLI writes it (apply, update, node add), robocop
+  only reads it (tls-san for a control-plane join). Provider-internal IDs
+  and phases live on the OCPNode CRs. No local state file: `.ocp/` holds only
+  the decrypted key cache and known_hosts. An older cluster's
+  `.ocp/status.yaml` / `deployed.yaml` are adopted on the next `ocp apply`
+  and removed (`ocp destroy --keep_status` keeps them one more release).
 - **Drift detection (`OCP::Drift`)** compares pinned spec values and component
   versions against the live cluster. `ocp apply` runs the Rex task for every
   drift entry with a `remedy` (Cilium/cert-manager upgrades); distribution
@@ -101,6 +109,7 @@ robocop: true     # optional; default false, auto-true with a hetzner provider
 | Module | Owns |
 |---|---|
 | `OCP::Config` | spec/status split, validation, GPU config |
+| `OCP::ClusterObject` | the `OCPCluster` object (cluster state, replaces status.yaml/deployed.yaml) |
 | `OCP::Secrets` / `OCP::Keys` / `OCP::Password` | SOPS/age wrapper; two-tier SSH keys (admin-key + robo-key); PIN prompting, AES-256-GCM |
 | `OCP::SSH` | SSH connections + remote commands (LibSSH) |
 | `OCP::Rex` | Rex task executor (RKE2/K3s install via share/Rexfile) |

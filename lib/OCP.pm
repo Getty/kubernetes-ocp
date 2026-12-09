@@ -582,7 +582,13 @@ OCP uses C<ocp.yaml> for cluster specification:
           - name: gpu-1
             host: 192.168.1.50
 
-Status is stored separately in C<.ocp/status.yaml> (gitignored).
+Status is stored separately, in the cluster: one C<OCPCluster> object
+C<ocp-system/cluster> (group C<ocp.internal/v1>), written by the CLI and read
+through L<OCP::ClusterObject>. Its spec holds what C<ocp.yaml> says
+(C<clusterName>, C<release>, C<tlsSans>); its status holds the OCP release and
+component versions, the component hashes, the API server's tls-sans, the
+control planes and the time of the last apply. A fresh checkout with the
+committed files and C<ocp.yaml> therefore sees the same state as anyone else.
 
 =head1 FILES
 
@@ -600,9 +606,9 @@ Status is stored separately in C<.ocp/status.yaml> (gitignored).
 
 =item C<.ocp/> - Local state directory (gitignored)
 
-=item C<.ocp/status.yaml> - Runtime status
-
 =item C<.ocp/age.key> - Age private key (decrypted cache)
+
+=item C<.ocp/known_hosts> - SSH host keys learned on first contact
 
 =back
 

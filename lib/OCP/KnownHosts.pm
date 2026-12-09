@@ -49,7 +49,7 @@ sub default_file {
     return path($tmp)->child('ocp-known_hosts-' . $<)->stringify;
 }
 
-# The project's own file. Local state under .ocp/ next to status.yaml: a host
+# The project's own file. Local state under .ocp/ next to the key cache: a host
 # key is nothing the user could have set (ADR 0004), apply learns it, and a
 # fresh clone learns it again on its first contact.
 sub project_file {
@@ -235,7 +235,7 @@ L<OCP::Rex> -- must present the same key, and a different key fails the
 connection with the command that removes the stale entry.
 
 The CLI keeps the file at F<.ocp/known_hosts> in the project (local state,
-gitignored, like F<.ocp/status.yaml>); C<ocp> exports that path as
+gitignored, like the decrypted key cache F<.ocp/age.key>); C<ocp> exports that path as
 C<OCP_KNOWN_HOSTS> for the run. robocop has no project directory and uses
 C<$TMPDIR/ocp-known_hosts-E<lt>uidE<gt>>, which in its pod is the C</tmp>
 emptyDir: first contact per pod, verified for the life of the pod.

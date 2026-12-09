@@ -54,10 +54,16 @@ age.key.enc           # PIN1-protected age key (git-tracked)
 kubeconfig.yaml       # encrypted kubeconfig (git-tracked, even in dev mode)
 .ocp/                 # local state (gitignored)
   age.key / age.pub   # decrypted/public age key
-  status.yaml         # runtime status incl. ocpVersion stamp
-  deployed.yaml       # component hashes
+  known_hosts         # SSH host keys, learned on first contact
   id_ed25519          # SSH key (dev mode only)
 ```
+
+Cluster state (OCP release stamp + components, component hashes, tls-sans,
+control planes, last apply) is not a local file: it is the `OCPCluster`
+`ocp-system/cluster` object, written by `ocp apply`/`update`/`node add` and read
+by `ocp status`/`version`/`update`. A fresh checkout with the committed files
+sees the same state. An older cluster's `.ocp/status.yaml` and `deployed.yaml`
+are adopted into it on the next `ocp apply` and removed.
 
 There is no project-local `.kube/` — `ocp kubeconfig -e` merges into
 `$KUBECONFIG` / `~/.kube/config`. Init's generated `.gitignore` only ignores

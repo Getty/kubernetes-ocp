@@ -88,7 +88,8 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   `ocp node add NAME --clean_cilium_residue` with `--role control-plane` for
   a control plane and the `--provider`/`--host` `ocp node ls` shows for the
   node, as the refusal says. Not for robocop-joined nodes (reboot those).
-- `ocp status [--json]` — spec summary, then (once deployed) nodes, GPUs and
+- `ocp status [--json]` — spec summary (with an `OCP release:` line, from the
+  `OCPCluster` object), then (once deployed) nodes, GPUs and
   the drift report; read-only. Exit 1 when the kubeconfig cannot be
   decrypted, the API does not answer or drift detection dies (cause on
   STDERR), else 0. `--json` (k230): one canonical object on STDOUT (sorted
@@ -96,7 +97,7 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   diagnostics on STDERR, same exit code. Keys: `cluster`, `config`,
   `deployed` (false before the first apply, exit 0), `spec`, `nodes` (by
   name; `gpu` = `nvidia.com/gpu` allocatable, `gpu_capacity` beside it,
-  k270), `drift` (`fixable` = `ocp apply` closes it, k312: a remedy, a
+  k270), `ocp_release` (`{state, version}`), `drift` (`fixable` = `ocp apply` closes it, k312: a remedy, a
   `self_healing` entry or kind `missing`; report-only entries and kind
   `error` = could not be checked are never fixable, k262), `error` when
   something was missing, and beside it `errors` (k431): the same message as
@@ -120,7 +121,8 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   joined by a space equal to `error`) + empty `pods`, cause on STDERR. A long-stuck pod's
   `reason` carries its minutes, so compare namespace/name/state, not reason.
 - `ocp update [--dry-run] [--component NAME] [--force]` — update components;
-  refuses to run without `status.ocpVersion` (stamped by apply). `--force`
+  refuses to run without the OCP release the cluster object records
+  (`OCPCluster` `status.release.ocpVersion`, stamped by apply). `--force`
   here means "even if the versions match", not "skip a question". When the
   version manifest lists manual steps (and not under `--dry-run`) it asks
   "Manual steps required. Continue?" on STDERR (k303): a person at a
@@ -136,9 +138,11 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   nothing, exit 1. `--force` (`-f`) skips the question and is the only way
   without a terminal. With no node found it still asks, naming the local
   files it would remove (k304), and `--force` skips that too; with no
-  file to remove nothing is asked. Afterwards it deletes status.yaml +
-  deployed.yaml unless `--keep-status`; the encrypted kubeconfig.yaml goes
-  either way. A teardown that leaves something standing on purpose (every
+  file to remove nothing is asked. Afterwards it removes a leftover
+  `.ocp/status.yaml` and `deployed.yaml` (an older cluster's; the state itself
+  lives in the cluster object and goes with the cluster) unless
+  `--keep-status`, which keeps them one more release and says it goes away;
+  the encrypted kubeconfig.yaml goes either way. A teardown that leaves something standing on purpose (every
   line saying NOT torn down, or NOT deleted for old-label servers) ends on
   STDERR `Teardown INCOMPLETE` and exits 1 instead of "Cluster destroyed.";
   deletes, uninstalls and the state cleanup run as before, `--keep-status`
@@ -157,7 +161,7 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   replaces the admin kubeconfig's API URL; `--revoke` deletes the account and
   its token. Never with `-e`/`-o`/`--refresh`; `--name`/`--server`/`--revoke`
   only with `--readonly`.
-- `ocp version` — versions (needs the ocpVersion stamp for "deployed")
+- `ocp version` — versions (reads the OCP release from the `OCPCluster` object for "deployed")
 - `ocp ssh --node <name|ip>` — SSH to nodes (admin-key, PIN2). An OCPNode
   target is verified against its `status.hostKeys` pins (one batch-mode
   probe connection first; changed key → refused, `ocp node trust-host NAME`;

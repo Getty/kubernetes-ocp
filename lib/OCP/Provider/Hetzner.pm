@@ -659,7 +659,7 @@ sub cleanup_on_failure {
     my @servers = @{ $prov->list_servers_by_cluster('mycluster') };
 
 Returns every server carrying the C<ocp-cluster=$cluster> label. Used by
-C<ocp destroy> to find orphans that C<.ocp/status.yaml> did not record
+C<ocp destroy> to find orphans that no OCPNode of the cluster records
 (servers that ran but never reported back).
 
 =cut

@@ -233,7 +233,8 @@ age.key.enc       kubeconfig.yaml
 ```
 
 **Never commit `.ocp/`.** It is local, gitignored state: the decrypted key
-cache and runtime status. `ocp init` sets the ignore rule up for you.
+cache and the learned SSH host keys. The cluster's own state lives in the
+cluster, not here. `ocp init` sets the ignore rule up for you.
 
 ## Getting the public keys out
 

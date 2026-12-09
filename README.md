@@ -518,8 +518,8 @@ Stated plainly, so nothing surprises you halfway through:
 
 ### Planned, not built
 
-Decided, but none of this exists yet: a cluster object and a cluster-wide lock
-(k480–k487 hold the cards), `ocp snapshot` and `ocp restore`, `ocp node
+Decided, but none of this exists yet: a cluster-wide lock
+(k481–k487 hold the cards), `ocp snapshot` and `ocp restore`, `ocp node
 rebuild`, an RKE2 upgrade through `ocp update`, and robocop off by default or
 running outside the cluster.
 

@@ -104,4 +104,4 @@ How the record is read and written (k338, k348; ADR 0022 amendment k392). Writer
 3. Deployment + NodePort Service for ocp-cache (unless external)
 4. Deployment + NodePort Service for ocp-registry (unless external)
 
-All applied via Server-Side Apply with hash tracking in `.ocp/deployed.yaml`.
+All applied via Server-Side Apply with hash tracking in `status.hashes` of the `OCPCluster` object.

@@ -12,8 +12,8 @@ our $GITIGNORE = "# Decrypted OCP state - never commit (written by ocp init)\n*\
 # Make the directory $file is about to be written into. When that is a .ocp/
 # -- the project's local state, gitignored (ADR 0004) -- it gets its own
 # .gitignore as well, before the first file lands in it (k371): a clone's
-# .ocp/ is made by whatever writes first (the first PIN1 unlock, status.yaml,
-# known_hosts, deployed.yaml), never by `ocp init`, and keeping the plaintext
+# .ocp/ is made by whatever writes first (the first PIN1 unlock, known_hosts),
+# never by `ocp init`, and keeping the plaintext
 # age key out of git must not rest on the project's own .gitignore alone.
 # Returns the directory.
 sub make_parent {
@@ -103,7 +103,7 @@ __END__
 
     use OCP::StateDir;
 
-    OCP::StateDir::make_parent($project_dir->child('.ocp', 'status.yaml'));
+    OCP::StateDir::make_parent($project_dir->child('.ocp', 'known_hosts'));
 
     OCP::StateDir::make_dir(path('.ocp'));
     print "[ok] Created .ocp/.gitignore\n"
@@ -111,7 +111,7 @@ __END__
 
 =head1 DESCRIPTION
 
-F<.ocp/> holds the project's decrypted state -- the age key, status, host
+F<.ocp/> holds the project's decrypted state -- the age key cache and the host
 keys -- and must never be committed. Whichever command makes it first gives
 it the F<.gitignore> C<ocp init> writes (C<*>), so a clone's F<.ocp/> ignores
 itself as an initialised project's does.
