@@ -1,0 +1,30 @@
+---
+claimed_at: 2026-12-10T10:53:51Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T10:54:00Z
+created: 2026-11-06T19:34:04Z
+id: 412
+priority: low
+started: 2026-11-08T01:07:38Z
+status: done
+tags:
+- secrets
+- decide
+title: OCP::Keys add_key refuses an admin key without a PIN2
+updated: 2026-12-10T10:54:00Z
+---
+
+OCP::Keys add_key refuses an admin key without a PIN2.
+
+Found by the k390 worker (2026-11-06): add_key with purpose admin and no PIN2 stores the key age-only, silently, while its purpose still says admin. OCP::Password::prompt_new_pin is the only guard today (it refuses an empty PIN2 at the prompt).
+
+DECISION (maintainer 2026-11-08; 2026-12-10: build now, not after the first release): add_key itself refuses an admin key without a PIN2 ("admin key needs a PIN2"), so no caller can store one age-only. Automation keys stay age-only.
+
+Lane: secrets. DONE WHEN: add_key croaks for admin without PIN2, every caller still works (grep add_key), t/ covers admin refused, admin with PIN2 stored, automation age-only stored.
+
+2026-12-10 10:26 Callers checked: the only add_key caller in lib/ and bin/ is OCP::Keys::add_cluster_keys (ocp init, ocp keys secure), which passes pin2 for the admin tier and refuses an empty pin2 itself. Dev mode (--nopassword) writes no keys.yaml and never calls add_key (OCP::ClusterKey reads the bootstrap key .ocp/id_ed25519 when keys.yaml is absent), so there is no conflict with the decision. keys operator add uses add_public_key (no private half). Added croak 'admin key needs a PIN2' in add_key before anything is read or written; t/412-admin-key-pin2.t red on the 6 refusal cases before the fix. t/450 and t/466 built their legacy pre-k390 fixture via add_key without pin2; they now write that entry as add_key wrote it then (age layer only).
+
+2026-12-10 10:35 Done: OCP::Keys::add_key croaks 'admin key needs a PIN2' when purpose is admin and pin2 is undefined or empty ('0' is a PIN2, k390). The check runs before keys.yaml is read or written. Automation keys are still stored age-only. POD of add_key updated; the OCP::Password::prompt_new_pin comment no longer describes the old age-only behaviour. Callers: in lib/ and bin/ only add_cluster_keys calls add_key (ocp init, keys secure), and it always passes pin2 for the admin key. Dev mode makes no keys.yaml and never calls add_key. operator add uses add_public_key. Tests: new t/412-admin-key-pin2.t covers no/undef/empty pin2, with and without an existing keys.yaml: it croaks, keys.yaml is not created or stays byte-identical, and no entry is added. It also covers admin with a PIN2 stored (layered, opens), admin with PIN2 '0', and automation stored age-only. t/450 and t/466 now write their legacy age-only admin fixture directly instead of through add_key. Verified: make test on 46 files (every add_key test plus init/secure/keys/operator/pins tests): All tests successful, Files=46 Tests=514. Mutation check: with the croak removed, t/412 fails tests 1-6; code restored. Drift for a separate card: add_key still stores a 'general'-purpose key age-only, while update_key and decrypt_key treat every non-automation key as needing a PIN2.
+
+2026-12-10 10:53 Committed as 0bcb822: OCP::Keys add_key refuses an admin key without a PIN2. Follow-up: k504.
