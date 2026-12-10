@@ -53,6 +53,14 @@ registry:
 
 When external registries are configured, OCP skips deploying the corresponding built-in component.
 
+Every node gets the same three values (k508): police1's install from `OCP::Config`
+(`registry_cache`/`registry_upstream`/`registry_name`), a CLI join (`ocp apply`, `ocp node add`)
+as `OCP::Node` `registry_cfg => $config->registry_config`, a robocop join from the cluster object's
+`spec.registry` (written by `OCP::ClusterObject::spec_for`). `OCP::Node` passes only non-empty
+values; unset ones leave the Rexfile `_registries()` defaults. A cluster object without
+`spec.registry` (written by an older ocp): robocop joins with the defaults and logs one line.
+A failed read joins nothing; robocop retries on the next resync.
+
 ## CoreDNS registry.local
 
 After registry deployment, CoreDNS is patched with a `hosts` plugin entry:

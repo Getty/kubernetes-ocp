@@ -286,6 +286,22 @@ The startup line in the pod log names both:
 robocop 0.001 starting: security_level=secret namespace=ocp-system distribution=k3s pod_cidr=10.42.0.0/16
 ```
 
+The registry mirrors of a node it joins come from the cluster object
+`ocp-system/cluster`, which `ocp apply` writes from `ocp.yaml`: its
+`spec.registry` carries `registry.cache`, `registry.upstream` and
+`registry.name`. robocop reads it before each install, for a worker and a
+control plane alike, so the node's `registries.yaml` names the same mirrors
+as police1's. A control plane's tls-san list comes from the same read.
+
+- A cluster object written by an older `ocp` has no `spec.registry`: the node
+  joins with the built-in mirrors (`ocp-cache` and `ocp-registry` on their
+  NodePorts) and robocop logs one line saying so. The next `ocp apply` adds
+  the field.
+- A read that fails joins nothing: robocop logs the cause and tries again on
+  the next resync. The node is not marked `Failed`. robocop does not join
+  with a guessed mirror, because a node keeps the mirrors it was installed
+  with.
+
 ## Cilium leftovers on a machine it joins
 
 A machine that was a node of an earlier cluster and was uninstalled without a
