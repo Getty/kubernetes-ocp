@@ -1,0 +1,32 @@
+---
+claimed_at: 2026-12-10T20:23:24Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T20:23:33Z
+created: 2026-12-10T02:06:51Z
+id: 497
+priority: medium
+started: 2026-12-10T19:53:26Z
+status: done
+tags:
+- robocop
+- rbac
+- security
+title: robocop's ClusterRole grants cluster-wide secrets get/list/watch; it only reads
+  ocp-system
+updated: 2026-12-10T20:23:33Z
+---
+
+In-cluster robocop: Secret access only in ocp-system.
+
+Found in the k482 design pass: share/robocop RBAC gives the in-cluster robocop secrets get/list/watch cluster-wide, though it only reads Secrets in ocp-system (robocop-credentials, provider token Secrets).
+
+The external robocop already has the narrow form (k482: Secret get only in ocp-system, no create on leases); its other unused rights are k499. This card is only the in-cluster ClusterRole.
+
+DONE WHEN: secrets access moves to a Role in ocp-system; t/55 pins that the ClusterRole names no secrets.
+
+2026-12-10 19:55 Verified the call sites: robocop's only Secret read is OCP::Provider::from_cr (get by name, provider CR namespace = controller namespace = ocp-system via the Deployment's NAMESPACE fieldRef). robocop-credentials reaches the pod through secretKeyRef (kubelet, not the SA). So: secrets rule dropped from ClusterRole robocop; new Role + RoleBinding robocop in ocp-system, get only, in share/robocop/rbac.yaml -- the file both ensure_robocop (Apply::CR) and DeployRobocop::_apply_manifests glob, and kustomization.yaml lists. Also found (not in scope): remove_robocop (@ROBOCOP_OBJECTS) removes only Deployment + two Secrets; ClusterRole/Binding, SA and now Role/RoleBinding stay behind on robocop off/external. Pre-existing shape, decide whether that is wanted.
+
+2026-12-10 19:56 Done. share/robocop/rbac.yaml: ClusterRole robocop names no secrets; Role robocop (ocp-system, secrets: get) + RoleBinding to SA ocp-system/robocop. t/55: new subtest pins no secrets in the ClusterRole, the Role's exact grant, the binding, and that the in-cluster deploy's file glob + kustomization pick both up; the '/secrets get' requirement moved from the ClusterRole list to that subtest. make test TESTS='t/55 t/476 t/227 t/129 t/186 t/311 t/20 t/482-robocop-bundle-cmd t/54 t/169 t/16': Files=11, Tests=211, PASS. Not verified: a real apiserver apply (SSA of Role/RoleBinding via ensure) -- no cluster in t/.
+
+2026-12-10 20:23 Committed in a6f8d59
