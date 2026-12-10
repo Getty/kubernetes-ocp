@@ -1,0 +1,41 @@
+---
+class: standard
+completed: 2026-12-10T11:15:50Z
+created: 2026-11-07T03:38:39Z
+id: 439
+priority: low
+started: 2026-11-08T01:07:32Z
+status: done
+tags:
+- state
+- drift
+- registry
+- decision
+title: 'registry.local DNS: count hosts plugins in override snippets imported inside
+  the root block (ADR 0022)'
+updated: 2026-12-10T11:15:50Z
+---
+
+registry.local DNS: read override snippets imported inside the root block, for the hosts count only.
+
+Split off k393 item 1. lib/OCP/Corefile.pm expands imports only at the top level, so *.override snippets imported inside the root block are not read: a second hosts plugin there would crash CoreDNS, and neither the writer nor the probe notices.
+
+DECISION (maintainer 2026-11-08; 2026-12-10: build now): amend ADR 0022: *.override snippets are read only to count hosts plugins, never to answer registry.local. Then expand the import inside the root block in OCP::Corefile _build__expanded, flip the t/338 claim, and doubled_hosts_block (k393) catches a second hosts plugin there.
+
+Lanes: adr-auditor (ADR 0022 amendment), state/registry code, test-writer. DONE WHEN: ADR amended, expansion in place, t/338 flipped with a test that a hosts plugin in an imported override is counted.
+
+2026-12-10 10:57 state-worker (code+tests done, not committed; card stays in-progress for the ADR step).
+
+Implementation: OCP::Corefile gets imported_hosts_count($block): counts the hosts plugins (depth 0 of each file) that an import line inside the block (depth 1) reads from imports. doubled_hosts_block adds it to hosts_lines. _build__expanded and lines/depth/blocks are UNCHANGED: in-block imports are not expanded into lines, so record_index/address_of/bind_addresses/without_added_hosts never see override content. Chosen over expanding into _build__expanded because that would put override records inside the root block's line range, where every reader of lines would need a skip flag; a separate count method keeps 'count only' in one place.
+
+OCP::Drift registry_dns_drift: the doubled-hosts manual_step now adds 'and the snippets it imports from ConfigMap kube-system/coredns-custom' when the block's imported count > 0 (keeps the Corefile object $left came from, so line indexes match).
+
+For the ADR 0022 amendment (adr-auditor), record exactly: *.override snippets imported inside a server block (k3s root block: import /etc/coredns/custom/*.override) are read for one purpose only: counting hosts plugins in that block. A hosts plugin there plus the block's own (or two across snippets) makes doubled_hosts_block report the block; the writer refuses (dies) and the probe reports spec drift ocp apply does not close. Their content never answers a name: a registry.local record in an override is never the answer (address_of ignores it); the writer still writes only into the root block's own hosts plugin. Snippets are read only when the Corefile has a top-level import from /etc/coredns/custom (corefile_imports_custom, unchanged).
+
+Tests: t/338 claim 'the import inside the root block is not expanded' replaced by 'read for the hosts count only, never into the lines that answer'; two new subtests (k439: counted / never answers), writer + probe end to end. make test on t/338 t/393 t/440 t/39 t/155 t/33 t/66 t/394 t/283 t/25 t/262 t/268: 412 tests PASS. Mutations (count dropped, expand at any depth, manual_step hint dropped, snippet depth rule dropped): each fails t/338.
+
+Also found (not in scope): (1) corefile_imports_custom/import_patterns look only at top-level imports, so a Corefile importing *.override but no *.server never reads coredns-custom and misses a hosts plugin there (stock k3s has both). (2) OCP::Cmd::Apply::Network _hosts_twice_error (apply lane) does not point at coredns-custom when the second hosts plugin is in an override; the probe's manual_step now does.
+
+2026-12-10 10:58 adr-auditor: ADR 0022 amended (Amendment 2026-12-10, k439): override snippets read only to count hosts plugins, never to answer; the 2026-11-07 '*.override files are not read' bullet marked superseded inline; deviation recorded (separate imported_hosts_count instead of expanding in _build__expanded); residual gap (no top-level *.server import, so coredns-custom is not read) recorded as open. docs/adr/README.md gains a provenance paragraph. Not committed.
+
+2026-12-10 11:15 Committed: 538eada (Corefile, Drift, t/338, Changes), ca4b098 (ADR 0022 amendment). make test Files=391 Tests=5482 PASS. Follow-up: k505.
