@@ -17,8 +17,10 @@ together.
 
 There are two pieces. **`ocp`** is what you run from your laptop or CI: it
 bootstraps the control plane and reconciles the cluster. **`robocop`** is a
-small controller that runs *inside* the cluster and manages worker nodes, so
-nodes can come and go while your laptop is closed.
+small controller that manages worker nodes, so nodes can come and go while your
+laptop is closed. It is off unless `ocp.yaml` has a `robocop:` block: it runs
+in the cluster (`robocop: true`), or on a host you pick (`robocop: { run:
+external }`, see [robocop](docs/robocop.md)).
 
 This README takes you from nothing to a running cluster and back, with
 copy-paste commands. You do not have to study RKE2 or Cilium to install the
@@ -40,7 +42,7 @@ the one before it:
 | **4** | **NVIDIA GPU stack** | GPU Operator, container toolkit, device plugin and DCGM exporter — installed **only** when NFD reports an NVIDIA card. No card, no GPU pods, no noise. |
 | **5** | **cert-manager** | Issues TLS certificates. Self-signed out of the box; add `ssl.email` to `ocp.yaml` and you get Let's Encrypt issuers too. |
 | **6** | **Cilium** | The entire network layer: eBPF CNI, kube-proxy *replaced* (not supplemented), Gateway API for ingress, and LB-IPAM to hand out LoadBalancer IPs. Installed as a Helm release, because upstream offers nothing else; Helm is used nowhere else. Pod traffic between nodes is not encrypted by OCP; if you need that, set it through `cilium.helm_values` in `ocp.yaml` (OCP does not test it). |
-| **7** | **CRDs + `robocop`** | `OCPNode` and `OCPNodeProvider` resources, and the controller that reconciles them, so the cluster can grow and shrink on its own. |
+| **7** | **CRDs + `robocop`** | `OCPNode` and `OCPNodeProvider` resources. With a `robocop:` block, also the controller that reconciles them, so the cluster can grow and shrink on its own; without one, the CLI does that work. |
 
 At the end, `ocp apply` does not just report that its own steps finished. It
 asks the cluster whether it is actually healthy and tells you the truth either
@@ -84,8 +86,9 @@ nothing else to install.
 
 - a **Hetzner Cloud API token** — Hetzner Cloud console → your project →
   Security → API tokens. OCP creates and destroys the servers for you. The
-  token is also stored in the cluster as a Kubernetes Secret, readable by any
-  cluster admin: use one Hetzner project per cluster
+  token is also stored in the cluster as a Kubernetes Secret when robocop runs
+  in the cluster, readable by any cluster admin: use one Hetzner project per
+  cluster
   ([details](docs/security.md#the-hetzner-api-token-in-the-cluster)); or
 - **a server you can SSH into as root** — bare metal, a VM, or your own
   laptop. OCP installs Kubernetes onto it but never creates or deletes the
@@ -165,6 +168,8 @@ ocp init --hetzner
 
 This asks for your Hetzner API token, then lets you pick a location and server
 type from Hetzner's live catalogue (pressing Enter keeps a sensible default).
+It also asks where robocop runs: `none` (the default), `cluster` or `external`.
+`ocp init --robocop none|cluster|external` answers that without the question.
 Then it asks you to choose **PIN1** and **PIN2** — two separate PINs, and it is
 worth understanding what they protect before you invent them:
 [the security model](docs/security.md). Short version: PIN1 unlocks the
@@ -330,9 +335,10 @@ created. ssh and local nodes take no server type, so leave it off there.
 This writes an `OCPNode` custom resource and then waits, printing each phase as
 the node passes through it: the machine is created, Kubernetes is installed, it
 joins, it goes Ready. On Hetzner that is a few minutes. If `robocop` is running
-in the cluster it does the work and the command just watches; if not, the CLI
-drives it directly (and prompts once for PIN2, since it needs SSH to the new
-machine).
+(in the cluster, or outside it with a current liveness Lease) it does the work
+and the command just watches; if not, the CLI drives it directly (and prompts
+once for PIN2, since it needs SSH to the new machine). With the default,
+robocop off, the CLI drives it.
 
 Check the result:
 
@@ -472,8 +478,9 @@ project"); unset it for `ocp`.
 **Deploy or roll out `robocop`:**
 
 ```bash
-ocp deploy-robocop            # deploy the controller and its CRDs
+ocp deploy-robocop            # deploy the controller and its CRDs (robocop: true only)
 ocp deploy-image --tag v1.2.3 # new controller image, without a full apply
+ocp robocop bundle            # robocop: { run: external }: the file it starts from
 ```
 
 An OCPNode or OCPNodeProvider CRD that a newer `ocp` installed stays as it is
@@ -521,10 +528,9 @@ Stated plainly, so nothing surprises you halfway through:
 
 ### Planned, not built
 
-Decided, but none of this exists yet: a cluster-wide lock
-(k481–k487 hold the cards), `ocp snapshot` and `ocp restore`, `ocp node
-rebuild`, an RKE2 upgrade through `ocp update`, and robocop off by default or
-running outside the cluster.
+Decided, but none of this exists yet: `ocp snapshot` and `ocp restore`,
+`ocp node rebuild`, an RKE2 upgrade through `ocp update`, and one API
+endpoint name for several control planes.
 
 ## Where to read more
 

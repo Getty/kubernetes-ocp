@@ -36,10 +36,12 @@ workers:                    # optional pools; apply turns each entry into
 ssh:
   private_key: .ocp/id_ed25519
   public_key: .ocp/id_ed25519.pub
-robocop: true               # default false; auto-true when a hetzner
-                            # provider is configured. true/false (or 1/0) or
-                            # a mapping {enabled, security_level, image};
-                            # a string like no/off is refused
+robocop: true               # off without a robocop: block (a hetzner provider
+                            # turns nothing on). true/false (or 1/0) or a
+                            # mapping {enabled, security_level, image, run};
+                            # true = {run: cluster}; {run: external} = on a
+                            # host you pick; a string like no/off/external
+                            # is refused
 lbipam: true                # opt-in LB-IPAM + L2 announcements (ARP takeover
                             # on the node network — know what you're doing)
 network:                    # optional; see "network" below
@@ -169,11 +171,15 @@ gpu:
     entries, `network`, `cilium`, `gpu`, `gpu.amd`. `gpu: false` is refused
     with the hint `gpu: { enabled: false }`. A list as `name:` is refused, as
     is `control_planes: []`.
-  - **`robocop:`** (k315) takes only true/false (or 1/0) or a mapping of
-    `enabled`, `security_level` and `image`; `enabled` takes true/false too.
+  - **`robocop:`** (k315, k482) takes only true/false (or 1/0) or a mapping of
+    `enabled`, `security_level`, `image` and `run` (`cluster`|`external`);
+    `enabled` takes true/false too. A mapping without `run` means cluster.
     A string like `no` or `off` is refused, with the hint `write robocop:
     false`: `robocop: must be true, false or a mapping (enabled,
-    security_level, image), not 'no'`. A key outside the three is refused.
+    security_level, image, run), not 'no'`; `external` as a string gets
+    `write robocop: { run: external }`. A key outside the four is refused, and
+    so is `run: external` with `security_level: inject`
+    (`_robocop_run_errors`).
   - **A pool's `nodes:`** (k315) hangs on its provider. An `ssh` pool lists its
     hosts (strings, or mappings with `host`); every other provider counts its
     machines (`nodes: 3`, a whole number). Wrong: "nodes must be a list of

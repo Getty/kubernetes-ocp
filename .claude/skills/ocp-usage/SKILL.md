@@ -14,7 +14,7 @@ the Docker image (`docker pull raudssus/ocp`) or a git checkout with
 ```bash
 ocp init --hetzner          # init project (keys, config, git); prompts for API token
 vim ocp.yaml                # edit spec (snake_case keys — see below)
-ocp apply                   # deploy CP; also applies CRDs, providers, robocop
+ocp apply                   # deploy CP; also applies CRDs, providers; robocop only with a robocop: block
 ocp status                  # cluster state + drift report
 ocp kubeconfig -e           # merge kubeconfig into $KUBECONFIG / ~/.kube/config
 ocp destroy                 # tear down cluster (real servers!)
@@ -36,7 +36,7 @@ ocp destroy                 # tear down cluster (real servers!)
 
 Read the reference file that matches the task; each is one level deep and self-contained.
 
-- `references/commands.md` — read when running or changing any `ocp` command: flags, exit codes, confirmations, `--json` output (`status`, `health`, `node ls`), `node add/rm/trust-host`, `provider`, `keys` (`show`, `authorized-keys`, `secure`, `add-pin2`, `recipients`, `operator`), `deploy-image`, `inject-key`, the dash/underscore flag rule, and how `ocp apply` deploys robocop and its `security_level`.
+- `references/commands.md` — read when running or changing any `ocp` command: flags, exit codes, confirmations, `--json` output (`status`, `health`, `node ls`), `node add/rm/trust-host`, `provider`, `keys` (`show`, `authorized-keys`, `secure`, `add-pin2`, `recipients`, `operator`), `deploy-image`, `inject-key`, `robocop bundle`, the dash/underscore flag rule, and how `ocp apply` places robocop (`robocop.run`) and its `security_level`.
 - `references/schema.md` — read when writing or validating `ocp.yaml`: every key, `node_ip`, `network:` (pod_cidr, lb_pool, l2), validation rules and limits, `gpu.amd`.
 - `references/providers.md` — read when choosing or debugging a provider mode: Hetzner, SSH (existing servers, node naming, worker by name), Local.
 - `references/security-model.md` — read for the full PIN1/PIN2 model: key tiers, who gets which key, the two-key rule for ssh workers, operator/Leitstand identity, which commands prompt for PINs, `--pins-stdin`, dev mode.

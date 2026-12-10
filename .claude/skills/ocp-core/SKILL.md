@@ -21,8 +21,15 @@ Deployt robocop + CRDs                   Reconciliation: Provision→Install→R
 Naming (RoboCop theme): CLI `ocp`, Controller `robocop`, Control Planes
 `police1`, `police2`, … ("Serve the public trust").
 
-**robocop is opt-in and default off**: `robocop: true|false` in ocp.yaml,
-auto-true when any hetzner provider is configured.
+**robocop is opt-in and default off** (k482): it runs only when ocp.yaml has a
+`robocop:` block. `true` or `{ run: cluster }` = a Deployment in `ocp-system`;
+`{ run: external }` = on a host the operator picks, started from the bundle
+`ocp robocop bundle` writes (`ROBOCOP_BUNDLE`); `false`, `enabled: false` or no
+block = off, and the CLI drives the node reconcile. A hetzner provider turns
+nothing on. Lease holders: `robocop@POD` (in the cluster) and
+`robocop-external@HOST` (external, which also renews the liveness Lease
+`ocp-system/robocop-external`). Off or external removes an in-cluster robocop
+on `ocp apply`; no block plus an older Deployment keeps it with a `[WARN]`.
 
 ## Stack decisions — and why
 
@@ -101,7 +108,7 @@ control_planes:
   location: fsn1
   server_type: cx32
   nodes: 1        # → police1
-robocop: true     # optional; default false, auto-true with a hetzner provider
+robocop: true     # optional; no block = off. true = in the cluster; { run: external } = outside
 ```
 
 ## Module map

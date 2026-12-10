@@ -50,6 +50,7 @@ Which commands prompt for what:
 | `ocp apply`, `ocp ssh`, `ocp update`, `ocp node add` | PIN2 (the admin key) |
 | `ocp destroy` | PIN2 when an `ssh`/`local` node is involved |
 | `ocp deploy-robocop` | PIN1 (credentials come out of the encrypted files) |
+| `ocp robocop bundle` | PIN1 (the robo key and the Hetzner token come out of the encrypted files), run with the project key; it reads the join token over SSH from the first control plane with the same key as `ocp deploy-robocop`; with `secret_approved` also the PIN2 approval |
 | `ocp keys secure` | sets PIN1 and PIN2 (each twice); PIN2 once when it continues, or for `--drop-bootstrap` on a secure project |
 | `ocp keys add-pin2` | PIN1 if `age.key` is not already unlocked, then a new PIN2 (twice); nothing when every admin key already has its PIN2 layer |
 | `ocp keys operator add` / `rm` | PIN1, and PIN2 when there are machines to reach |
@@ -213,15 +214,59 @@ is 1, and the entry and the recipient go anyway.
 
 ## The Hetzner API token in the cluster
 
-On a Hetzner cluster `ocp apply` also stores the Hetzner API token in the
-cluster, as the Kubernetes Secret `hetzner-api-token-hetzner` in `ocp-system`
-(key `token`), because robocop and the CLI's node reconcile read it back from
-there to create servers. Any cluster admin can read that Secret, and the token
-can create and delete every server in its Hetzner project.
+On a Hetzner cluster **with robocop in the cluster** (`robocop: true` or
+`run: cluster`) `ocp apply` also stores the Hetzner API token in the cluster,
+as the Kubernetes Secret `hetzner-api-token-hetzner` in `ocp-system` (key
+`token`), because robocop reads it from there to create servers. Any cluster
+admin can read that Secret, and the token can create and delete every server in
+its Hetzner project.
+
+With robocop off or external that Secret is not written, and `ocp apply`
+removes one an earlier run left. The CLI then uses the token from
+`secrets.yaml`, for the `hetzner-default` provider only. With an external
+robocop the token is in its bundle instead (next section).
 
 Use **one Hetzner project per cluster**. Then a compromised cluster reaches no
 further than itself. `ocp.yaml` and the committed files do not hold the token
-in the clear; this Secret is the one place it is.
+in the clear; the Secret (or, with an external robocop, the bundle) is the one
+place it is.
+
+## The join token with robocop off
+
+With robocop off, the join token of the cluster lives only on the first
+control plane, in its `config.yaml`. The CLI reads it over SSH when a node
+joins. It is not in `secrets.yaml`: k501 plans to store it there. Until then,
+anyone with root on the first control plane has it, and no encrypted project
+file holds a copy.
+
+## The robocop bundle
+
+`ocp robocop bundle` (with `robocop: { run: external }`) writes a JSON file
+for the external robocop. It holds, in **clear text**: the provider token, the
+robo SSH key, the cluster's join token and URL, and a ServiceAccount token. Treat
+it like a decrypted `secrets.yaml`.
+
+- It is written mode 0600, by default to `.ocp/robocop-bundle.json`. `.ocp/`
+  is gitignored and stays out of git; never commit the bundle, and keep it out
+  of any other path git sees. With `--output -` the bundle goes to STDOUT and
+  the command refuses at a terminal.
+- A robocop that reads a bundle readable by group or others warns on STDERR.
+- The bundle's kubeconfig is the token of the ServiceAccount
+  `ocp-system/robocop-external`. To revoke it, delete the Secret
+  `robocop-external-token` and run `ocp robocop bundle` again.
+- After `ocp keys secure` the bundle still has the old robo key. Cut a new one
+  and restart robocop.
+
+The external RBAC (`share/robocop/external/rbac.yaml`) is narrower than the
+in-cluster one:
+
+- Secrets: `get` only, and only in `ocp-system`. No list, no watch, no other
+  namespace.
+- OCPNodeProviders and the cluster object: read only.
+- Leases: `get` and `update` on the one Lease `robocop-external`, and no
+  `create`. RBAC cannot restrict a create to a name, so a create grant would
+  let the token make any Lease in `ocp-system`, the cluster lock's among them.
+  `ocp robocop bundle` creates the Lease with the admin kubeconfig.
 
 ## What goes into git
 
@@ -291,7 +336,7 @@ Stated plainly, because there is no support channel that can undo it:
 ## See also
 
 - [`ocp.yaml` reference](configuration.md)
-- [robocop](robocop.md) — how join token and automation key reach the controller
+- [robocop](robocop.md) — where it runs, and how join token and automation key reach the controller
 - ADRs [0005](adr/0005-commit-the-encrypted-files.md),
   [0006](adr/0006-two-tier-ssh-keys.md),
   [0027](adr/0027-one-admin-key-reaches-every-machine.md)

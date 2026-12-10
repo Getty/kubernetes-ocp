@@ -58,10 +58,12 @@ ssh:
   private_key: .ocp/id_ed25519
   public_key: .ocp/id_ed25519.pub
 
-robocop: true                  # optional; default false, auto-true when any
-                               # control plane or worker pool uses hetzner
-                               # true/false (or 1/0) or a mapping, never a
-                               # string like no or off
+robocop: true                  # optional; off without a robocop: block, whatever
+                               # the provider. true/false (or 1/0) or a
+                               # mapping, never a string like no or off
+                               # true = { run: cluster }: in the cluster
+                               # run: external = on a host you pick, started
+                               # from `ocp robocop bundle` (docs/robocop.md)
                                # mapping form: robocop: { image: repo:tag }
                                # pins the robocop image (default: raudssus/ocp:
                                # <version of this ocp>, see docs/robocop.md)
@@ -145,8 +147,8 @@ ocp node add worker-1 --role worker
 ocp node rm worker-1
 ```
 
-…or by editing the CRs directly. The robocop controller — or the CLI fallback
-when robocop is not running — reconciles them. Editing `workers:` in `ocp.yaml`
+…or by editing the CRs directly. The robocop controller — or the CLI when
+robocop is off — reconciles them. Editing `workers:` in `ocp.yaml`
 on an existing cluster changes nothing.
 
 ## The address a node registers by
@@ -417,9 +419,13 @@ it, for other LoadBalancer Services.
 These shapes used to be read wrongly and are refused:
 
 - **`robocop:`** takes only `true` or `false` (`1` and `0` too) or a mapping of
-  `enabled`, `security_level` and `image`. A string like `no` or `off` is
-  refused: `robocop: must be true, false or a mapping (enabled,
-  security_level, image), not 'no'; write robocop: false`.
+  `enabled`, `security_level`, `image` and `run`. A string like `no` or `off`
+  is refused: `robocop: must be true, false or a mapping (enabled,
+  security_level, image, run), not 'no'; write robocop: false`. So is
+  `robocop: external`, with the hint `write robocop: { run: external }`.
+  `run` is `cluster` or `external` (`robocop.run: must be cluster or external,
+  not 'x'`). `run: external` with `security_level: inject` is refused, because
+  inject hands the key to a robocop pod and an external robocop has none.
 - **A worker pool's `nodes:`** depends on its provider. An `ssh` pool lists its
   hosts, each a host name or IP address or a mapping with `host`:
   `nodes: [w1.example, { host: 10.0.0.7 }]`. Every other provider counts its
@@ -518,12 +524,12 @@ These shapes used to be read wrongly and are refused:
   default in force. `network:` takes `pod_cidr`, `lb_pool` and `l2`; `lb_pool`
   takes `cidr`, `start` and `stop`; `l2` takes `node_selector` and `interfaces`;
   `cilium:` takes `devices` and `helm_values`; `robocop:` takes `enabled`,
-  `security_level` and `image`. The lines read `network.lb_pols: unknown key
+  `security_level`, `image` and `run`. The lines read `network.lb_pols: unknown key
   (must be pod_cidr, lb_pool, or l2)`, `network.lb_pool.cidrs: unknown key
   (must be cidr, start, or stop)`, `network.l2.interface: unknown key (must be
   node_selector or interfaces)`, `cilium.device: unknown key (must be devices
   or helm_values)` and `robocop.enable: unknown key (must be enabled,
-  security_level, or image)`.
+  security_level, image, or run)`.
 - **An unknown key under `registry:` or `ssl:`** is refused the same way:
   `ssl: { emial: … }` left the cluster without Let's Encrypt issuers, and
   `registry: { cahce: … }` left docker.io on the built-in cache. `registry:`
@@ -691,7 +697,7 @@ so `ocp node add` on it needs `--server-type`. A node with neither goes
 ### A worker by hostname
 
 `ocp node add --host NAME` with a name instead of an IP address works only if
-the name also resolves **inside the cluster**. With robocop on, robocop reaches
+the name also resolves **inside the cluster**. With robocop in the cluster, robocop reaches
 the machine, and it looks the name up through CoreDNS and the node's resolver,
 not on the machine running `ocp`. A name that resolves only on the CLI host —
 through `/etc/hosts` or a container's `--add-host` — is unknown to every pod,

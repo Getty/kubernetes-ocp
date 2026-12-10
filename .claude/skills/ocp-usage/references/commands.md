@@ -17,11 +17,23 @@ have been actively misleading).
 
 ## Apply and robocop credentials
 
+Where robocop runs is `ocp.yaml`'s `robocop:` block (k482): none, `false` or
+`enabled: false` = off (the default); `true` or `{ run: cluster }` = in the
+cluster; `{ run: external }` = on a host you pick (`ocp robocop bundle`).
+No block but an older OCP's Deployment in the cluster = kept, with a `[WARN]`
+on STDERR every apply until the block is written; nothing removed. Off or
+external while the in-cluster robocop exists: `ocp apply` removes Deployment
+`robocop`, Secret `robocop-credentials` and Secret `hetzner-api-token-hetzner`
+(one line each; `--dry-run` says "would remove"). The provider token Secret is
+written only with robocop in the cluster; the CLI uses the secrets.yaml token
+for `hetzner-default` only.
+
 The robocop image is amd64 only: with only `cax*` (ARM) control planes `ocp apply` warns (pod stays Pending).
-`ocp apply` deploys robocop itself when `robocop` is enabled, with or without
+`ocp apply` deploys robocop itself when it runs in the cluster, with or without
 workers listed, unless `--only` narrows the run to anything but `workers`;
 if robocop isn't ready within 60s, apply falls back to CLI-side reconcile via
-`OCP::Node`. `ocp deploy-robocop` still exists as a manual/standalone step.
+`OCP::Node`. `ocp deploy-robocop` still exists as a manual/standalone step, and
+refuses (nothing deployed) unless robocop runs in the cluster.
 
 The robocop credential story is `robocop.security_level`: `secret` (default) |
 `secret_approved` | `inject`. Under `inject`, the private robo key is never
@@ -76,6 +88,11 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   - `--dist rke2|k3s` — distribution
   - `--ssh-key PATH` — reuse an existing private key (copied to `.ocp/`)
   - `--force` — overwrite existing config
+  - `--robocop none|cluster|external` (k482) — where robocop runs. Asked
+    interactively (default `none`) only with `--hetzner`, a new or forced
+    ocp.yaml and a terminal; the flag skips the question. `none` writes no
+    block, `cluster` writes `robocop: true`, `external` writes `robocop: { run:
+    external }`. With an existing ocp.yaml and no `--force` the flag dies.
 - `ocp apply [--only control-planes|workers|NODE] [--dry-run] [--clean_cilium_residue]`
   — deploy/reconcile. `--clean_cilium_residue` clears Cilium datapath state
   left by an earlier cluster on a machine instead of refusing it (a host
@@ -172,7 +189,21 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   diagnosis (`OCP::SSH::rejection_message`: which key, how to install it);
   `migration_hint` only for such a real refusal. Never blocks — hands over
   to ssh anyway.
-- `ocp deploy-robocop` — robocop + CRDs standalone. An OCPNode/OCPNodeProvider
+- `ocp robocop bundle [--output|-o PATH|-] [--force]` (k482,
+  `OCP::Cmd::Robocop::Bundle`; `ocp robocop` alone dies, subcommand required)
+  — only with `robocop.run: external`, else refuses and writes nothing. Takes
+  the cluster lock, refuses a cluster of another release, applies
+  `share/robocop/external/rbac.yaml`, creates Secret `robocop-external-token`
+  only if absent and the liveness Lease `ocp-system/robocop-external`, then
+  writes the JSON bundle (format: `OCP::Robocop::Controller::read_bundle` POD)
+  to `.ocp/robocop-bundle.json`, mode 0600. `--output -` = STDOUT (refused at a
+  terminal), `--force` overwrites. Needs the project key's age identity (it
+  holds the robo key). Everything but the payload on STDERR. Revoke: delete the
+  Secret `robocop-external-token`, run again. The external robocop starts with
+  `ROBOCOP_BUNDLE=PATH robocop controller`.
+- `ocp deploy-robocop` — robocop + CRDs standalone; refuses unless robocop
+  runs in the cluster (external, off, no block: nothing deployed, names the line
+  to write). An OCPNode/OCPNodeProvider
   CRD in the cluster that declares fields this ocp's does not (one a newer ocp
   installed) is left as it is, with the `[skip]` line `ocp apply` gives it
   (`OCP::Cmd::Apply::CR::skip_newer_crd`, k311; `OCP::Drift::crd_schema_diff`
@@ -206,7 +237,11 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
 - `ocp node add NAME --role ROLE [--provider NAME] [--host HOST]
   [--server-type TYPE] [--location LOC] [--image IMG] [--gpu]
   [--node-ip IP] [--label K=V]... [--taint K=V:Effect]... [--nowait] [--clean_cilium_residue]`
-  — create an OCPNode CR (`--no_wait` is kept as an alias, see above).
+  — create an OCPNode CR (`--no_wait` is kept as an alias, see above). Who
+  drives the node (k482): robocop off → the CLI; in the cluster → robocop when
+  its Deployment has a ready replica, else the CLI; external → robocop when the
+  Lease `ocp-system/robocop-external` is current (renewTime + duration, 60 s),
+  else the CLI.
   `--clean_cilium_residue` is the same switch as on `ocp apply`; refused with
   `--nowait` (nothing would install) and when robocop does the join, both
   before anything is written. Failed is terminal: run again for a NAME whose
@@ -298,7 +333,10 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   re-run reuses it (PIN2 once). After the switch: Hetzner re-upload under
   `ocp-<name>-admin/-robo` (ensure replaces dev mode's bootstrap key there),
   robocop Secret via `robocop_step` with the run's admin key (no 2nd PIN2),
-  running robocop pods deleted to re-read env. `--drop-bootstrap` removes the
+  running robocop pods deleted to re-read env. With `robocop.run: external` it
+  writes nothing to the cluster and warns on STDERR to cut a new bundle
+  (`ocp robocop bundle`) and restart robocop; with robocop off it prints `[--]`
+  and rolls nothing. `--drop-bootstrap` removes the
   bootstrap blob's lines with the admin key, only where it works; never
   deletes `.ocp/id_ed25519`. Already secure: `[ok]`, or only the drop step.
   Before PIN1 it checks ocp.yaml: a migration runs all of `validate()` (k321);
