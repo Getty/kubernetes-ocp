@@ -14,7 +14,7 @@
 #     -> dies in one line, STDOUT ends at the CLI version. An object without
 #     a stamp is said as an apply that did not finish;
 #   * ocp status shows "OCP release: ..." in the same states, --json adds an
-#     ocp_release object { state, version }; a read that fails is one WARNING
+#     ocp_release object { state, version } (k487: and relation); a read that fails is one WARNING
 #     on STDERR and leaves the exit code alone.
 #
 # Network-free: the real OCP::ClusterObject over an inline fake api.
@@ -176,7 +176,9 @@ subtest 'version: a fresh checkout reads the release from the object' => sub {
     like $out, qr/^  rke2\s+v1\.32\.1\+rke2r1$/m, '... every one';
     unlike $out, qr/Update available/, 'no update hint at this OCP';
     ok !-e $file->parent->child('.ocp', 'status.yaml'), 'no .ocp/status.yaml written';
-    is $API->{gets}, 1, 'one read of the object';
+    # k487: the release through recorded_release, the components in a
+    # second read (OCP::Cmd::Version::_components).
+    is $API->{gets}, 2, 'the release and the components, one read each';
 };
 
 subtest 'version: an older release recorded shows the update hint' => sub {
@@ -241,11 +243,11 @@ subtest 'version: an undeployed project reads nothing' => sub {
 
 my %STATUS_CASES = (
     recorded  => [ object(ocpVersion => '0.001'), "OCP release: 0.001\n",
-                   { state => 'recorded', version => '0.001' } ],
+                   { state => 'recorded', version => '0.001', relation => 'same' } ],
     absent    => [ undef, "OCP release: not recorded yet: the cluster has no OCPCluster ocp-system/cluster, which the next 'ocp apply' creates\n",
-                   { state => 'absent', version => undef } ],
+                   { state => 'absent', version => undef, relation => undef } ],
     unstamped => [ object(), "OCP release: not recorded yet: the last 'ocp apply' did not finish, or is still running\n",
-                   { state => 'unstamped', version => undef } ],
+                   { state => 'unstamped', version => undef, relation => undef } ],
 );
 
 for my $state (sort keys %STATUS_CASES) {
@@ -285,7 +287,7 @@ subtest 'status: a release read that fails is said on STDERR, exit unchanged' =>
     ($rc, $out, $err) = run_cmd('OCP::Cmd::Status', $file, json => 1);
     is $rc, 0, 'json: exit 0';
     like $err, qr/\AWARNING: Cannot read the OCP release: .*403[^\n]*\n\z/, 'json: the same line on STDERR';
-    is_deeply decode_json($out)->{ocp_release}, { state => 'unknown', version => undef }, 'json: unknown';
+    is_deeply decode_json($out)->{ocp_release}, { state => 'unknown', version => undef, relation => undef }, 'json: unknown';
 };
 
 subtest 'status --json: no ocp_release before the cluster is deployed' => sub {

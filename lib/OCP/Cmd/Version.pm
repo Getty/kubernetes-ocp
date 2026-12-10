@@ -7,6 +7,7 @@ use MooX::Options;
 use OCP::ClusterObject;
 use OCP::Config;
 use OCP::ErrorLine ();
+use OCP::Robocop::Manifest ();
 use OCP::Versions;
 use OCP;
 
@@ -57,19 +58,21 @@ sub execute {
 
     # What the cluster runs is recorded in the cluster itself, OCPCluster
     # ocp-system/cluster (k480), so a fresh checkout with the keys reads the
-    # same as the checkout that deployed it. Three answers, never merged: the
-    # object (its release), no object (a 404: a cluster no ocp apply has
-    # recorded itself in yet), and no answer -- a key problem, an API that
-    # does not answer, a read that fails otherwise -- which dies in one line
-    # and leaves STDOUT as far as it got.
+    # same as the checkout that deployed it. Three answers, never merged
+    # (OCP::ClusterObject->recorded_release, k487): a release, no object (a
+    # 404: a cluster no ocp apply has recorded itself in yet), an object
+    # without a stamp. No answer -- a key problem, an API that does not
+    # answer, a read that fails otherwise -- dies in one line and leaves
+    # STDOUT as far as it got.
     my $api     = $self->cluster_api;
-    my $cluster = eval { $self->_cluster_object($api)->read };
+    my $object  = $self->_cluster_object($api);
+    my $release = eval { $object->recorded_release };
     if (my $err = $@) {
         die 'Cannot read the OCP release this cluster runs: '
             .OCP::ErrorLine::cause_line($err)."\n";
     }
 
-    unless ($cluster) {
+    if ($release->{state} eq 'absent') {
         print "Cluster: " . $config->name . "\n\n";
         print "This cluster has no record of the OCP release it runs yet: it has no "
             ."$OCP::ClusterObject::KIND $OCP::ClusterObject::NAMESPACE/$OCP::ClusterObject::NAME, "
@@ -78,18 +81,16 @@ sub execute {
         return 0;
     }
 
-    my $release     = ($cluster->{status} // {})->{release};
-    $release        = {} unless ref $release eq 'HASH';
-    my $ocp_version = $release->{ocpVersion};
-    my $components  = ref $release->{components} eq 'HASH' ? $release->{components} : {};
-
-    unless (defined $ocp_version && length $ocp_version) {
+    if ($release->{state} eq 'unstamped') {
         print "Cluster: " . $config->name . "\n\n";
         print "The cluster object records no OCP release yet: the last 'ocp apply' did not "
             ."finish, or is still running.\n";
         print "Run 'ocp apply' to complete it.\n";
         return 0;
     }
+
+    my $ocp_version = $release->{version};
+    my $components  = $self->_components($object);
 
     print "Deployed OCP Version: $ocp_version\n";
     print "Cluster: " . $config->name . "\n\n";
@@ -103,20 +104,48 @@ sub execute {
         print "No component versions tracked yet.\n";
     }
 
-    # Show if update available
-    if ($ocp_version ne $OCP::VERSION) {
+    # How the cluster's release stands to this ocp's (k487): said, never
+    # refused -- the exit code stays 0 for every relation.
+    my $relation = OCP::Versions->release_relation($ocp_version);
+    if ($relation eq 'older') {
         print "\n";
         print "⚠️  Update available: $ocp_version -> $OCP::VERSION\n";
         print "Run 'ocp update' to upgrade components.\n";
 
-        # Check for breaking changes
-        if (OCP::Versions->has_breaking_changes($ocp_version, $OCP::VERSION)) {
+        # Only a cluster behind this release has releases between.
+        if (OCP::Versions->breaks_between($ocp_version, $OCP::VERSION)) {
             print "\n⚠️  This update contains BREAKING CHANGES!\n";
             print "Run 'ocp update --dry-run' to see details.\n";
         }
     }
+    elsif ($relation eq 'newer') {
+        print "\n";
+        print "⚠️  This cluster records OCP $ocp_version, newer than this ocp ($OCP::VERSION).\n";
+        print "Use $OCP::Robocop::Manifest::IMAGE_REPO:$ocp_version to work on it.\n";
+    }
+    elsif ($relation eq 'invalid') {
+        print "\n";
+        print "⚠️  The cluster records OCP release '$ocp_version', which is not a release this ocp "
+            ."can compare (a decimal such as $OCP::VERSION).\n";
+    }
 
     return 0;
+}
+
+# The components the cluster object records (status.release.components),
+# {} when there are none. A second read of the object, after recorded_release
+# found a release: the release's state and version have one reader, and this
+# one only lists. A read that fails dies as the first does.
+sub _components {
+    my ($self, $object) = @_;
+    my $cluster = eval { $object->read };
+    if (my $err = $@) {
+        die 'Cannot read the OCP release this cluster runs: '
+            .OCP::ErrorLine::cause_line($err)."\n";
+    }
+    my $release = (($cluster // {})->{status} // {})->{release};
+    my $components = ref $release eq 'HASH' ? $release->{components} : undef;
+    return ref $components eq 'HASH' ? $components : {};
 }
 
 sub _show_bundled_versions {
@@ -166,7 +195,16 @@ F<.ocp/status.yaml>. The answers:
 =over 4
 
 =item * The object records a release: it is shown, with the components and
-an update hint as below.
+how it stands to this ocp's release (k487, L<OCP::Versions/release_relation>):
+nothing more for the same release; for an older one the update hint below,
+with a line on breaking changes when a release between records any
+(L<OCP::Versions/breaks_between>); for a newer one the image of the cluster's
+release to use instead (C<raudssus/ocp:E<lt>releaseE<gt>>, the repository
+from L<OCP::Robocop::Manifest>); for a stamp that is no release this ocp can
+compare, the value as recorded.  Exit 0 in every case: C<ocp version> says
+it, C<ocp apply> and C<ocp update> decide on it.  Earlier builds offered an
+update for every release that was not this one, a newer one included.  The
+components are a second read of the object.
 
 =item * The cluster has no object (a 404; a cluster deployed before the
 object existed, or before its CRD was installed): C<ocp version> says the
