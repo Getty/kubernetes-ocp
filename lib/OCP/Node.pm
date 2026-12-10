@@ -3,6 +3,7 @@ package OCP::Node;
 
 use Moo;
 use File::Temp ();
+use Scalar::Util ();
 use Socket ();
 use Time::Piece ();
 # The distribution's display name for the Joining message. OCP::Cmd::Apply::
@@ -436,18 +437,38 @@ sub _acquire_lease {
     return $updated;
 }
 
-# A live lease of a robocop pod that provably no longer exists (k232). Every
-# robocop pod leases as robocop@<pod name>; a predecessor killed in the middle
-# of an install leaves its lease behind for up to $INSTALL_LEASE_TTL, and the
-# successor -- another pod, another name -- would otherwise wait that out
-# before it may continue. "Provably": the Pod answers 404, or has Succeeded /
-# Failed. A pod that is merely terminating still exists and may still be
-# working. Any other answer (API error, no such lookup) is "not known gone" and
-# leaves the TTL as the only way out. The CLI ('cli') and the old, pod-less
+# An external robocop (k482, robocop.run: external) runs outside the cluster
+# and has no pod: it leases as robocop-external@<host> and renews the
+# coordination.k8s.io/v1 Lease $EXTERNAL_LIVENESS_NAMESPACE/
+# $EXTERNAL_LIVENESS_LEASE while it runs. That Lease, not a Pod lookup, says
+# whether it is gone. robocop writes it, ocp robocop bundle creates it and
+# OCP::Node reads it: the one name for all three.
+our $EXTERNAL_HOLDER_PREFIX      = 'robocop-external';
+our $EXTERNAL_LIVENESS_LEASE     = 'robocop-external';
+our $EXTERNAL_LIVENESS_NAMESPACE = 'ocp-system';
+
+# A live lease of a robocop that provably no longer runs (k232, k482).
+#
+# robocop@<pod name>: every in-cluster robocop pod leases so; a predecessor
+# killed in the middle of an install leaves its lease behind for up to
+# $INSTALL_LEASE_TTL, and the successor -- another pod, another name -- would
+# otherwise wait that out before it may continue. "Provably": the Pod answers
+# 404, or has Succeeded / Failed. A pod that is merely terminating still
+# exists and may still be working.
+#
+# robocop-external@<host>: never a Pod lookup -- there is no pod, and the 404
+# a lookup would get stole the lease of a live install. Gone when its liveness
+# Lease is absent (404) or stale (renewTime + leaseDurationSeconds in the
+# past); see _external_robocop_gone.
+#
+# Any other answer (API error, no such lookup) is "not known gone" and leaves
+# the TTL as the only way out. The CLI ('cli') and the old, pod-less
 # 'robocop' leases name no pod, so they only ever expire.
 sub _lease_holder_gone {
     my ($self, $lease) = @_;
     my $l = _lease_parse($lease) or return 0;
+    return $self->_external_robocop_gone
+        if $l->{holder} =~ /^\Q$EXTERNAL_HOLDER_PREFIX\E\@./;
     my ($pod) = $l->{holder} =~ /^robocop\@(.+)$/ or return 0;
     my $obj = eval {
         $self->k8s->get('Pod', $pod, namespace => $self->namespace);
@@ -459,6 +480,39 @@ sub _lease_holder_gone {
     my $h = $self->_struct($obj);
     my $phase = $h->{status}{phase} // '';
     return ($phase eq 'Succeeded' || $phase eq 'Failed') ? 1 : 0;
+}
+
+# The external robocop is gone when its liveness Lease is absent -- a 404, read
+# off the APIError's code, not the text: a 500 that quotes "404" is no absent
+# Lease -- or stale: renewTime (acquireTime when it has none) plus
+# leaseDurationSeconds lies in the past. Everything else is "not known gone",
+# fail safe: a failed read, a Lease whose renewTime or leaseDurationSeconds
+# cannot be read. Stealing the lease of a live install is the one outcome
+# this must never produce; waiting out the TTL is the cost of not knowing.
+sub _external_robocop_gone {
+    my ($self) = @_;
+    my $obj = eval {
+        $self->k8s->get('Lease', $EXTERNAL_LIVENESS_LEASE, namespace => $EXTERNAL_LIVENESS_NAMESPACE);
+    };
+    if (my $err = $@) {
+        return Scalar::Util::blessed($err) && $err->can('code') && ($err->code // 0) == 404 ? 1 : 0;
+    }
+    return 0 unless $obj;
+    my $spec = $self->_struct($obj)->{spec} // {};
+    my $renewed  = _microtime_epoch($spec->{renewTime} // $spec->{acquireTime});
+    my $duration = $spec->{leaseDurationSeconds};
+    return 0 unless defined $renewed && defined $duration && !ref $duration && $duration =~ /\A\d+\z/;
+    return $renewed + $duration < time ? 1 : 0;
+}
+
+# Epoch seconds of a Kubernetes Time or MicroTime (2026-12-10T02:00:00Z,
+# 2026-12-10T02:00:00.123456Z), undef for anything else.
+sub _microtime_epoch {
+    my ($time) = @_;
+    return undef unless defined $time && !ref $time;
+    my ($base, $frac) = $time =~ /\A(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z\z/ or return undef;
+    my $t = eval { Time::Piece->strptime($base, '%Y-%m-%dT%H:%M:%S') } or return undef;
+    return $t->epoch + ($frac // 0);
 }
 
 sub _release_lease {
@@ -2283,6 +2337,15 @@ over before it expires when that pod provably no longer exists: the Pod answers
 exists and may still be working, and a failed lookup proves nothing -- both
 leave the TTL as the only way out, as do the CLI's lease and the pod-less
 C<robocop> of older releases.
+
+An external robocop (C<robocop.run: external>, k482) has no pod and leases as
+C<robocop-external@E<lt>hostE<gt>> (C<$OCP::Node::EXTERNAL_HOLDER_PREFIX>).
+Its lease is never judged by a Pod lookup: it is taken over before it expires
+only when the robocop's liveness Lease C<ocp-system/robocop-external>
+(C<$OCP::Node::EXTERNAL_LIVENESS_NAMESPACE>/C<$OCP::Node::EXTERNAL_LIVENESS_LEASE>)
+is absent (404) or stale (C<renewTime> plus C<leaseDurationSeconds> in the
+past). A failed read of that Lease, or one whose times cannot be read, proves
+nothing and leaves the TTL as the only way out.
 
 C<teardown> takes the same lease before it starts and renews it after the
 drain, so C<ocp node rm> and robocop never tear down the same node at once,
