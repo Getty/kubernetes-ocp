@@ -85,6 +85,10 @@ sub rotation_hint {
           .  "                        (hetzner_token: revoke it in the Hetzner Cloud\n"
           .  "                        console, then store a new one)\n"
         if $secrets->has_secrets_file;
+    # k501: whoever holds the join token can join a machine to the cluster.
+    $hint .= "                        (join_token: lets any machine join the cluster\n"
+          .  "                        as a node or a control plane)\n"
+        if grep { $_ eq 'join_token' } @names;
     $hint .= "       kubeconfig.yaml: the cluster admin credentials (client certificate\n"
           .  "                        and key) -- issue new ones on the control plane\n"
         if $secrets->has_kubeconfig;

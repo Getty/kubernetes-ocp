@@ -1178,6 +1178,49 @@ sub set_hetzner_token {
 }
 
 #
+# Cluster join token (k501)
+#
+
+# The RKE2/K3s token every server and agent joins with, and the one the
+# datastore is sealed with at bootstrap. Until k501 it lived only in
+# config.yaml on the first control plane; the files are the whole access, so
+# a restore onto new machines needs it here. Named join_token, not rke2_token:
+# the same key serves K3s. Masked like the Hetzner token (k398) from the
+# moment this process holds it, whichever way it came.
+sub join_token {
+    my ($self) = @_;
+
+    my $token = $self->read_secret('join_token');
+    OCP::ErrorLine::add_secret($token);
+    return $token;
+}
+
+# Stores $token unless secrets.yaml holds it already: a SOPS rewrite always
+# takes a new data key and a new lastmodified, and a token that did not
+# change must not churn the committed file on every apply. 1 when written,
+# 0 when it was there.
+sub set_join_token {
+    my ($self, $token) = @_;
+
+    croak __PACKAGE__ . "->set_join_token needs a non-empty string"
+        if !defined $token || ref $token || $token !~ /\S/;
+    croak __PACKAGE__ . "->set_join_token: a token is one line"
+        if $token =~ /[\r\n]/;
+
+    OCP::ErrorLine::add_secret($token);
+
+    my $stored = $self->read_secret('join_token');
+    return 0 if defined $stored && $stored eq $token;
+
+    if ($self->has_secrets_file) {
+        $self->update_secret('join_token', $token);
+    } else {
+        $self->create_secrets(join_token => $token);
+    }
+    return 1;
+}
+
+#
 # Kubeconfig management (encrypted file)
 #
 
@@ -1306,6 +1349,30 @@ stored in C<.ocp/age.key>.
 
 This module uses pure Perl implementations (Crypt::Age and File::SOPS)
 and does not require any external CLI tools.
+
+=head1 CLUSTER JOIN TOKEN
+
+=head2 join_token
+
+    my $token = $secrets->join_token;    # PIN1 when this checkout has no key
+
+The RKE2/K3s join token from F<secrets.yaml> (key C<join_token>), or C<undef>
+when the file or the key is not there. The token every server and agent joins
+with, and the one the cluster's datastore is sealed with: a restore onto new
+machines needs it. From the moment it is read it is masked in whatever OCP
+prints (L<OCP::ErrorLine/add_secret>). Never print it.
+
+=head2 set_join_token
+
+    my $written = $secrets->set_join_token($token);
+
+Stores C<$token> as C<join_token> in F<secrets.yaml>, keeping every other
+entry, and creates the file when there is none. Returns 1 when it wrote, 0
+when F<secrets.yaml> held exactly this token already -- nothing is rewritten
+then, so calling it on every C<ocp apply> does not churn the committed file.
+A different stored token is replaced. Croaks on an undefined, empty, multi-line
+or reference value. Reads (and may ask PIN1) before it writes; the write is
+encrypted for L</recipients_for> and lands atomically.
 
 =head1 WHICH IDENTITY DECRYPTS
 
