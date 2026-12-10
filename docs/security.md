@@ -299,12 +299,27 @@ it like a decrypted `secrets.yaml`.
 - After `ocp keys secure` the bundle still has the old robo key. Cut a new one
   and restart robocop.
 
-The external RBAC (`share/robocop/external/rbac.yaml`) is narrower than the
-in-cluster one:
+### robocop's RBAC
 
-- Secrets: `get` only, and only in `ocp-system`. No list, no watch, no other
-  namespace.
-- OCPNodeProviders and the cluster object: read only.
+Secrets are the same for both robocop variants (k497): `get` only, and only in
+`ocp-system`. No list, no watch, no other namespace. The in-cluster ClusterRole
+`robocop` (`share/robocop/rbac.yaml`) does not name Secrets at all. A Role
+`robocop` in `ocp-system` grants `secrets: get`, and a RoleBinding binds it to
+the ServiceAccount `ocp-system/robocop`. The external role does the same for
+`robocop-external` (a Role in `ocp-system`). The one Secret read is the token
+Secret of an OCPNodeProvider, by name. The Deployment's `robocop-credentials`
+env is resolved by the kubelet, not through this ServiceAccount.
+
+The external RBAC (`share/robocop/external/rbac.yaml`, k499) is narrower than
+the in-cluster one in everything else:
+
+- OCPNodes: no `create`. The CLI writes OCPNodes, robocop only reconciles them.
+- OCPNodeProviders and the cluster object (`ocpclusters`): `get` only, one by
+  name. The in-cluster ClusterRole has `get`, `list` and `watch` on
+  `ocpclusters` (read only, no write verb) and the full verb set on
+  OCPNodeProviders.
+- Core Nodes: `get`, `list`, `patch` and `delete`, without `watch` and
+  `update`. The in-cluster role has both.
 - Leases: `get` and `update` on the one Lease `robocop-external`, and no
   `create`. RBAC cannot restrict a create to a name, so a create grant would
   let the token make any Lease in `ocp-system`, the cluster lock's among them.

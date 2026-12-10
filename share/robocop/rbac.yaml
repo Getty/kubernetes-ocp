@@ -95,15 +95,8 @@ rules:
   verbs:
   - create
 
-# Secrets (for provider credentials, SSH keys)
-- apiGroups:
-  - ""
-  resources:
-  - secrets
-  verbs:
-  - get
-  - list
-  - watch
+# No Secrets here (k497): robocop reads Secrets only in ocp-system, see the
+# Role below.
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -113,6 +106,39 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
+  name: robocop
+subjects:
+- kind: ServiceAccount
+  name: robocop
+  namespace: ocp-system
+---
+# Secrets, in ocp-system only (k497). robocop's one Secret read is
+# OCP::Provider::from_cr: the token Secret an OCPNodeProvider names, read by
+# name in the provider CR's namespace -- ocp-system, where the controller
+# watches. The Deployment's secretKeyRef env (robocop-credentials) is resolved
+# by the kubelet, not through this ServiceAccount. So get only: no list, no
+# watch, and nothing outside ocp-system.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: robocop
+  namespace: ocp-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: robocop
+  namespace: ocp-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
   name: robocop
 subjects:
 - kind: ServiceAccount

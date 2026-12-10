@@ -110,8 +110,6 @@ subtest 'the rest of the robocop call path is covered too' => sub {
             'OCP::Node::_patch_status via OCP::K8s::patch_status' ],
         [ 'ocp.internal/ocpnodeproviders', 'get',
             'Controller::_on_node_event loads the provider CR' ],
-        [ '/secrets', 'get',
-            'OCP::Provider::from_cr reads the Hetzner token secret' ],
         # k179: robocop runs OCP::Node::teardown on a deleted OCPNode.
         [ '/pods', 'list',
             'OCP::Node::_pods_to_drain lists the pods on the node' ],
@@ -137,6 +135,69 @@ subtest 'the role stays namespaced to what OCP owns' => sub {
     my @all_res = grep { m{/\*$} } sort keys %granted;
     is_deeply \@all_res, [], 'no apiGroup is granted * as a resource'
         or diag "wildcard resources: @all_res";
+};
+
+#
+# k497: Secrets are not the ClusterRole's. robocop's one Secret read is
+# OCP::Provider::from_cr (the provider's token Secret, by name, in the
+# provider CR's namespace -- ocp-system, where the controller watches), so the
+# grant is a Role in ocp-system with get only, bound to the robocop
+# ServiceAccount -- and it lives in a file the in-cluster deploy applies.
+#
+subtest 'in-cluster robocop: Secrets only in ocp-system, get only (k497)' => sub {
+    my @cluster_secrets = grep { m{/secrets(?:/|$)} || m{/\*$} } keys %granted;
+    is_deeply \@cluster_secrets, [], 'the ClusterRole names no secrets'
+        or diag "cluster-wide: @cluster_secrets";
+
+    my ($r) = grep {
+        ref $_ eq 'HASH' && ($_->{kind} // '') eq 'Role'
+            && ($_->{metadata}{name} // '') eq 'robocop'
+    } @docs;
+    ok $r, 'rbac.yaml carries a Role named robocop' or return;
+    is $r->{metadata}{namespace}, 'ocp-system', 'the Role is in ocp-system';
+
+    my %role_grants;
+    for my $rule (@{ $r->{rules} // [] }) {
+        for my $g (@{ $rule->{apiGroups} // [] }) {
+            for my $res (@{ $rule->{resources} // [] }) {
+                my $key = "$g/$res" . ($rule->{resourceNames} ? '@' . join(',', @{ $rule->{resourceNames} }) : '');
+                ok !$role_grants{$key}, "$key is granted in one rule only";
+                $role_grants{$key} = [ sort @{ $rule->{verbs} // [] } ];
+            }
+        }
+    }
+    is_deeply \%role_grants, { '/secrets' => ['get'] },
+        'the Role grants exactly get on secrets: OCP::Provider::from_cr reads the token Secret'
+        or diag explain \%role_grants;
+
+    my ($b) = grep {
+        ref $_ eq 'HASH' && ($_->{kind} // '') eq 'RoleBinding'
+            && ($_->{metadata}{name} // '') eq 'robocop'
+    } @docs;
+    ok $b, 'rbac.yaml carries a RoleBinding named robocop' or return;
+    is $b->{metadata}{namespace}, 'ocp-system', 'the RoleBinding is in ocp-system';
+    is_deeply $b->{roleRef},
+        { apiGroup => 'rbac.authorization.k8s.io', kind => 'Role', name => 'robocop' },
+        'it binds Role/robocop';
+    is_deeply $b->{subjects},
+        [ { kind => 'ServiceAccount', name => 'robocop', namespace => 'ocp-system' } ],
+        'to the robocop ServiceAccount, and only it';
+
+    # The same file set OCP::Cmd::DeployRobocop::_apply_manifests and
+    # OCP::Cmd::Apply::CR::ensure_robocop apply: the direct children of
+    # share/robocop/, kustomization.yaml aside. A Role the deploy never
+    # applies would leave robocop without its token read.
+    my %deployed = map { ("$_->{kind}/" . ($_->{metadata}{namespace} // '') . "/$_->{metadata}{name}") => 1 }
+        grep { ref $_ eq 'HASH' && $_->{kind} && $_->{metadata}{name} }
+        map { YAML::XS::LoadFile($_->stringify) }
+        grep { $_->basename ne 'kustomization.yaml' }
+        $root->child('share/robocop')->children(qr/\.ya?ml$/);
+    ok $deployed{$_}, "the in-cluster deploy applies $_"
+        for 'Role/ocp-system/robocop', 'RoleBinding/ocp-system/robocop';
+
+    my $k = YAML::XS::LoadFile($root->child('share/robocop/kustomization.yaml')->stringify);
+    ok scalar(grep { $_ eq 'rbac.yaml' } @{ $k->{resources} // [] }),
+        'kustomization.yaml lists rbac.yaml, where the Role lives';
 };
 
 #
@@ -241,13 +302,16 @@ subtest 'external robocop RBAC: exactly the listed verbs, no cluster-wide secret
     }
 
     my %want = (
+        # k499: what bundle mode calls, nothing more -- no ocpnodes create,
+        # no nodes watch/update, no list/watch on providers or the cluster
+        # object.
         'ClusterRole: ocp.internal/ocpnodes'
-            => [ sort qw(get list watch create update patch delete) ],
+            => [ sort qw(get list watch update patch delete) ],
         'ClusterRole: ocp.internal/ocpnodes/status'  => [ sort qw(get update patch) ],
-        'ClusterRole: ocp.internal/ocpnodeproviders' => [ sort qw(get list watch) ],
-        'ClusterRole: ocp.internal/ocpclusters'      => [ sort qw(get list watch) ],
+        'ClusterRole: ocp.internal/ocpnodeproviders' => [ 'get' ],
+        'ClusterRole: ocp.internal/ocpclusters'      => [ 'get' ],
         'ClusterRole: /nodes'
-            => [ sort qw(get list watch patch update delete) ],
+            => [ sort qw(get list patch delete) ],
         'ClusterRole: /pods'                         => [ sort qw(get list) ],
         'ClusterRole: /pods/eviction'                => [ 'create' ],
         'Role: /secrets'                             => [ 'get' ],
@@ -269,8 +333,8 @@ subtest 'external robocop RBAC: exactly the listed verbs, no cluster-wide secret
     is_deeply \@unnamed_leases, [], 'every leases grant is held to resourceNames';
 
     # The point of the namespaced Role: no Secret outside ocp-system, and no
-    # list/watch inside it (the in-cluster ClusterRole's cluster-wide
-    # secrets grant is k497's, and must not be copied here).
+    # list/watch inside it -- the same shape the in-cluster role has since
+    # k497.
     my @cluster_secrets = grep { /^ClusterRole: [^\/]*\/secrets/ } keys %got;
     is_deeply \@cluster_secrets, [], 'the ClusterRole names no secrets';
 

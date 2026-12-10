@@ -5,12 +5,17 @@
 # command that hands out the external bundle applies this file and builds a
 # kubeconfig from the token Secret at the end.
 #
-# The grants follow the in-cluster role (share/robocop/rbac.yaml) for the
-# calls robocop makes, with three differences:
-#   * no Secret anywhere but ocp-system, and there only get: the bundle carries
-#     the provider token apply derives from secrets.yaml; get is for the token
-#     Secret of a provider added by hand (OCP::Provider::from_cr);
-#   * OCPNodeProviders read only: robocop never writes one;
+# The grants are the calls bundle mode makes, and nothing beyond them (k499):
+# narrower than the in-cluster role (share/robocop/rbac.yaml), whose extra
+# verbs these grants never copy:
+#   * Secrets as in-cluster (k497): only in ocp-system, only get. The bundle
+#     carries the provider token apply derives from secrets.yaml; get is for
+#     the token Secret of a provider added by hand (OCP::Provider::from_cr);
+#   * no OCPNode create: robocop reconciles OCPNodes, the CLI creates them;
+#   * OCPNodeProviders and the cluster object: get only, one by name;
+#   * core Nodes without watch and update: OCP::Node gets, patches (cordon,
+#     labels and taints by merge patch) and deletes; Rex::Rancher's agent
+#     preflight lists them for the control plane's version (k205);
 #   * a liveness Lease of its own, ocp-system/robocop-external, which tells the
 #     CLI and OCP::Node's lease check that the external robocop is alive. It
 #     may renew that Lease, never create one (see the Role below).
@@ -32,7 +37,9 @@ kind: ClusterRole
 metadata:
   name: robocop-external
 rules:
-# OCPNodes and their status: as the in-cluster role.
+# OCPNodes: the controller's watch (list, watch), OCP::Node's read (get),
+# lease (update), finalizer (patch) and teardown (delete). No create: the CLI
+# writes OCPNodes, robocop only reconciles them.
 - apiGroups:
   - ocp.internal
   resources:
@@ -41,7 +48,6 @@ rules:
   - get
   - list
   - watch
-  - create
   - update
   - patch
   - delete
@@ -55,8 +61,9 @@ rules:
   - update
   - patch
 
-# Read only: the provider CRs (Controller loads one per OCPNode) and the
-# cluster object (distribution, podCidr, tls-san, release).
+# Get only, one by name: the provider CR the Controller loads per OCPNode,
+# and the cluster object OCP::ClusterObject reads (distribution, podCidr,
+# tls-san, release, registry).
 - apiGroups:
   - ocp.internal
   resources:
@@ -64,11 +71,10 @@ rules:
   - ocpclusters
   verbs:
   - get
-  - list
-  - watch
 
-# Core Nodes: as the in-cluster role (OCP::Node: get, cordon by patch, delete
-# on teardown).
+# Core Nodes: OCP::Node gets them, patches them (cordon, labels and taints)
+# and deletes one on teardown; Rex::Rancher's agent preflight lists them for
+# the control plane's version (k205). No watch, no update.
 - apiGroups:
   - ""
   resources:
@@ -76,9 +82,7 @@ rules:
   verbs:
   - get
   - list
-  - watch
   - patch
-  - update
   - delete
 
 # The drain in OCP::Node::teardown (list by spec.nodeName, evict) and the

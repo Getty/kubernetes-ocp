@@ -148,6 +148,11 @@ Revision history for OCP
       refuse a malformed `address`, and a malformed `private_ip` under
       `address: private`, on the first control plane with the `ocp.yaml`
       error line, before asking for a PIN.
+    - robocop's RBAC is narrower. The in-cluster ClusterRole no longer
+      grants Secrets cluster-wide: a Role in `ocp-system` grants `get` only.
+      The external role drops OCPNode `create`, core Node `watch` and
+      `update`, and `list` and `watch` on OCPNodeProviders and the cluster
+      object, keeping the verbs bundle mode calls.
     - `ocp apply` (reconcile), `ocp update`, `ocp node add` and `ocp
       deploy-robocop` find a Hetzner control plane with no `public_ip` in
       `ocp.yaml` at the kubeconfig's API server address.

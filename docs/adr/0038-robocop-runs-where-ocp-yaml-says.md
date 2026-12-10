@@ -114,6 +114,11 @@ and the lease of a live install would be taken.
   The rest of the external role is narrower than the in-cluster one: Secret
   `get` only in `ocp-system`, OCPNodeProviders and the cluster object read
   only.
+  2026-12-10: k497 gave the in-cluster role the same Secret grant (`get`,
+  only in `ocp-system`), so that is no longer a difference. k499 cut the
+  external role to the calls bundle mode makes: no OCPNode `create`,
+  OCPNodeProviders and the cluster object `get` only, core Nodes without
+  `watch` and `update`. `t/55-robocop-rbac.t` holds it to exactly these verbs.
 
 ### The bundle
 
@@ -199,6 +204,9 @@ and the lease of a live install would be taken.
   of follow-ups, with no card yet.
 - **The external role still grants more than bundle mode uses** (k499).
   The in-cluster role still reads Secrets cluster-wide (k497).
+  2026-12-10: closed by k499 (the external role grants only the verbs bundle
+  mode uses) and k497 (the in-cluster role reads Secrets with `get` only, in
+  a Role in `ocp-system`).
 - **Verified against fakes only** (`t/482-*`, `t/55-robocop-rbac.t`,
   `make test`). The external-mode run in the lab has not happened yet (k479).
   That run cuts a bundle, starts robocop outside, joins a worker through it,
