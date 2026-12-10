@@ -8,10 +8,13 @@ use Future;
 use IO::Async::Loop;
 use IO::Async::Timer::Periodic;
 use IO::Handle ();
+use JSON::MaybeXS ();
 use Path::Tiny ();
 use IO::K8s;
 use Net::Async::Kubernetes;
-use Scalar::Util qw(weaken);
+use Scalar::Util qw(blessed weaken);
+use Sys::Hostname ();
+use Time::HiRes ();
 use Time::Piece ();
 use Try::Tiny;
 
@@ -26,6 +29,7 @@ use OCP::Provider;
 use OCP::Robocop::KeyInjection;
 use OCP::Robocop::Manifest;
 use OCP::TempKeyPair;
+use OCP::Versions;
 
 #
 # Configuration
@@ -89,16 +93,53 @@ has join_token => (
 
 # The cluster's distribution and pod CIDR (k186, k184). No default: a guessed
 # rke2 joined RKE2 agents to a k3s cluster, a guessed pod CIDR makes a
-# control-plane join fail RKE2's critical-config check. The Deployment carries
-# both from ocp.yaml (OCP::Robocop::Manifest->for_config); BUILD checks them.
+# control-plane join fail RKE2's critical-config check. In the cluster the
+# Deployment carries both from ocp.yaml (OCP::Robocop::Manifest->for_config)
+# and BUILD checks them. An external robocop (k482) has no Deployment: run()
+# reads both from the cluster object's spec before it starts
+# (_prepare_external), which is why they have a private writer.
 has distribution => (
-    is       => 'ro',
-    required => 1,
+    is => 'rwp',
 );
 
 has pod_cidr => (
-    is       => 'ro',
-    required => 1,
+    is => 'rwp',
+);
+
+# robocop.run: external (k482). Started from a bundle (ROBOCOP_BUNDLE, see
+# from_bundle) somewhere outside the cluster: no pod, no service account, no
+# Deployment environment. It leases as robocop-external@<host>, keeps the
+# liveness Lease ocp-system/robocop-external renewed, reads distribution and
+# pod CIDR from the cluster object and refuses a cluster of another release.
+has external => (
+    is      => 'ro',
+    default => 0,
+);
+
+# Where the bundle was read from, for the startup line only.
+has bundle_path => (
+    is => 'ro',
+);
+
+# The provider API tokens the bundle carries, by OCPNodeProvider name. Handed
+# to OCP::Provider->from_cr, which uses one only when the provider's token
+# Secret is absent (404): an external robocop's cluster holds none.
+has provider_tokens => (
+    is      => 'ro',
+    default => sub { {} },
+);
+
+# The liveness Lease (external only). Renewed every liveness_renew_interval
+# seconds with leaseDurationSeconds liveness_lease_duration; OCP::Node takes
+# this robocop's OCPNode leases over once renewTime + duration is past.
+has liveness_lease_duration => (
+    is      => 'ro',
+    default => 60,
+);
+
+has liveness_renew_interval => (
+    is      => 'ro',
+    default => 15,
 );
 
 has watch_timeout => (
@@ -150,14 +191,19 @@ has resync_interval => (
 # replicas > 1 the lease would keep robocops from each other not at all. The
 # Deployment hands the pod name in (POD_NAME, Downward API); the hostname is
 # the pod name too, should the variable be missing.
+#
+# An external robocop is robocop-external@<hostname> (k482): it has no pod,
+# and OCP::Node judges a robocop@ holder by a Pod lookup whose 404 would
+# steal the lease of a live install. The prefix is OCP::Node's, so the one
+# who writes the name and the one who reads it cannot drift apart.
 has reconciler_id => ( is => 'lazy' );
 
 sub _build_reconciler_id {
+    my ($self) = @_;
+    return $OCP::Node::EXTERNAL_HOLDER_PREFIX . '@' . Sys::Hostname::hostname()
+        if $self->external;
     my $pod = $ENV{POD_NAME};
-    unless (defined $pod && length $pod) {
-        require Sys::Hostname;
-        $pod = Sys::Hostname::hostname();
-    }
+    $pod = Sys::Hostname::hostname() unless defined $pod && length $pod;
     return "robocop\@$pod";
 }
 
@@ -174,16 +220,41 @@ sub BUILD {
     croak "robocop controller: ssh_key is required unless security_level is 'inject'"
         unless $self->is_inject || (defined $self->ssh_key && length $self->ssh_key);
 
+    if ($self->external) {
+        # inject hands the key to a pod over a port-forward; outside the
+        # cluster there is no pod, and the bundle carries the key (k482).
+        croak "robocop controller: an external robocop takes its key from the "
+            . "bundle; security_level 'inject' runs only in the cluster"
+            if $self->is_inject;
+        croak "robocop controller: an external robocop needs a kubeconfig -- "
+            . "it has no service account to fall back on"
+            unless defined $self->kubeconfig && $self->kubeconfig =~ /\S/;
+        # distribution and pod_cidr come from the cluster object at start.
+        return;
+    }
+
+    croak "robocop controller: distribution is required (OCP_DISTRIBUTION)"
+        unless defined $self->distribution;
+    croak "robocop controller: pod_cidr is required (OCP_POD_CIDR)"
+        unless defined $self->pod_cidr;
+    $self->_check_cluster_settings('OCP_DISTRIBUTION', 'OCP_POD_CIDR');
+}
+
+# The two cluster settings, checked; the arguments name where each came from.
+sub _check_cluster_settings {
+    my ($self, $dist_from, $cidr_from) = @_;
+
     # What robocop can install: what ocp.yaml's kubernetes.dist takes (k355).
     my $dist = $self->distribution // '';
     croak "robocop controller: unknown distribution '" . $dist
-        . "' (OCP_DISTRIBUTION) -- robocop installs " . join(' or ', sort @OCP::Config::DISTRIBUTIONS)
+        . "' (" . $dist_from . ") -- robocop installs " . join(' or ', sort @OCP::Config::DISTRIBUTIONS)
         unless grep { $_ eq $dist } @OCP::Config::DISTRIBUTIONS;
 
     my $cidr = $self->pod_cidr // '';
-    croak "robocop controller: '" . $cidr . "' (OCP_POD_CIDR) is no IPv4 CIDR "
+    croak "robocop controller: '" . $cidr . "' (" . $cidr_from . ") is no IPv4 CIDR "
         . "like 10.42.0.0/16"
         unless $cidr =~ m{\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}/[0-9]{1,2}\z};
+    return;
 }
 
 sub is_inject { ($_[0]->security_level // '') eq 'inject' }
@@ -201,6 +272,11 @@ sub is_inject { ($_[0]->security_level // '') eq 'inject' }
 #
 sub from_env {
     my ($class, %overrides) = @_;
+
+    # robocop.run: external (k482): everything comes from the bundle.
+    my $bundle = $ENV{ROBOCOP_BUNDLE};
+    return $class->from_bundle($bundle, %overrides)
+        if defined $bundle && length $bundle;
 
     # inject (k2): the private key must NOT come from the environment -- it is
     # handed over at runtime -- and the public half it is checked against must.
@@ -254,10 +330,17 @@ sub from_env {
     $args{namespace} = $ENV{NAMESPACE}
         if defined $ENV{NAMESPACE} && length $ENV{NAMESPACE};
 
+    return $class->new(%args, $class->_counts_from_env, %overrides);
+}
+
+# The two tuning knobs, the same in both modes.
+sub _counts_from_env {
+    my ($class) = @_;
     my %count_of = (
         resync_interval => 'ROBOCOP_RESYNC_INTERVAL',
         max_reconciles  => 'ROBOCOP_MAX_RECONCILES',
     );
+    my %args;
     for my $attr (sort keys %count_of) {
         my $val = $ENV{ $count_of{$attr} };
         next unless defined $val && length $val;
@@ -266,8 +349,111 @@ sub from_env {
             unless $val =~ /\A[0-9]+\z/ && $val > 0;
         $args{$attr} = $val;
     }
+    return %args;
+}
 
-    return $class->new(%args, %overrides);
+#
+# Bundle mode (k482, robocop.run: external)
+#
+# `ocp robocop bundle` writes one JSON document (format frozen on k482):
+#
+#   kind "ocp-robocop-bundle", version 1, cluster, ocpRelease, image,
+#   namespace, kubeconfig (ServiceAccount robocop-external), serverUrl,
+#   rke2Token, roboSshKey, providers { <OCPNodeProvider name> => { token } }
+#
+# Every key is required, providers may be empty; unknown extra keys are
+# ignored. A bundle is the one source: the variables the in-cluster mode reads
+# for the same values are refused next to it, so no value can come from two
+# places. The distribution and pod CIDR are not in it: run() reads them from
+# the cluster object (_prepare_external).
+#
+
+my $BUNDLE_KIND    = 'ocp-robocop-bundle';
+my $BUNDLE_VERSION = 1;
+my @BUNDLE_STRINGS = qw( cluster ocpRelease image namespace kubeconfig serverUrl rke2Token roboSshKey );
+my @BUNDLE_ENV_CONFLICTS = qw(
+    ROBO_SSH_KEY ROBO_SSH_PUBLIC_KEY RKE2_SERVER_URL RKE2_TOKEN
+    OCP_DISTRIBUTION OCP_POD_CIDR ROBOCOP_SECURITY_LEVEL NAMESPACE
+);
+
+sub from_bundle {
+    my ($class, $path, %overrides) = @_;
+
+    my @set = grep { defined $ENV{$_} && length $ENV{$_} } @BUNDLE_ENV_CONFLICTS;
+    croak "robocop controller: ROBOCOP_BUNDLE is set, and so is " . join(', ', @set)
+        . " -- with a bundle every setting comes from the bundle; unset "
+        . (@set == 1 ? 'it' : 'them')
+        if @set;
+
+    my $bundle = $class->read_bundle($path);
+    my $providers = $bundle->{providers};
+
+    return $class->new(
+        external        => 1,
+        bundle_path     => $path,
+        namespace       => $bundle->{namespace},
+        kubeconfig      => $bundle->{kubeconfig},
+        ssh_key         => $bundle->{roboSshKey},
+        server_url      => $bundle->{serverUrl},
+        join_token      => $bundle->{rke2Token},
+        provider_tokens => { map { ($_ => $providers->{$_}{token}) } keys %$providers },
+        $class->_counts_from_env,
+        %overrides,
+    );
+}
+
+# The bundle at $path as a checked hashref; dies naming the path and what is
+# wrong with it -- never a value out of it, they are secrets.
+sub read_bundle {
+    my ($class, $path) = @_;
+    my $file = Path::Tiny::path($path);
+    my $at = "robocop controller: bundle " . $path;
+
+    my $stat = $file->exists ? $file->stat : undef;
+    croak $at . ": no such file (ROBOCOP_BUNDLE)" unless $stat;
+
+    # It holds the provider token, the robo key and the join token: readable
+    # by its owner only, as `umask 077; ocp robocop bundle > ...` leaves it.
+    $class->log_error(sprintf('WARNING: bundle %s is readable by group or others '
+        . '(mode %04o); it holds the provider token, the robo SSH key and the join '
+        . 'token -- chmod 600 it', $path, $stat->mode & 07777))
+        if $stat->mode & 0044;
+
+    my $text = eval { $file->slurp_raw };
+    croak $at . ": cannot read it: " . OCP::ErrorLine::one_line($@) unless defined $text;
+    my $bundle = eval { JSON::MaybeXS->new(utf8 => 1)->decode($text) };
+    croak $at . " is no JSON object -- write it with `ocp robocop bundle`"
+        unless ref $bundle eq 'HASH';
+
+    my $kind = $bundle->{kind};
+    croak $at . " has no 'kind'" unless defined $kind && !ref $kind && length $kind;
+    croak $at . " is of kind '" . $kind . "', not '" . $BUNDLE_KIND . "'"
+        unless $kind eq $BUNDLE_KIND;
+
+    my $version = $bundle->{version};
+    croak $at . " has no 'version'" unless defined $version && !ref $version && length $version;
+    croak $at . " is version '" . $version . "', this robocop reads version "
+        . $BUNDLE_VERSION . " -- write it again with the `ocp robocop bundle` "
+        . "of this release"
+        unless $version =~ /\A[0-9]+\z/ && $version == $BUNDLE_VERSION;
+
+    for my $key (@BUNDLE_STRINGS) {
+        my $v = $bundle->{$key};
+        croak $at . " has no '" . $key . "' (a non-empty string)"
+            unless defined $v && !ref $v && length $v;
+    }
+
+    my $providers = $bundle->{providers};
+    croak $at . " has no 'providers' (an object, empty when no provider needs a token)"
+        unless ref $providers eq 'HASH';
+    for my $name (sort keys %$providers) {
+        my $entry = $providers->{$name};
+        my $token = ref $entry eq 'HASH' ? $entry->{token} : undef;
+        croak $at . " has no 'providers." . $name . ".token' (a non-empty string)"
+            unless defined $token && !ref $token && length $token;
+    }
+
+    return $bundle;
 }
 
 #
@@ -389,7 +575,13 @@ sub run {
     STDOUT->autoflush(1);
     STDERR->autoflush(1);
 
+    # External (k482): the release check and the cluster settings, from the
+    # cluster object, before anything else -- both end the process on failure.
+    $self->_prepare_external if $self->external;
+
     $self->log("robocop " . ($OCP::VERSION // 'unknown') . " starting: "
+        . ($self->external ? "external (bundle " . ($self->bundle_path // '?') . ") as "
+            . $self->reconciler_id . " " : '')
         . "security_level=" . ($self->security_level // 'secret')
         . " namespace=" . $self->namespace
         . " distribution=" . $self->distribution
@@ -420,6 +612,7 @@ sub run {
     $self->kube;
 
     $self->_start_key_injection if $self->is_inject;
+    $self->_start_liveness if $self->external;
     $self->_start_resync;
     $self->_start_api_checks;
 
@@ -565,6 +758,208 @@ sub _fatal {
 }
 
 #
+# External robocop (k482): startup check and liveness Lease
+#
+# The cluster object (OCPCluster ocp-system/cluster) is an external robocop's
+# one source for the cluster's distribution and pod CIDR, and the release it
+# records decides whether it may run at all (Q7 on k482): an external robocop
+# runs only against a cluster of its own OCP release. A cluster object that is
+# there but not stamped yet (an apply that did not finish) is no reason to
+# refuse: said on STDERR, and it starts. No cluster object at all is: there
+# is nothing to read the distribution from, and robocop does not guess it.
+#
+
+sub _prepare_external {
+    my ($self) = @_;
+    my $object = $self->_cluster_object_class->new(api => $self->kube);
+
+    my ($recorded, $cluster);
+    eval {
+        $recorded = $object->recorded_release;
+        $cluster  = $object->read;
+        1;
+    } or $self->_fatal("could not read the cluster object: " . $self->_error_line($@));
+
+    $self->_fatal("the cluster has no cluster object (" . $OCP::ClusterObject::KIND . " "
+        . $OCP::ClusterObject::NAMESPACE
+        . "/" . $OCP::ClusterObject::NAME . "); an external robocop reads the cluster's "
+        . "distribution and pod CIDR from it and does not guess them -- run 'ocp apply' "
+        . "of this release first")
+        unless $cluster;
+
+    $self->_check_release($recorded);
+
+    my $spec = ref $cluster->{spec} eq 'HASH' ? $cluster->{spec} : {};
+    my @missing = grep { !defined $spec->{$_} || ref $spec->{$_} || !length $spec->{$_} }
+        qw( distribution podCidr );
+    $self->_fatal("the cluster object has no spec." . join(' and no spec.', @missing)
+        . " -- it was written by an ocp before k482; run 'ocp apply' of this release")
+        if @missing;
+
+    $self->_set_distribution($spec->{distribution});
+    $self->_set_pod_cidr($spec->{podCidr});
+    eval {
+        $self->_check_cluster_settings($OCP::ClusterObject::KIND . ' spec.distribution',
+            $OCP::ClusterObject::KIND . ' spec.podCidr');
+        1;
+    } or $self->_fatal(OCP::ErrorLine::one_line($@) =~ s/^robocop controller: //r);
+    return;
+}
+
+# Q7 on k482: refuses (dies) a cluster of another release, or a stamp that is
+# no release; a missing stamp starts with a line on STDERR.
+sub _check_release {
+    my ($self, $recorded) = @_;
+    my $mine = '' . ($OCP::VERSION // 'unknown');
+
+    unless ($recorded->{state} eq 'recorded') {
+        $self->log_error("the cluster object records no OCP release yet (an 'ocp apply' "
+            . "that did not finish); starting without the release check");
+        return;
+    }
+
+    my $theirs   = $recorded->{version};
+    my $relation = OCP::Versions->release_relation($theirs, $mine);
+    return if $relation eq 'same';
+
+    my $image = $OCP::Robocop::Manifest::IMAGE_REPO . ':' . $theirs;
+    $self->_fatal(
+        $relation eq 'older'
+            ? "the cluster records OCP " . $theirs . ", this robocop is OCP " . $mine
+              . "; an external robocop runs only against a cluster of its own release. "
+              . "Run " . $image . ", or move the cluster to " . $mine . " with 'ocp update' "
+              . "and write the bundle again"
+      : $relation eq 'newer'
+            ? "the cluster records OCP " . $theirs . ", newer than this robocop (OCP "
+              . $mine . "); an external robocop runs only against a cluster of its own "
+              . "release. Run " . $image . " with a bundle written by that release"
+      :     "the cluster records '" . $theirs . "' as its OCP release and this robocop is '"
+              . $mine . "'; one of them is no OCP release, so robocop cannot tell they "
+              . "match and does not start");
+    return;
+}
+
+# Renewed within half its duration: one renewal may fail before nothing new
+# starts, and OCP::Node takes a lease over only after the whole duration.
+sub live {
+    my ($self) = @_;
+    my $at = $self->{_liveness_renewed_at};
+    return defined $at && $self->_now - $at < $self->liveness_lease_duration / 2 ? 1 : 0;
+}
+
+sub _now { time }
+
+# The renewal runs on the loop's timer, first at once (first_interval 0), so
+# the watch's initial replay is held in the queue until the Lease is fresh.
+sub _start_liveness {
+    my ($self) = @_;
+    weaken(my $wself = $self);
+    my $timer = IO::Async::Timer::Periodic->new(
+        interval       => $self->liveness_renew_interval,
+        first_interval => 0,
+        on_tick        => sub { $wself->_renew_liveness_tick if $wself },
+    );
+    $self->loop->add($timer);
+    $timer->start;
+    $self->{_liveness_timer} = $timer;
+    return;
+}
+
+sub _renew_liveness_tick {
+    my ($self) = @_;
+    return if $self->{_liveness_renew};   # the previous renewal is still running
+    weaken(my $wself = $self);
+    # Held before on_ready is attached: an answer already there runs the
+    # callback at once, and its delete must find the renewal to clear.
+    my $f = $self->{_liveness_renew} = $self->_renew_liveness;
+    $f->on_ready(sub {
+        return unless $wself;
+        delete $wself->{_liveness_renew};
+        $wself->_liveness_result($_[0]);
+    });
+    return;
+}
+
+# GET, then PUT: the external Role grants get and update on this one Lease and
+# nothing else (no create, no patch). `ocp robocop bundle` creates it. A 409
+# (another writer between the two) is a failed renewal like any other; the
+# next tick reads again. Bounded by api_check_timeout.
+sub _renew_liveness {
+    my ($self) = @_;
+    my $kube     = $self->async_kube;
+    my $id       = $self->reconciler_id;
+    my $duration = 0 + $self->liveness_lease_duration;
+    my $now      = $self->_microtime_now;
+
+    my $renew = Future->call(sub {
+        $kube->get('Lease', $OCP::Node::EXTERNAL_LIVENESS_LEASE,
+            namespace => $OCP::Node::EXTERNAL_LIVENESS_NAMESPACE);
+    })->then(sub {
+        my ($lease) = @_;
+        my $h = $lease->TO_JSON;
+        my $spec = $h->{spec} //= {};
+        my $holder = $spec->{holderIdentity};
+        unless (defined $holder && $holder eq $id) {
+            $spec->{leaseTransitions} = ($spec->{leaseTransitions} // 0) + 1
+                if defined $holder && length $holder;
+            $spec->{holderIdentity} = $id;
+            $spec->{acquireTime}    = $now;
+        }
+        $spec->{renewTime}            = $now;
+        $spec->{leaseDurationSeconds} = $duration;
+        return Future->call(sub { $kube->update($kube->new_object(Lease => $h)) });
+    });
+
+    return Future->wait_any(
+        $renew,
+        $self->loop->delay_future(after => $self->api_check_timeout)
+            ->then_fail('no answer within ' . $self->api_check_timeout . 's'),
+    );
+}
+
+# A Kubernetes MicroTime: six fractional digits, as the API server parses it.
+sub _microtime_now {
+    my ($self) = @_;
+    my $t = Time::HiRes::time();
+    my $s = int $t;
+    return Time::Piece::gmtime($s)->strftime('%Y-%m-%dT%H:%M:%S')
+        . sprintf('.%06dZ', int(($t - $s) * 1_000_000));
+}
+
+# Failures go to STDERR, each new cause once -- not one line every 15s for the
+# same absent Lease -- and the recovery to STDOUT. A renewal after a stretch
+# without one starts what queued up meanwhile.
+sub _liveness_result {
+    my ($self, $f) = @_;
+    my $what = 'liveness Lease ' . $OCP::Node::EXTERNAL_LIVENESS_NAMESPACE . '/'
+             . $OCP::Node::EXTERNAL_LIVENESS_LEASE;
+
+    if ($f->is_failed) {
+        my ($err) = $f->failure;
+        my $cause = blessed($err) && $err->can('code') && ($err->code // 0) == 404
+            ? "it does not exist -- 'ocp robocop bundle' creates it"
+            : $self->_error_line($err);
+        $self->log_error("ERROR: " . $what . " not renewed: " . $cause
+            . "; no OCPNode reconcile starts until it is, retried every "
+            . $self->liveness_renew_interval . "s")
+            unless defined $self->{_liveness_error} && $self->{_liveness_error} eq $cause;
+        $self->{_liveness_error} = $cause;
+        return;
+    }
+
+    my $was_live = $self->live;
+    my $first    = !defined $self->{_liveness_renewed_at};
+    $self->{_liveness_renewed_at} = $self->_now;
+    if ($first || defined delete $self->{_liveness_error}) {
+        $self->log($what . ($first ? '' : ' renewed again') . ": held as " . $self->reconciler_id
+            . ", renewed every " . $self->liveness_renew_interval . "s for "
+            . $self->liveness_lease_duration . "s");
+    }
+    $self->_start_next unless $was_live;
+    return;
+}
+
+#
 # Scheduler (k159)
 #
 # One forked child per reconcile. Why a process and not a Future-based
@@ -620,6 +1015,9 @@ sub _start_next {
     my $queue = $self->_queue;
     # Told to stop (SIGTERM): what is running ends, nothing new starts (k232).
     return if $self->{_stopping};
+    # External, liveness Lease not renewed lately: nothing new starts (k482).
+    # The queue keeps the nodes; the next renewal starts them.
+    return if $self->external && !$self->live;
     while (@$queue && keys %{ $self->_inflight } < $self->max_reconciles) {
         my $key = shift @$queue;
         $self->_launch($key, delete $self->_pending->{$key});
@@ -1021,6 +1419,7 @@ sub _on_node_deleted {
 
     my $provider = eval {
         OCP::Provider->from_cr($provider_cr, k8s => $self->kube,
+            $self->_provider_token($provider_name),
             ($keypair ? (ssh_key_path => $keypair->path) : ()));
     };
     unless ($provider) {
@@ -1146,8 +1545,9 @@ sub _on_node_event {
             distribution  => $self->distribution,
             pod_cidr      => $self->pod_cidr,
             # The pod's own service account as a kubeconfig, so a worker join
-            # gets Rex::Rancher's version-skew check too (k205).
-            kubeconfig    => OCP::Kubernetes->in_cluster_kubeconfig,
+            # gets Rex::Rancher's version-skew check too (k205); an external
+            # robocop has none and hands in the bundle's (k482).
+            kubeconfig    => $self->_join_kubeconfig,
             verbose       => $self->verbose,
             reconciler_id => $self->reconciler_id,
             logger        => $self->_node_logger,
@@ -1162,6 +1562,21 @@ sub _on_node_event {
     my $before = $node->phase;
     $node->reconcile;
     $self->_report_result($node, $before);
+}
+
+# The kubeconfig a worker join hands Rex::Rancher's skew check: the pod's
+# service account in the cluster, the bundle's outside it (k482).
+sub _join_kubeconfig {
+    my ($self) = @_;
+    return $self->external ? $self->kubeconfig : OCP::Kubernetes->in_cluster_kubeconfig;
+}
+
+# The bundle's token for OCPNodeProvider $name, as from_cr arguments; from_cr
+# takes it only when the provider's token Secret answers 404 (k482).
+sub _provider_token {
+    my ($self, $name) = @_;
+    my $token = defined $name ? $self->provider_tokens->{$name} : undef;
+    return defined $token && length $token ? (token => $token) : ();
 }
 
 # Joining or Ready, role control-plane: see _on_node_event (k468).
@@ -1200,7 +1615,10 @@ sub _load_provider {
     }
     my $provider_cr = $self->kube->k8s->object_to_struct($provider_cr_obj);
 
-    my $provider = eval { OCP::Provider->from_cr($provider_cr, k8s => $self->kube) };
+    my $provider = eval {
+        OCP::Provider->from_cr($provider_cr, k8s => $self->kube,
+            $self->_provider_token($provider_name));
+    };
     if ($@) {
         $self->_mark_failed($cr,
             "Failed to build provider from OCPNodeProvider/$provider_name: "
@@ -1564,7 +1982,7 @@ True while a reconcile of that OCPNode is running.
 
 =head2 from_env
 
-Class method. Builds a controller from the environment C<bin/robocop> runs in:
+Class method. Builds a controller from the environment C<bin/robocop> runs in (in the cluster):
 C<ROBO_SSH_KEY>, C<RKE2_SERVER_URL> and C<RKE2_TOKEN> are required (a missing one
 is fatal), and so are C<OCP_DISTRIBUTION> (C<rke2> or C<k3s>) and
 C<OCP_POD_CIDR> (the cluster's C<network.pod_cidr>, which a control-plane join
@@ -1579,6 +1997,67 @@ numbers). Extra arguments override the environment-derived ones.
 With C<ROBOCOP_SECURITY_LEVEL=inject> the private key must B<not> be in the
 environment (a set C<ROBO_SSH_KEY> is fatal); C<ROBO_SSH_PUBLIC_KEY>, the robo
 key's public half, is required instead.
+
+With C<ROBOCOP_BUNDLE> set, C<from_env> is L</from_bundle>.
+
+=head2 from_bundle
+
+    my $controller = OCP::Robocop::Controller->from_bundle($path);
+
+Class method, for C<robocop.run: external> (k482). Builds an external
+controller from the bundle C<ocp robocop bundle> writes (L</read_bundle>):
+C<kubeconfig>, C<serverUrl>, C<rke2Token>, C<roboSshKey>, C<namespace>, and
+the provider tokens by OCPNodeProvider name, which reach
+L<OCP::Provider/from_cr> as C<token> (used there only when the provider's
+token Secret answers 404). C<ROBOCOP_RESYNC_INTERVAL> and
+C<ROBOCOP_MAX_RECONCILES> still come from the environment; every other
+variable C<from_env> reads -- C<ROBO_SSH_KEY>, C<ROBO_SSH_PUBLIC_KEY>,
+C<RKE2_SERVER_URL>, C<RKE2_TOKEN>, C<OCP_DISTRIBUTION>, C<OCP_POD_CIDR>,
+C<ROBOCOP_SECURITY_LEVEL>, C<NAMESPACE> -- is refused next to a bundle.
+
+An external controller differs from the in-cluster one in four places:
+
+=over 4
+
+=item * It is C<robocop-external@E<lt>hostnameE<gt>> in OCPNode leases
+(C<$OCP::Node::EXTERNAL_HOLDER_PREFIX>).
+
+=item * C<run> first reads the cluster object (L<OCP::ClusterObject>):
+it refuses a cluster that records another OCP release, or a stamp that is no
+release, naming the image to run; an unstamped object starts with a line on
+STDERR. C<distribution> and C<pod_cidr> come from its C<spec.distribution>
+and C<spec.podCidr>, checked like the environment's; without the object or
+those fields it does not start.
+
+=item * It renews the Lease C<ocp-system/robocop-external> every
+C<liveness_renew_interval> seconds (15) with C<leaseDurationSeconds>
+C<liveness_lease_duration> (60), by GET and PUT; it never creates it. No new
+reconcile starts unless the Lease was renewed within half its duration:
+L<OCP::Node> lets another reconciler take this robocop's leases over once
+the Lease is stale. A failed renewal is said once per cause on STDERR, and
+the next successful one starts what queued up.
+
+=item * A worker join hands the bundle's kubeconfig to the skew check instead
+of the pod's service account.
+
+=back
+
+=head2 read_bundle
+
+    my $bundle = OCP::Robocop::Controller->read_bundle($path);
+
+The bundle as a checked hashref. Dies, naming the path and never a value from
+it, for a missing file, no JSON object, a C<kind> other than
+C<ocp-robocop-bundle>, a C<version> other than 1, a missing or empty
+C<cluster>, C<ocpRelease>, C<image>, C<namespace>, C<kubeconfig>,
+C<serverUrl>, C<rke2Token> or C<roboSshKey>, no C<providers> object, or a
+provider entry without a C<token>. Unknown keys are ignored. A file readable
+by group or others is read, with a warning on STDERR.
+
+=head2 live
+
+True while the liveness Lease was renewed within half of
+C<liveness_lease_duration> (external only).
 
 =head2 Key injection (security_level inject)
 

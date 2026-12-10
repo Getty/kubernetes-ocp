@@ -41,6 +41,9 @@ __END__
     # Reconciliation controller (how the Deployment starts it)
     robocop controller
 
+    # Outside the cluster, from a bundle (robocop.run: external)
+    ROBOCOP_BUNDLE=/run/secrets/robocop.json robocop controller
+
 =head1 DESCRIPTION
 
 Robocop is the in-cluster controller that manages worker nodes automatically.
@@ -72,6 +75,21 @@ C<CrashLoopBackOff>.
 The B<controller> subcommand reads its configuration from the environment:
 
 =over 4
+
+=item B<ROBOCOP_BUNDLE> (external mode)
+
+Path to the JSON bundle C<ocp robocop bundle> writes (C<robocop.run:
+external>). Set, robocop runs outside the cluster and takes everything from
+it: the kubeconfig, the join URL and token, the robo key, the namespace and
+the provider tokens. The distribution and pod CIDR come from the cluster
+object (C<OCPCluster ocp-system/cluster>), and robocop refuses to start
+against a cluster that records another OCP release. It is
+C<robocop-external@E<lt>hostnameE<gt>> in OCPNode leases and keeps the Lease
+C<ocp-system/robocop-external> renewed; while it cannot, it starts no
+reconcile. A bundle of an unknown kind or version, or without a required key,
+is fatal and names what is wrong; a bundle readable by group or others gets a
+warning on STDERR. Every variable below except B<ROBOCOP_RESYNC_INTERVAL> and
+B<ROBOCOP_MAX_RECONCILES> is refused next to it.
 
 =item B<ROBOCOP_SECURITY_LEVEL> (optional)
 
