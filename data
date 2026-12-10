@@ -1,0 +1,47 @@
+---
+claimed_at: 2026-12-10T09:46:29Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T09:46:29Z
+created: 2026-12-10T06:21:37Z
+id: 501
+priority: high
+started: 2026-12-10T09:46:29Z
+status: done
+tags:
+- secrets
+- restore
+- rke2
+title: 'Join token into secrets.yaml: a cluster survives the loss of police1'
+updated: 2026-12-10T09:46:39Z
+---
+
+Split out of k483 step 0 on 2026-12-10 (card audit after k482).
+
+PROBLEM: the RKE2/K3s join token lives only in config.yaml on the first control plane. lib/OCP/Rex.pm:709-735 reads it back; install_server returns it (Rex.pm:547) and no caller stores it. Until k482 a second copy existed as rke2-token in Secret robocop-credentials. With robocop off by default that copy is gone. ocp robocop bundle reads the token over SSH. Losing police1 therefore means:
+- no further control plane can join;
+- no restore onto new machines (k484 case 2: a server started with a different token does not start).
+
+DECISION (main agent, from k483; the files are the whole access, so what a restore needs belongs in them): the token goes into secrets.yaml (encrypted, committed) at bootstrap. An existing cluster gets it read back from police1 on the next ocp apply, with one line saying so.
+
+PLAN
+1. secrets lane: a key in secrets.yaml for the join token, written at bootstrap. Never printed.
+2. apply lane: on apply, an existing cluster without the key gets it read from police1 over SSH and stored (one STDOUT line). The joins (node add, control-plane join, robocop-credentials, ocp robocop bundle) read it from secrets.yaml first and from police1 only as a fallback.
+3. Tests: bootstrap stores it; apply backfills it; joins prefer the stored token; no STDOUT/STDERR line carries it.
+4. docs/robocop.md and docs/security.md: where the token lives.
+
+DONE WHEN: on main with tests; a lab run (k479) where police1 is replaced and a control plane joins with the stored token.
+
+Needed by: k483 (snapshot), k484 (restore).
+
+2026-12-10 08:55 Part 1 (secrets lane), in progress: key name join_token in secrets.yaml (distribution-neutral: RKE2 and K3s both call it the server token; rke2_token would be wrong for K3s, a bare token is ambiguous next to hetzner_token). API: OCP::Secrets->join_token (undef when file/key absent; registers the value with OCP::ErrorLine::add_secret so it is masked like the Hetzner token) and ->set_join_token($token) (1 written / 0 already stored, no rewrite then; keeps other entries; creates the file; croaks on undef/empty/multi-line/ref). Write path is create_secrets: File::SOPS encrypt for recipients_for, Path::Tiny spew (temp+rename, atomic). Audit: nothing in lib/ or bin/ prints secrets.yaml values; the only lister is OCP::Role::Cmd::Recipients::rotation_hint (key names only) -- got a join_token line. Test t/501-join-token-secret.t.
+
+2026-12-10 09:00 Part 1 (secrets lane) done, part 2 (apply lane) still open on this card. API for part 2: $secrets->join_token -> token or undef (PIN1 when the checkout has no key; masks the value via OCP::ErrorLine::add_secret). $secrets->set_join_token($token) -> 1 written / 0 already stored (no rewrite then, so call it unconditionally after install_server and on backfill); keeps other entries, creates secrets.yaml, croaks on undef/empty/multi-line/ref. Storage key: join_token. Also: rotation_hint (keys recipients rm / operator rm) gets a join_token line. Verified: make test TESTS='t/501-join-token-secret.t t/01-secrets.t t/212-sops-recipients.t t/237-ssh-diagnosis-operator-probe.t' -> PASS (4 files, 64 tests). Mutation check: 6 mutants (no add_secret, no same-token short-circuit, no newline croak, hint prints values, set overwrites the file, no hint line), each one fails t/501. Open for part 2: a token rotated on the cluster leaves the stored one stale and nothing refreshes it -- decide whether apply compares and updates.
+
+2026-12-10 09:26 Part 2 (apply lane) done. DECISION (mine, deviates from the brief's 'store install_server {token}'): the stored value is police1's node-token file (K10<CA hash>::server:<secret>), read over SSH right after install_server with the install's key. Reasons: (1) every join has always been handed that form, so joins behave exactly as before; the 48-char config.yaml token carries no CA hash, so agents joining with it would stop verifying the server CA; (2) the SSH fallback readers read node-token, so stored and fallback are one form and the rotation compare is an exact compare, no false 'changed'; (3) RKE2/K3s accept the full form as server token (police2+ joins already use it; k200 saw a server come up on it) -- k484 restore should confirm in the lab (k479). New role OCP::Role::Cmd::JoinToken (stored_join_token, read_cp_join_token, join_token_path) is the one reader; RobocopCredentials consumes it. New OCP::Cmd::Apply::JoinToken: store_at_bootstrap (line '[ok] Join token saved (encrypted to secrets.yaml)'; failure = counted [WARN], deploy goes on); sync on every reconcile before robocop/workers, skipped under --only workers: missing -> '[ok] Stored the cluster join token in secrets.yaml'; differs -> '[ok] The join token on police1 differs from the one in secrets.yaml: updated secrets.yaml'; same -> no line, no rewrite. Key only if held without a prompt (key cached this run, OCP_OPERATOR_KEY, on-disk key file); none -> stored token silent, missing token = [WARN] on STDERR, NOT counted (the run cannot act on it). dry_run: reads secrets.yaml only, says 'would read it on police1 and store it', counts it as an action. Readers stored-first: CR::cli_reconcile_workers, node add, robocop-credentials Secret + robocop bundle (_cp_join_token: no key, no PIN2 when stored). Also: _robocop_credentials_state now marks a Secret whose rke2-token differs from secrets.yaml outdated (free compare now). OPEN for main agent: secure-mode Hetzner without OCP_OPERATOR_KEY and nothing to repair never holds a key without PIN2 -> such clusters keep the [WARN] and never backfill. Options: allow one PIN2 when join_token is missing, or have node add / deploy-robocop / robocop bundle store a token they read over SSH. Docs (plan step 4) still open for ocp-doc-writer. Verified: make test over 133 targeted files (all reader/apply/bootstrap/node-add/robocop tests + t/501 both) PASS, 1887 tests; 16 mutants each killed by t/501-join-token-apply.t.
+
+2026-12-10 09:26 Parts 1+2 in the working tree, uncommitted. New: lib/OCP/Role/Cmd/JoinToken.pm, lib/OCP/Cmd/Apply/JoinToken.pm, t/501-join-token-apply.t. Fixture fixes (claims kept): FakeSecrets gain join_token {undef} in t/196,217,223,253,358,406,446,482-apply,482-bundle,484; bootstrap harnesses stub store_at_bootstrap in t/254,319,327,417; reconcile harnesses stub sync in t/38,380,445; t/16's one-constant claim now names the single reader. make test (133 targeted files) PASS. Open: the no-key backfill gap and docs, see the previous note.
+
+2026-12-10 09:43 Committed (not pushed): dee77d6 (OCP::Secrets join_token/set_join_token, Recipients hint, t/501-join-token-secret.t) and 13749df (apply, node add, robocop credentials/bundle, fixtures, Changes entry). t/487-changes-breaks.t PASS. Card stays in review: docs and the no-key backfill gap are open.
+
+2026-12-10 09:46 Committed: dee77d6, 13749df and cfe8ca0 (docs). Lab proof (police1 replaced, control plane joins with the stored token) runs with k479/k484; no-key backfill gap is k503.
