@@ -1,0 +1,41 @@
+---
+class: standard
+created: 2026-12-09T17:05:03Z
+depends_on:
+- 483
+- 479
+- 481
+- 501
+- 500
+id: 484
+priority: high
+status: todo
+tags:
+- infra
+- apply
+- state
+title: 'ocp restore: back to a snapshot in place, and init from backup onto fresh
+  machines'
+updated: 2026-12-10T06:32:12Z
+---
+
+ocp restore FILE: back to a snapshot in place, and init from backup onto fresh machines.
+
+DECISION (product grilling 2026-12-09): one command for both cases; OCP sees for itself whether the servers still exist.
+- Case 1, servers stand, content broken: the cluster goes back to the snapshot. Built first (it is the safety net of k485).
+- Case 2, servers gone: new servers are built, the first starts from the snapshot, then the normal path continues; OCPNodes that came back with the snapshot are rebuilt.
+
+VERIFIED PROCEDURE (infra lane 2026-12-09)
+- In place, several RKE2 servers: stop rke2-server on ALL servers; on police1 rke2 server --cluster-reset --cluster-reset-restore-path=FILE and wait for the membership-reset line; start it; on the others rm -rf /var/lib/rancher/rke2/server/db/; start them, they rejoin. A reset-flag file blocks a second reset until a normal start. With etcd-s3 a local file needs --etcd-s3=false. K3s (etcd only): the same with k3s-killall.sh.
+- New hosts: supported, same procedure, needs the ORIGINAL join token (another token: the server does not start); same or higher minor; old Node objects must be deleted.
+- Not in the docs, to find out in the lab: serving certificates/tls-san for new addresses, old node-ip and etcd member addresses, Cilium state of dead nodes.
+- Reusable: install_rke2_server, _wait_for_api, fetch_kubeconfig, _existing_server_token, uninstall. Missing: service stop/killall, cluster-reset, the peer db/ wipe, install without start, Node cleanup.
+
+DEPENDS ON: k483 (snapshot), k501 (join token in secrets.yaml -- case 2 is impossible without it), k500 (kubeconfig verifies the new certificate in case 2).
+
+RULES FROM THIS SESSION
+- Hold the cluster lock (k481) for the whole restore.
+- robocop must not act during a restore: scale the in-cluster Deployment down; an external robocop (k482) cannot be stopped by OCP, so refuse while its liveness Lease ocp-system/robocop-external is fresh and say how to stop it.
+- Refuse without --yes at a terminal.
+
+DONE WHEN: lab scenarios for both cases green (3-server in place with workers and a workload; new machines with new addresses incl. kubeconfig TLS and dead nodes back to Pending); README section on getting a cluster back.
