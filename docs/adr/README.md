@@ -86,6 +86,7 @@ ADR here.
 | [0034](0034-ocp-update-moves-the-distribution.md) | Leave Kubernetes distribution upgrades to a human for now, and make them part of `ocp update` |
 | [0035](0035-ship-the-image-not-a-cpan-upload.md) | Ship OCP as its Docker image, and do not upload it to CPAN |
 | [0036](0036-cluster-state-lives-in-one-cluster-object.md) | Keep the cluster's state in one custom resource, `OCPCluster ocp-system/cluster`, not in `.ocp/` |
+| [0037](0037-refuse-a-cluster-of-another-release.md) | Refuse a cluster of another OCP release, and make `ocp update` the only bridge between releases |
 
 ## Provenance
 
@@ -272,6 +273,23 @@ does not. 0004 carries a `## Superseded in part 2026-12-09` section and a
 status line that points at 0036. 0005, 0008, 0017 and 0030 named
 `.ocp/status.yaml` or `.ocp/deployed.yaml` as current. Each carries an
 `## Amendment 2026-12-09` pointer to 0036, and none of their decisions moved.
+
+0037 was written alongside its decision (k487), from the card and from the
+uncommitted tree that builds it. It keeps two sets of choices apart:
+
+- the maintainer's (grilling, 2026-12-09): no silent change before 1.0, a
+  refusal that names the steps, every break in `Changes`, and the plan
+  recorded with it: the stamp as the one thing compared, breaks as real data,
+  and a newer cluster refused with its image named
+- the main agent's (design pass, 2026-12-10, Q1 to Q7): apply refuses an older
+  cluster always, no legacy `status.yaml` comparison, destroy refuses only a
+  newer cluster with no `--force` override, node add in scope, no environment
+  override for dev builds, refusal texts in `OCP::Versions`, and update's
+  re-read under the lock
+
+No decision of 0034 or 0036 moved. 0004 carries an `## Amendment 2026-12-10`.
+Its 2026-12-09 section said that `ocp version` refuses without a stamp, but it
+only ever reported.
 
 Two ADRs carry rationale that could only be reconstructed, and say so inline:
 [0010](0010-cilium-is-the-whole-network-layer.md) (the rejection of Istio and

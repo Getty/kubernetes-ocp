@@ -217,7 +217,8 @@ handle leftovers for one more release. All of this is in ADR 0036.
 
 What that does to the marked sentences:
 
-- `ocp update` and `ocp version` still refuse without a stamp, but now the
+- `ocp update` and `ocp version` still refuse without a stamp *(amended
+  2026-12-10, see below)*, but now the
   stamp is `status.release.ocpVersion` in the object. They tell three cases
   apart: an object exists, a 404 ("run `ocp apply` once"), and an API that
   does not answer (the cause, on STDERR). A run that cannot reach the cluster
@@ -230,3 +231,17 @@ What that does to the marked sentences:
   transient" no longer describes any file in it.
 
 Recorded under k480.
+
+## Amendment 2026-12-10
+
+The section above said:
+
+> `ocp update` and `ocp version` still refuse without a stamp
+
+That holds for `ocp update`. It never held for `ocp version`: without an
+object or without a stamp, `ocp version` said so, told the user to run
+`ocp apply`, and exited 0, both before and after k480. Since k487,
+[ADR 0037](0037-refuse-a-cluster-of-another-release.md) records it as a
+command that only reports: `ocp version` and `ocp status` never refuse on the
+release a cluster records, and their exit codes do not depend on it. The
+decision of this ADR did not move. Recorded under k487.
