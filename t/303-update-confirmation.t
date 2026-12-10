@@ -75,8 +75,9 @@ YAML
 my $STEP = 'Drain the GPU nodes before the update.';
 
 # The cluster is on '0.000', whose Cilium pin is older than this OCP's, so
-# the update runs upgrade_cilium. With %a{steps} (the default) this OCP's
-# manifest lists a manual step.
+# the update runs upgrade_cilium. This OCP's manifest records a break (k487:
+# breaks => [ { what, steps } ]); with %a{steps} (the default) it carries a
+# manual step, without it the break migrates itself.
 sub with_manifests {
     my ($code, %a) = @_;
     my $steps = exists $a{steps} ? $a{steps} : 1;
@@ -85,7 +86,7 @@ sub with_manifests {
         '0.000'  => { components => { %PINS, cilium => '1.0.0' } },
         $CURRENT => {
             %{ $OCP::Versions::VERSIONS->{$CURRENT} },
-            ($steps ? (manual_steps => [ $STEP ]) : ()),
+            breaks => [ { what => 'The GPU nodes are drained differently.', steps => [ $steps ? $STEP : () ] } ],
         },
     };
     return $code->();

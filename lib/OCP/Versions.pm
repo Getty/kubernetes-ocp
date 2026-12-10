@@ -4,6 +4,10 @@ package OCP::Versions;
 use strict;
 use warnings;
 
+use Carp qw( croak );
+use version ();
+use OCP::Robocop::Manifest ();
+
 # Version manifest: OCP version -> component versions
 # Add new components here, standard updates = just bump version numbers
 our $VERSIONS = {
@@ -77,6 +81,14 @@ our $VERSIONS = {
             registry             => '2.8.3',
         },
         notes => 'Initial release with RKE2/K3s, Cilium CNI + Gateway API, cert-manager, GPU stack',
+        # What a cluster of the release before has to go through to reach
+        # this one: one entry per break, each with the steps a person takes
+        # (none when `ocp update` migrates it on its own). The first release
+        # breaks nothing that was released: the "Breaking:" bullets in its
+        # Changes section are against the unreleased tree.
+        #   breaks => [ { what => 'ocp.yaml: workers: is no longer read',
+        #                 steps => [ 'ocp node add NAME --role worker for each entry' ] } ],
+        breaks => [],
     },
 };
 
@@ -116,37 +128,199 @@ sub _ocp_version {
     return OCP->VERSION;
 }
 
-# Every OCP version this manifest carries, sorted.
+# Every OCP version this manifest carries, oldest first.
 #
 # Derived from $VERSIONS itself rather than written out beside it, so a
 # rejection can never offer a version the manifest does not have (k103).
+# Sorted as versions, not as text: 0.010 comes after 0.009 (k487).
 sub known_versions {
-    my ($class) = @_;
-    return sort keys %$VERSIONS;
+    my ($self) = @_;
+    return sort { $self->_release($a) <=> $self->_release($b) } keys %$VERSIONS;
 }
 
 =method known_versions
 
     my @versions = OCP::Versions->known_versions;
 
-Every OCP version the manifest carries, sorted.  Derived from the manifest
-itself, so a rejection that lists them (C<ocp update> on an OCP whose own
-version has no manifest entry) cannot offer a version that is not there.
+Every OCP version the manifest carries, oldest first, compared as versions
+(C<0.010> after C<0.009>).  Derived from the manifest itself, so a rejection
+that lists them (C<ocp update> on an OCP whose own version has no manifest
+entry) cannot offer a version that is not there.
 
 =cut
 
-# Get component versions for a specific OCP version
+# An OCP release as a version object, or undef when it is none. OCP releases
+# are decimals ('0.001', set in lib/OCP.pm, stamped by dzil); a dotted
+# '0.2.0', a 'v' prefix, an underscore, whitespace or anything else a hand
+# may have written into the cluster object is no release (k487).
+sub _release {
+    my ($self, $value) = @_;
+    return unless defined $value && !ref $value;
+    return unless $value =~ /\A(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z/;
+    return version->parse($value);
+}
+
+sub release_relation {
+    my ($self, $cluster, $image) = @_;
+    $image //= _ocp_version();
+    my $have = $self->_release($cluster);
+    my $want = $self->_release($image);
+    # defined, not true: version objects overload bool, and 0.000 is false.
+    return 'invalid' unless defined $have && defined $want;
+    my $cmp = $have <=> $want;
+    return $cmp == 0 ? 'same' : $cmp < 0 ? 'older' : 'newer';
+}
+
+=method release_relation
+
+    my $relation = OCP::Versions->release_relation($cluster_release);
+    my $relation = OCP::Versions->release_relation($cluster_release, $image_release);
+
+How the release a cluster records stands to the release of this ocp (or
+C<$image_release>): C<same>, C<older> (the cluster is behind),
+C<newer> (the cluster is ahead) or C<invalid> (either side is no OCP
+release).  Releases are decimals and compared as versions: C<0.01> is the
+same as C<0.010>, and C<0.010> is newer than C<0.009>.  A dotted C<0.2.0>,
+a C<v> prefix, an underscore, surrounding whitespace, an empty string,
+C<undef> and a reference are C<invalid>.
+
+=cut
+
+sub breaks_between {
+    my ($self, $from, $to) = @_;
+    my $low  = $self->_release($from);
+    my $high = $self->_release($to);
+    croak __PACKAGE__."->breaks_between: '".($from // 'undef')."' is no OCP release" unless defined $low;
+    croak __PACKAGE__."->breaks_between: '".($to // 'undef')."' is no OCP release"   unless defined $high;
+
+    my @between;
+    for my $release ($self->known_versions) {
+        my $v = $self->_release($release);
+        next unless $v > $low && $v <= $high;
+        my @breaks = map {
+            +{ what => $_->{what}, steps => [ @{ $_->{steps} // [] } ] }
+        } @{ $VERSIONS->{$release}{breaks} // [] };
+        push @between, { release => $release, breaks => \@breaks } if @breaks;
+    }
+    return @between;
+}
+
+=method breaks_between
+
+    for my $r (OCP::Versions->breaks_between('0.001', '0.003')) {
+        print "$r->{release}:\n";
+        for my $break (@{ $r->{breaks} }) {
+            print "  $break->{what}\n";
+            print "    $_\n" for @{ $break->{steps} };
+        }
+    }
+
+The breaking changes between two releases: every release the manifest
+carries after C<$from> up to and including C<$to> that records at least one
+break, oldest first, each as
+
+    { release => '0.002',
+      breaks  => [ { what => '...', steps => [ '...', ... ] }, ... ] }
+
+C<steps> is what a person has to do for that break, empty when C<ocp update>
+does it on its own.  A release that breaks nothing is not in the list, so an
+empty list means nothing breaks between the two; so does C<$from> at or
+after C<$to>.  The entries are copies: changing them leaves the manifest
+alone.  Dies when either argument is no OCP release (see
+L</release_relation>).
+
+=cut
+
+sub older_cluster_refusal {
+    my ($self, $cluster, $image) = @_;
+    $image //= _ocp_version();
+    my $breaks = 0;
+    $breaks += @{ $_->{breaks} } for $self->breaks_between($cluster, $image);
+    return "This cluster records OCP $cluster; this ocp is $image.\n"
+         . "Run 'ocp update' first: it moves the cluster to $image"
+         . ($breaks ? ' and lists the '.($breaks == 1 ? 'breaking change' : "$breaks breaking changes")
+                      .' between the two, with their manual steps.'
+                    : '.')
+         . "\n"
+         . "Or keep working on it at its release with "
+         . $OCP::Robocop::Manifest::IMAGE_REPO.":$cluster.\n"
+         . "Nothing was changed.\n";
+}
+
+=method older_cluster_refusal
+
+    die OCP::Versions->older_cluster_refusal($recorded);
+
+The refusal for a cluster that records an older release than this ocp (or
+C<$image>, the second argument): it names C<ocp update>, which moves the
+cluster to this release, the number of breaking changes between the two when
+there are any, and the image of the cluster's own release
+(C<raudssus/ocp:E<lt>releaseE<gt>>, the repository from
+L<OCP::Robocop::Manifest>).  Lines ending in a newline, the last
+C<Nothing was changed.>.  Both arguments have to be releases
+(L</release_relation> C<older>).
+
+=cut
+
+sub newer_cluster_refusal {
+    my ($self, $cluster, $image) = @_;
+    $image //= _ocp_version();
+    return "This cluster records OCP $cluster, newer than this ocp ($image).\n"
+         . "An older ocp would misread it. Use "
+         . $OCP::Robocop::Manifest::IMAGE_REPO.":$cluster.\n"
+         . "Nothing was changed.\n";
+}
+
+=method newer_cluster_refusal
+
+    die OCP::Versions->newer_cluster_refusal($recorded);
+
+The refusal for a cluster that records a newer release than this ocp (or
+C<$image>): it names the image of the cluster's release
+(C<raudssus/ocp:E<lt>releaseE<gt>>).  Lines ending in a newline, the last
+C<Nothing was changed.>.
+
+=cut
+
+sub invalid_release_refusal {
+    my ($self, $value) = @_;
+    return "The cluster object records OCP release '".($value // '')."',"
+         . " which is no release this ocp can compare (a decimal such as "._ocp_version().").\n"
+         . "Its status.release.ocpVersion was not written by ocp; set it to the release the cluster runs.\n"
+         . "Nothing was changed.\n";
+}
+
+=method invalid_release_refusal
+
+    die OCP::Versions->invalid_release_refusal($recorded);
+
+The refusal for a release stamp that is no OCP release
+(L</release_relation> C<invalid>): it names the value as recorded, quoted.
+Lines ending in a newline, the last C<Nothing was changed.>.
+
+=cut
+
+# Get component versions for a specific OCP version. The release is found by
+# version equality, not by the key's text: a cluster stamped '0.0010' is
+# release 0.001 (k487). Something that is no release finds nothing.
 sub get_versions {
     my ($class, $version) = @_;
     $version //= _ocp_version();  # Default to current version
-    return $VERSIONS->{$version};
+    my $wanted = $class->_release($version);
+    return unless defined $wanted;
+    my ($key) = grep { $class->_release($_) == $wanted } keys %$VERSIONS;
+    return unless defined $key;
+    return $VERSIONS->{$key};
 }
 
 =method get_versions
 
     my $versions = OCP::Versions->get_versions('0.001');
 
-Returns the complete version manifest for a specific OCP version.
+Returns the complete version manifest for a specific OCP version, or nothing
+when the manifest carries no such release.  The release is matched as a
+version (L</release_relation>), not as text: C<0.0010> finds the manifest of
+C<0.001>.  A value that is no release (C<0.2.0>, C<v0.001>) finds nothing.
 
 =cut
 
@@ -184,54 +358,6 @@ Returns list of all components for a specific OCP version.
 
 =cut
 
-# Check if upgrade has breaking changes
-sub has_breaking_changes {
-    my ($class, $from_version, $to_version) = @_;
-    my $target = $class->get_versions($to_version);
-    return 0 unless $target;
-    return $target->{breaking_changes} ? 1 : 0;
-}
-
-=method has_breaking_changes
-
-    if (OCP::Versions->has_breaking_changes('0.001', '0.2.0')) { ... }
-
-Returns true if upgrading from one version to another has breaking changes.
-
-=cut
-
-# Get breaking changes
-sub get_breaking_changes {
-    my ($class, $from_version, $to_version) = @_;
-    my $target = $class->get_versions($to_version);
-    return unless $target;
-    return $target->{breaking_changes} || [];
-}
-
-=method get_breaking_changes
-
-    my $changes = OCP::Versions->get_breaking_changes('0.001', '0.2.0');
-
-Returns arrayref of breaking changes.
-
-=cut
-
-# Get manual steps
-sub get_manual_steps {
-    my ($class, $from_version, $to_version) = @_;
-    my $target = $class->get_versions($to_version);
-    return unless $target;
-    return $target->{manual_steps} || [];
-}
-
-=method get_manual_steps
-
-    my $steps = OCP::Versions->get_manual_steps('0.001', '0.2.0');
-
-Returns arrayref of manual steps required for upgrade.
-
-=cut
-
 1;
 
 __END__
@@ -250,10 +376,9 @@ __END__
     # List all components
     my @components = OCP::Versions->list_components('0.001');
 
-    # Check for breaking changes
-    if (OCP::Versions->has_breaking_changes('0.001', '0.2.0')) {
-        my $changes = OCP::Versions->get_breaking_changes('0.001', '0.2.0');
-    }
+    # How the cluster's release stands to this ocp's, and what lies between
+    my $relation = OCP::Versions->release_relation($recorded);   # same|older|newer|invalid
+    my @breaks   = OCP::Versions->breaks_between($recorded, $OCP::VERSION);
 
 =head1 DESCRIPTION
 
@@ -262,40 +387,45 @@ versions are bundled with each OCP release.
 
 =head2 Adding New Components
 
-To add a new component, simply add it to the C<components> hash for the
-current version:
+To add a new component, add it to the C<components> hash of the release:
 
-    '0.2.0' => {
+    '0.002' => {
         components => {
             ...
             my_new_component => 'v1.0.0',
         },
+        breaks => [],
     }
 
 =head2 Standard Updates
 
-For standard version bumps without breaking changes, just update the
-version numbers:
+For a version bump that breaks nothing, update the version numbers:
 
-    '0.2.0' => {
+    '0.002' => {
         components => {
-            cilium => '1.18.0',  # bumped from 1.17.0
+            cilium => '1.21.0',  # bumped from 1.20.0
         },
-        notes => 'Updated Cilium to 1.18.0',
+        notes  => 'Updated Cilium to 1.21.0',
+        breaks => [],
     }
 
 =head2 Breaking Changes
 
-For updates with breaking changes, add documentation:
+A release that breaks something a cluster of the release before relies on
+lists each break in C<breaks>, with the steps a person takes for it (none
+when C<ocp update> migrates it on its own):
 
-    '0.2.0' => {
+    '0.002' => {
         components => { ... },
-        breaking_changes => [
-            'Cilium 1.18 requires kernel 5.4+',
-            'RKE2 1.32 changes kubeconfig location',
-        ],
-        manual_steps => [
-            'Run: kubectl drain nodes before upgrade',
-            'Run: cilium migrate config',
+        breaks => [
+            { what  => 'ocp.yaml: workers: is no longer read',
+              steps => [ 'ocp node add NAME --role worker for each entry,'
+                       . ' then remove workers: from ocp.yaml' ] },
+            { what  => 'The cluster object moves to ocp.internal/v2',
+              steps => [] },
         ],
     }
+
+L</breaks_between> collects them across every release between two, and
+C<ocp update> prints them.  Releases are decimals (C<0.002>), compared as
+versions (L</release_relation>).

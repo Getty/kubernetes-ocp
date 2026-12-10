@@ -101,6 +101,17 @@ sub read {
     } };
 }
 
+# The release the object records (k487), through the real
+# OCP::ClusterObject->recorded_release over the read above, so the states
+# and the shape cannot drift from it: recorded (release set), absent
+# (absent => 1), unstamped (release undef, '' or a ref), dies with read_dies.
+# Logged as recorded_release, then as the read it makes.
+sub recorded_release {
+    my ($self) = @_;
+    $self->_log('recorded_release');
+    return OCP::ClusterObject::recorded_release($self);
+}
+
 sub set_component {
     my ($self, $component, $version) = @_;
     $self->_log(set_component => $component, $version);

@@ -95,38 +95,13 @@ use OCP::Versions;
 }
 
 #
-# Test: has_breaking_changes (0.001 has none)
+# Test: 0.001 records no breaks (the first release breaks nothing released);
+# breaks_between and release_relation are t/487-versions-release.t
 #
 
 {
-    ok(!OCP::Versions->has_breaking_changes('0.0.1', '0.001'), 'no breaking changes in 0.001');
-}
-
-#
-# Test: get_breaking_changes returns empty arrayref
-#
-
-{
-    my $changes = OCP::Versions->get_breaking_changes('0.0.1', '0.001');
-    is_deeply($changes, [], 'no breaking changes');
-}
-
-#
-# Test: get_manual_steps returns empty arrayref
-#
-
-{
-    my $steps = OCP::Versions->get_manual_steps('0.0.1', '0.001');
-    is_deeply($steps, [], 'no manual steps');
-}
-
-#
-# Test: unknown target version returns undef
-#
-
-{
-    is(OCP::Versions->get_breaking_changes('0.001', '99.99.99'), undef, 'breaking changes for unknown returns undef');
-    is(OCP::Versions->get_manual_steps('0.001', '99.99.99'), undef, 'manual steps for unknown returns undef');
+    is_deeply(OCP::Versions->get_versions('0.001')->{breaks}, [], 'no breaks recorded in 0.001');
+    is_deeply([ OCP::Versions->breaks_between('0.000', '0.001') ], [], 'none between 0.000 and 0.001');
 }
 
 done_testing;

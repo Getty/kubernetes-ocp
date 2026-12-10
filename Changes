@@ -1,6 +1,11 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp update` compares the cluster's OCP release with its own as
+      versions, not as text (0.01 is 0.010), plans from the recorded
+      release's components even when the stamp is written differently, and
+      lists the breaking changes and manual steps of every release between
+      the two, grouped per release.
     - `ocp apply`, `ocp update` and `ocp destroy` take one cluster-wide lock
       (Lease `ocp-system/ocp-run`) before their first change. A second run is
       refused on STDERR with the holder, its command, how long it has held

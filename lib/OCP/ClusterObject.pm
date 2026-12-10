@@ -57,6 +57,38 @@ dies C<could not read OCPCluster ocp-system/cluster: E<lt>causeE<gt>>.
 
 =cut
 
+# The four answers to "which release does this cluster record" (k487), never
+# merged: a stamp; no object (a 404: deployed before k480, or no CRD yet);
+# an object without a stamp (an apply that did not finish, or still runs);
+# and no answer at all, which dies in read with its cause.
+sub recorded_release {
+    my ($self) = @_;
+    my $cluster = $self->read or return { state => 'absent', version => undef };
+    my $release = ($cluster->{status} // {})->{release};
+    my $version = ref $release eq 'HASH' ? $release->{ocpVersion} : undef;
+    return defined $version && !ref $version && length $version
+        ? { state => 'recorded',  version => "$version" }
+        : { state => 'unstamped', version => undef };
+}
+
+=method recorded_release
+
+    my $r = $object->recorded_release;    # { state => ..., version => ... }
+    if ($r->{state} eq 'recorded') {
+        my $relation = OCP::Versions->release_relation($r->{version});
+    }
+
+The OCP release the object records (C<status.release.ocpVersion>), as one
+of three states: C<recorded> with C<version> the stamp as a string, taken as
+written (whether it is a release is L<OCP::Versions/release_relation>'s
+call); C<absent>, a 404, so no object or no CRD; C<unstamped>, an object
+whose stamp is missing, empty or not a scalar.  C<version> is C<undef>
+unless C<recorded>.  The fourth answer, a read that fails otherwise, dies
+as L</read> does: C<could not read OCPCluster ocp-system/cluster:
+E<lt>causeE<gt>>.
+
+=cut
+
 sub hashes {
     my ($self) = @_;
     my $cluster = $self->read or return {};
