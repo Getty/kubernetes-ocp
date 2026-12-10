@@ -104,7 +104,8 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   `ocp apply` installs again: `ocp node rm NAME --keep_machine`, then
   `ocp node add NAME --clean_cilium_residue` with `--role control-plane` for
   a control plane and the `--provider`/`--host` `ocp node ls` shows for the
-  node, as the refusal says. Not for robocop-joined nodes (reboot those).
+  node, as the refusal says. Workers robocop joins from ocp.yaml do not get
+  it; `ocp node add --clean_cilium_residue` does (see there).
 - `ocp status [--json]` — spec summary (with an `OCP release:` line, from the
   `OCPCluster` object), then (once deployed) nodes, GPUs and
   the drift report; read-only. Exit 1 when the kubeconfig cannot be
@@ -253,8 +254,11 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   Lease `ocp-system/robocop-external` is current (renewTime + duration, 60 s),
   else the CLI.
   `--clean_cilium_residue` is the same switch as on `ocp apply`; refused with
-  `--nowait` (nothing would install) and when robocop does the join, both
-  before anything is written. Failed is terminal: run again for a NAME whose
+  `--nowait` (nothing would install), before anything is written. When robocop
+  does the join it is written as `spec.cleanCiliumResidue: true` on the
+  OCPNode (k422), which robocop's install honours and which is removed once
+  the node is Ready; refused when the cluster's OCPNode CRD predates the
+  field (`ocp apply` first). Failed is terminal: run again for a NAME whose
   OCPNode is Failed, it reads that OCPNode back and installs nothing, switch
   or not — `ocp node rm NAME --keep_machine` first, then add it again with
   the flags it was added with.

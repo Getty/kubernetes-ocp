@@ -286,6 +286,21 @@ The startup line in the pod log names both:
 robocop 0.001 starting: security_level=secret namespace=ocp-system distribution=k3s pod_cidr=10.42.0.0/16
 ```
 
+## Cilium leftovers on a machine it joins
+
+A machine that was a node of an earlier cluster and was uninstalled without a
+reboot can still carry Cilium's datapath state, and the install refuses it.
+`ocp node add NAME --clean_cilium_residue` on a node robocop joins writes
+`spec.cleanCiliumResidue: true` into its OCPNode; robocop's install reads it
+and clears that state without a reboot, as `ocp apply --clean_cilium_residue`
+does for the nodes the CLI joins. Once the node is Ready the field is removed
+from the OCPNode (under the node lease), so it reaches no later install; a
+robocop that stops between the two writes removes it on its next pass over
+the Ready node. The cluster's OCPNode CRD has to declare the field: on one an
+older `ocp` installed, `ocp node add` refuses the switch and asks for
+`ocp apply` first. Workers `ocp apply` writes from `ocp.yaml` get no such
+field.
+
 ## Rolling out a new image
 
 ```bash
