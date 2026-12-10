@@ -157,6 +157,12 @@ sub add_key {
     my $pin2    = $params{pin2};      # Optional! (automation keys don't need PIN2)
     my $purpose = $params{purpose} // 'general';  # automation, admin, general
 
+    # An admin key without a PIN2 would sit under the age layer alone while
+    # its purpose says admin (k412) -- refused before anything is read or
+    # written. A PIN2 is defined and not empty; "0" is one (k390).
+    croak "admin key needs a PIN2"
+        if $purpose eq 'admin' && !(defined $pin2 && length $pin2);
+
     # Load existing keys
     my $data = $self->has_keys_file ? $self->_read_keys_file_encrypted : {
         version => 1,
@@ -204,7 +210,9 @@ Adds a key. Required params: name, type, private. Optional: public,
 C<purpose> (C<automation>, C<admin> or C<general>, the default) and
 C<pin2>. With a C<pin2> that is defined and not empty (C<"0"> is one) the
 private half is double encrypted (PIN2 + age); without one it gets the age
-layer only, as an automation key does. Croaks when the name is taken.
+layer only, as an automation key does. An C<admin> key needs a C<pin2>:
+without one it croaks C<admin key needs a PIN2> and writes nothing, so no
+admin key is ever stored age-only. Croaks when the name is taken.
 
 =cut
 

@@ -65,6 +65,23 @@ sub project {
         my $pub = path($f->{public_key})->slurp;
         chomp $pub;
         path($_)->remove for @$f{qw( private_key public_key )};
+        # add_key refuses an admin key without a PIN2 since k412: the legacy
+        # entry goes in as add_key wrote it before k390, age layer only.
+        if ($purpose eq 'admin' && !defined $pin) {
+            my $data = $keys->has_keys_file ? $keys->_read_keys_file_encrypted
+                                            : { version => 1, keys => [] };
+            push @{ $data->{keys} }, {
+                name       => $name,
+                type       => 'ssh_ed25519',
+                purpose    => 'admin',
+                created    => '2026-11-01T00:00:00Z',
+                private    => $keys->_single_encrypt($pem{$name}),
+                public     => $pub,
+                deprecated => 0,
+            };
+            $keys->_write_keys_file_encrypted($data);
+            next;
+        }
         $keys->add_key(name => $name, type => 'ssh_ed25519', purpose => $purpose,
             private => $pem{$name}, public => $pub, pin2 => $pin);
     }

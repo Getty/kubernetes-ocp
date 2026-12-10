@@ -250,7 +250,9 @@ Revision history for OCP
     - `OCP::Keys::update_key` layers a new private half by the key's purpose
       (age only for an automation key, age + PIN2 otherwise) and croaks
       without a PIN2 where one is needed; the `add_key` POD names `pin2` as
-      optional.
+      optional. `OCP::Keys::add_key` refuses an admin key without a PIN2
+      and writes nothing, so no admin key can be stored age-only;
+      automation keys stay age-only.
     - `ocp kubeconfig -o` and the kubeconfig export create the decrypted
       kubeconfig and its `.ocp-bak` backup with mode 0600 from the first
       byte; the backup no longer keeps the umask default.

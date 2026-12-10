@@ -93,10 +93,10 @@ sub _read_stdin_line {
 # are one thing in both.
 #
 # Empty is refused because an empty PIN2 is not a weak PIN2 but none at all:
-# OCP::Keys::add_key reads an undefined or empty pin2 as "automation key" and
-# stores the admin key under the age layer alone, while its purpose still
-# says admin. Anything else is a PIN, "0" included (k390): every check on a
-# PIN here and in OCP::Keys asks defined && length, never truthiness.
+# OCP::Keys::add_key refuses an admin key without one (k412), so it is caught
+# here, at the prompt, before any key is made. Anything else is a PIN, "0"
+# included (k390): every check on a PIN here and in OCP::Keys asks defined &&
+# length, never truthiness.
 sub prompt_new_pin {
     my ($pin, $purpose) = @_;
 

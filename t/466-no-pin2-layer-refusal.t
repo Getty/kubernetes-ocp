@@ -52,17 +52,36 @@ package FakeOCP {
 
 package main;
 
-# A project whose first admin key has no PIN2 layer -- add_key with no pin2
-# stores it as the PIN2 "0" bug did -- a second admin key under $PIN2 and a
-# robo key, in $file (keys.yaml by default).
+# An admin entry under the age layer alone, as the PIN2 "0" bug stored it
+# (k390). add_key refuses to write one since k412, so the legacy entry is
+# written the way add_key wrote it then: age layer only, purpose admin.
+sub add_age_only_admin {
+    my ($keys, %e) = @_;
+    my $data = $keys->has_keys_file ? $keys->_read_keys_file_encrypted
+                                    : { version => 1, keys => [] };
+    push @{ $data->{keys} }, {
+        name       => $e{name},
+        type       => 'ssh_ed25519',
+        purpose    => 'admin',
+        created    => '2026-11-01T00:00:00Z',
+        private    => $keys->_single_encrypt($e{private}),
+        public     => $e{public},
+        deprecated => 0,
+    };
+    $keys->_write_keys_file_encrypted($data);
+}
+
+# A project whose first admin key has no PIN2 layer -- stored as the PIN2
+# "0" bug did -- a second admin key under $PIN2 and a robo key, in $file
+# (keys.yaml by default).
 sub project {
     my (%o) = @_;
     my $dir = path(tempdir(CLEANUP => 1));
     OCP::Secrets->new(project_dir => $dir, ocp => $ocp)->generate_age_key;
     my $keys = OCP::Keys->new(project_dir => $dir, ocp => $ocp,
         ($o{file} ? (keys_file => $dir->child(@{ $o{file} })) : ()));
-    $keys->add_key(name => 'admin-bare', type => 'ssh_ed25519', purpose => 'admin',
-        private => $PEM, public => 'ssh-ed25519 AAAAbare');
+    add_age_only_admin($keys, name => 'admin-bare', private => $PEM,
+        public => 'ssh-ed25519 AAAAbare');
     $keys->add_key(name => 'admin-layered', type => 'ssh_ed25519', purpose => 'admin',
         private => $PEM, public => 'ssh-ed25519 AAAAlayered', pin2 => $PIN2);
     $keys->add_key(name => 'robo-k466', type => 'ssh_ed25519', purpose => 'automation',
