@@ -1,0 +1,36 @@
+---
+block_reason: 'needs simpici#40: per-repository job directory, environment up/down,
+  timeout in simpicid'
+blocked: true
+class: standard
+created: 2026-12-10T02:34:08Z
+id: 498
+priority: medium
+status: backlog
+tags:
+- lab
+- ci
+- test
+- needs:simpici#40
+title: 'Test lab: run xt/test-lab.t from a dedicated simpicid instance named ocp'
+updated: 2026-12-10T02:34:45Z
+---
+
+Decided with the maintainer on 2026-12-10, follow-up to k479.
+
+WHAT: the test lab is driven by its own simpicid instance, "ocp", next to the normal SimpiCI server. The normal server stays exactly as it is and never sees the lab job. The ocp instance polls only this repository (on GitHub) on one trigger ref, brings the lab VMs up before the run, runs xt/test-lab.t against them, and takes them down afterwards, even after a crash. The VMs are off between runs.
+
+WHY a separate instance and not the job script: the job container runs code from the commit and must not hold the Proxmox credentials; teardown and the one-run-at-a-time lock belong to the scheduler, not to a trap in a script; and the normal CI must not need to know the lab exists.
+
+LAYERS:
+- OCP: xt/test-lab.t and its environment contract (docs/test-lab.md). Knows nothing about Proxmox or SimpiCI. Done.
+- Lab environment: Proxmox VMs, clean snapshot, up/down scripts against a Proxmox API token limited to the lab pool. Operations on the maintainer host, not in this repository.
+- SimpiCI: needs new per-repository options to do this (see the needs link). Generic, opt-in, the normal instance is unaffected.
+
+THIS REPO, once SimpiCI can do it:
+1. A job directory the normal server does not read (name decided with the SimpiCI design, e.g. .cicd-ocp/) with the job that builds the image of the commit and runs xt/test-lab.t.
+2. docs/test-lab.md: how the ocp instance is configured (repository, trigger ref, environment hooks, timeout), and the build steps on the Proxmox host.
+
+OPEN: trigger ref (proposal: a dedicated ref such as refs/heads/lab, pushed on demand, rather than every commit on main). Reporting the result back to the GitHub commit is a separate SimpiCI card; start without it.
+
+DONE: a push to the trigger ref runs the lab green through the ocp instance, the VMs are off again afterwards, the normal server ran nothing lab-related.
