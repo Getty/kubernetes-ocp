@@ -211,9 +211,10 @@ subtest 'spec_for: what this run aims for' => sub {
         clusterName  => 'lab',
         distribution => 'rke2',
         podCidr      => $OCP::Config::DEFAULT_POD_CIDR,
+        registry     => { cache => '', upstream => '', name => 'ocp.internal' },
         release      => { ocpVersion => ''.OCP->VERSION, pins => { cilium => '1.20.0', registry => '3.0.0' } },
         tlsSans      => [ qw(a.example b.example c.example) ],
-    }, 'clusterName, distribution and podCidr (defaults), release.ocpVersion, release.pins (scalars only), tlsSans sorted and de-duplicated';
+    }, 'clusterName, distribution, podCidr and registry (defaults), release.ocpVersion, release.pins (scalars only), tlsSans sorted and de-duplicated';
 
     is_deeply $object->spec_for(config_for())->{tlsSans}, [], 'no tls_san: an empty list, not absent';
 

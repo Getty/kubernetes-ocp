@@ -563,6 +563,7 @@ subtest 'a Failed phase is diagnosis: its reason goes to STDERR, once' => sub {
     sub control_planes  { $_[0]->{control_planes} }
     sub distribution    { 'rke2' }
     sub pod_cidr        { '10.42.0.0/16' }
+    sub registry_config { {} }   # no registry: block (k508)
     sub join_url        { my ($s, $host) = @_; "https://$host:9345" }
 }
 

@@ -53,6 +53,11 @@ package FakeKube {
     sub get {
         my ($self, $kind) = @_;
         return $self->{node} if $kind eq 'OCPNode';
+        # A current cluster object (k508): it carries spec.registry, so a
+        # join reads the registry settings without a line about an older ocp.
+        return { apiVersion => 'ocp.internal/v1', kind => 'OCPCluster',
+                 metadata => { name => 'cluster', namespace => 'ocp-system' },
+                 spec => { clusterName => 'lab', registry => {} } } if $kind eq 'OCPCluster';
         return { apiVersion => 'ocp.internal/v1', kind => 'OCPNodeProvider',
                  metadata => { name => 'p', namespace => 'ocp-system' },
                  spec => { type => 'ssh' } };

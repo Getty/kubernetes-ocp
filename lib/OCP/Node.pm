@@ -42,6 +42,14 @@ has ssh_key_purpose => (is => 'ro');
 has server_url    => (is => 'ro');
 has join_token    => (is => 'ro');
 has distribution  => (is => 'ro', default => sub { 'rke2' });
+# ocp.yaml's registry: block -- a hash of cache, upstream and name, the shape
+# of that block and of the cluster object's spec.registry (k508). Cluster-wide
+# and not on the OCPNode, so it arrives from outside like tls_san: the CLI
+# hands OCP::Config->registry_config, robocop the cluster object's
+# spec.registry. Each value set goes to the join task as registry_cache /
+# registry_upstream / registry_name, the parameters police1's install gets;
+# unset (or empty) leaves the Rexfile's defaults in charge, the NodePorts of
+# ocp-cache and ocp-registry and the name ocp.internal.
 has registry_cfg  => (is => 'ro');
 has verbose       => (is => 'ro', default => 0);
 
@@ -1247,6 +1255,17 @@ sub _install_kubernetes {
             return;
         }
         $params{routes} = $routes;
+    }
+
+    # The cluster's registry mirrors (k508), for every role: registries.yaml
+    # is written on each node by its own install, and police1's gets the same
+    # three from ocp.yaml.
+    my $registry = $self->registry_cfg;
+    if (ref $registry eq 'HASH') {
+        for my $key (qw( cache upstream name )) {
+            my $value = $registry->{$key};
+            $params{'registry_' . $key} = $value if defined $value && !ref $value && length $value;
+        }
     }
 
     # spec.labels at registration (k211), those the kubelet may set itself;
@@ -2494,6 +2513,19 @@ C<prepare_node> sets them on the machine.  Unset leaves the task's own defaults
 The cluster's C<network.pod_cidr>. Only a control-plane join uses it: an
 additional RKE2 server must carry the first server's C<cluster-cidr>. Unset
 leaves the Rexfile's fallback in charge.
+
+=item registry_cfg
+
+The cluster's registry mirrors, as a hash of C<cache>, C<upstream> and
+C<name> — the shape of F<ocp.yaml>'s C<registry:> block and of the cluster
+object's C<spec.registry>. C<ocp apply> and C<ocp node add> pass
+L<OCP::Config/registry_config>, robocop the cluster object's C<spec.registry>
+(L<OCP::ClusterObject/spec_for>). Every role's join passes each value set to
+the install task as C<registry_cache>, C<registry_upstream> and
+C<registry_name>, the parameters police1's install gets, so the node's
+F<registries.yaml> names the same mirrors. Unset, or a value empty, leaves the
+Rexfile's defaults in charge: C<ocp-cache> and C<ocp-registry> on their
+NodePorts, the name C<ocp.internal>.
 
 =item kubeconfig
 

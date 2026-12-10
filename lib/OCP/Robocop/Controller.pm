@@ -1529,8 +1529,8 @@ sub _on_node_event {
     my %provider_args;
     unless ($self->_node_only($cr)) {
         my $loaded = $self->_load_provider($cr) or return;
-        my $sans   = $self->_cluster_tls_san($cr) or return;
-        %provider_args = (%$loaded, %$sans);
+        my $joins  = $self->_cluster_join_args($cr) or return;
+        %provider_args = (%$loaded, %$joins);
     }
 
     my $node = eval {
@@ -1642,49 +1642,90 @@ sub _load_provider {
 # The one reader of the cluster object (k480): robocop reads it, never writes it.
 sub _cluster_object_class { 'OCP::ClusterObject' }
 
-# The cluster's tls-san list for a control-plane join, as OCP::Node->from_cr
-# arguments (k478). robocop has no ocp.yaml; the cluster object's
-# status.apiServer.tlsSans, which ocp apply writes, is its one source. The
-# reconcile runs in the forked child, synchronous, so the object's own reader
-# fits as it is. Three answers, never merged:
+# The phases from which OCP::Node's reconcile may run the install (Pending
+# provisions first): the only ones a join's cluster settings are read for.
+my %INSTALL_PHASES = map { $_ => 1 } qw( Pending Provisioning Installing );
+
+# The cluster settings a join carries, as OCP::Node->from_cr arguments, read
+# off the cluster object in one read. robocop has no ocp.yaml; the object ocp
+# apply writes is its one source (k478, k508):
 #
-#   * a list: the join carries it (OCP::Node folds the node's address in)
-#   * no object (404) or no list in it yet: the join runs as before k478 --
-#     no list, so the certificate names the node's own address only -- and
-#     says why, once per reconcile, on STDERR
-#   * the read failed: no join without knowing. The cause goes to STDERR and
-#     nothing is written: a transient API error must not make the node
-#     terminal (Failed needs `ocp node rm` + `ocp node add`), and the CLI may
-#     hold the node's lease. A status write would come back as a watch event
-#     and loop; the phase (Pending/Provisioning/Installing) is one the resync
-#     enqueues again.
+#   * registry_cfg, for every role: spec.registry, the mirrors police1's
+#     install got from ocp.yaml (k508)
+#   * tls_san, for a control plane: status.apiServer.tlsSans (k478)
 #
-# A worker joins as an agent and takes no list: nothing is read for it.
+# Read only for a node whose reconcile may install it; a Joining or Ready
+# node installs nothing and reads nothing. Three answers, never merged:
+#
+#   * the object carries the setting: the join gets it
+#   * no object (404) or the setting not in it yet (an object an older ocp
+#     wrote): the join runs with what it had before -- the Rexfile's
+#     registry defaults, the node's own address as its only tls-san -- and
+#     says so, one line per setting, once per reconcile, on STDERR
+#   * the read failed: no join without knowing. The mirrors and the
+#     certificate are written once, at the install, and a Ready node keeps
+#     them, so a guess would stay. The cause goes to STDERR and nothing is
+#     written: a transient API error must not make the node terminal (Failed
+#     needs `ocp node rm` + `ocp node add`), and the CLI may hold the node's
+#     lease. A status write would come back as a watch event and loop; the
+#     phase (Pending/Provisioning/Installing) is one the resync enqueues
+#     again.
+#
 # Undef when the read failed and this reconcile stops.
-sub _cluster_tls_san {
+sub _cluster_join_args {
     my ($self, $cr) = @_;
-    return {} unless ($cr->{spec}{role} // '') eq 'control-plane';
-    my $name = $cr->{metadata}{name} // '?';
+    return {} unless $INSTALL_PHASES{ (($cr->{status} // {})->{phase}) // 'Pending' };
+    my $name  = $cr->{metadata}{name} // '?';
+    my $is_cp = ($cr->{spec}{role} // '') eq 'control-plane';
 
     my $cluster = eval { $self->_cluster_object_class->new(api => $self->kube)->read };
     if (my $err = $@) {
-        $self->log_error($name . ': not joined this time, the tls-san list a control-plane '
-            . 'join carries could not be read: ' . $self->_error_line($err)
+        $self->log_error($name . ': not joined this time, the '
+            . ($is_cp ? 'tls-san list and registry settings a control-plane join carries'
+                      : 'registry settings a join carries')
+            . ' could not be read: ' . $self->_error_line($err)
             . '; the next resync tries again');
         return;
     }
 
+    return {
+        $self->_cluster_registry($name, $cluster),
+        ($is_cp ? $self->_cluster_tls_san($name, $cluster) : ()),
+    };
+}
+
+# spec.registry of the cluster object (k508), as registry_cfg; nothing, and
+# one line, when there is none.
+sub _cluster_registry {
+    my ($self, $name, $cluster) = @_;
+    my $registry = (($cluster // {})->{spec} // {})->{registry};
+    return (registry_cfg => { %$registry }) if ref $registry eq 'HASH';
+
+    $self->log_error($name . ': '
+        . ($cluster ? 'the cluster object has no spec.registry (an ocp before k508 wrote it; '
+                      . 'ocp apply of this release adds it)'
+                    : 'the cluster has no cluster object yet (ocp apply writes it)')
+        . '; this node joins with the built-in registry mirrors, ocp-cache and '
+        . 'ocp-registry on their NodePorts');
+    return;
+}
+
+# status.apiServer.tlsSans of the cluster object (k478), as tls_san; nothing,
+# and one line, when there is none: the certificate then names the node's
+# own address only (OCP::Node folds it in).
+sub _cluster_tls_san {
+    my ($self, $name, $cluster) = @_;
     my $api_server = (($cluster // {})->{status} // {})->{apiServer};
     my $listed = ref $api_server eq 'HASH' ? $api_server->{tlsSans} : undef;
     my @sans = grep { defined && !ref && length } @{ ref $listed eq 'ARRAY' ? $listed : [] };
-    return { tls_san => \@sans } if @sans;
+    return (tls_san => \@sans) if @sans;
 
     $self->log_error($name . ': '
         . ($cluster ? 'the cluster object records no tls-san list yet'
                     : 'the cluster has no cluster object yet')
         . ' (ocp apply writes it); this control plane joins without the '
         . "cluster's tls-san list, its certificate names its own address only");
-    return {};
+    return;
 }
 
 # The result of one reconcile, in the pod log (k176). OCP::Node records most
@@ -2114,7 +2155,18 @@ the join runs as before: its certificate names its own address only, and a
 line on STDERR says why. A read that fails otherwise does not join without
 the list either: the cause goes to STDERR, the OCPNode is left as it is, and
 the next resync tries again. A worker takes
-no list, and nothing is read for it.
+no list.
+
+Every node robocop installs, worker or control plane, joins with the
+cluster's registry mirrors, from the same read: C<spec.registry> of the
+cluster object (C<cache>, C<upstream>, C<name>; L<OCP::ClusterObject/spec_for>
+writes it from F<ocp.yaml>), handed to L<OCP::Node> as C<registry_cfg>. An object
+without it (written by an ocp before k508), or no object, joins with the
+Rexfile's built-in mirrors and says so in one line on STDERR. A read that
+fails joins nothing, as above: the node keeps the mirrors it is installed
+with, so robocop does not guess them. The object is read only for a node in
+C<Pending>, C<Provisioning> or C<Installing>, the phases from which an
+install can run.
 
 =head2 retry_hint
 

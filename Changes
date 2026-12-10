@@ -26,6 +26,13 @@ Revision history for OCP
       hosts plugin CoreDNS rejects; `ocp apply` refuses to write and
       `ocp status` names coredns-custom. A record in such a snippet never
       counts as the registry.local answer.
+    - Fixed: control planes and workers joined after the first one, by
+      `ocp apply`, `ocp node add` or robocop, now get the registry mirrors
+      from `ocp.yaml`'s `registry:` block (`cache`, `upstream`, `name`)
+      instead of the built-in NodePort defaults. robocop reads them from the
+      new `spec.registry` of the cluster object; on a cluster whose object
+      predates it, robocop joins with the defaults and logs one line until
+      the next `ocp apply`.
     - secrets.yaml holds the cluster's RKE2/K3s join token (join_token), so
       the project files alone can join a control plane after the first one
       is lost. `ocp apply` stores it at bootstrap, and on an existing

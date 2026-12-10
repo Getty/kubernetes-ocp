@@ -55,6 +55,25 @@ spec:
                 type: string
                 description: "Pod network of the cluster (`network.pod_cidr` from ocp.yaml)"
 
+              # The registry mirrors every node's registries.yaml names
+              # (k508): police1's install takes them from ocp.yaml, robocop
+              # reads them here for a node it joins. Optional: an object an
+              # older ocp wrote has none, and robocop then joins with the
+              # built-in mirrors and says so.
+              registry:
+                type: object
+                description: "Registry mirrors of the cluster (`registry:` from ocp.yaml); an empty endpoint is the built-in ocp-cache / ocp-registry"
+                properties:
+                  cache:
+                    type: string
+                    description: "Endpoint docker.io is pulled through (`registry.cache`)"
+                  upstream:
+                    type: string
+                    description: "Endpoint of the internal registry (`registry.upstream`)"
+                  name:
+                    type: string
+                    description: "Name the internal registry answers to (`registry.name`)"
+
               release:
                 type: object
                 description: >-

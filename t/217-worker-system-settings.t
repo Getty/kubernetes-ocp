@@ -259,6 +259,7 @@ subtest 'ocp node add (CLI path)' => sub {
         sub cluster_status { {} }
         sub distribution   { 'rke2' }
         sub pod_cidr       { '10.42.0.0/16' }
+        sub registry_config { {} }   # no registry: block (k508)
     }
     my $add = OCP::Cmd::Node::Add->new(k8s => FakeApi->new, name => 'worker-9');
     my @deps = from_cr_deps {

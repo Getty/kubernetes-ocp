@@ -251,6 +251,7 @@ sub check_opts {
   sub join_url       { "https://$_[1]:9345" }
   sub distribution   { 'rke2' }
   sub pod_cidr       { '10.42.0.0/16' }
+  sub registry_config { {} }   # no registry: block (k508)
   # What a control-plane join's tls-san list is read from (k446).
   sub control_planes { [ { provider => 'ssh', host => '10.230.30.51' } ] }
   sub extra_tls_sans { () }

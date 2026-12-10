@@ -139,11 +139,13 @@ subtest 'the CRD names the Kind the class implements' => sub {
 
 subtest 'the CRD declares exactly the fields ocp writes' => sub {
     # distribution and podCidr (k482): OCP::ClusterObject::spec_for writes
-    # them, so the written-vs-declared check below covers them both ways.
+    # them, so the written-vs-declared check below covers them both ways;
+    # registry (k508) too.
     is_deeply [ leaves($schema->{spec}, 'spec') ],
         [ qw(spec.clusterName spec.distribution spec.podCidr
+             spec.registry.cache spec.registry.name spec.registry.upstream
              spec.release.ocpVersion spec.release.pins spec.tlsSans) ],
-        'spec: clusterName, distribution, podCidr, release.ocpVersion, release.pins, tlsSans';
+        'spec: clusterName, distribution, podCidr, registry.cache/name/upstream, release.ocpVersion, release.pins, tlsSans';
     is_deeply [ leaves($schema->{status}, 'status') ],
         [ qw(status.apiServer.tlsSans status.controlPlanes status.hashes status.lastApplyTime
              status.reconciler status.release.components status.release.ocpVersion) ],

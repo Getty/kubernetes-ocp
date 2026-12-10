@@ -1968,6 +1968,9 @@ sub cli_reconcile_workers {
             ($kubeconfig ? (kubeconfig => $kubeconfig) : ()),
             (($hash->{spec}{role} // '') eq 'control-plane'
                 ? (tls_san => \@cp_sans, pod_cidr => $config->pod_cidr) : ()),
+            # ocp.yaml's registry: block, the mirrors police1's install got
+            # (k508); every role's registries.yaml names them.
+            registry_cfg => $config->registry_config,
             %gpu_flags,
             %system_flags,
             # --clean_cilium_residue (k406), for the installs this run drives.

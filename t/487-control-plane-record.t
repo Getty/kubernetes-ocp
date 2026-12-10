@@ -17,7 +17,7 @@
 #      join; a failed write is one [WARN] on STDERR and the command ends 0
 #   5. a failed write in apply: one [WARN] on STDERR with the cause, counted
 #      as an apply warning, nothing counted as failed, no death
-#   6. end to end: the list stored is the list robocop's _cluster_tls_san
+#   6. end to end: the list stored is the list robocop's _cluster_join_args
 #      hands a control-plane join
 #
 # Network-free: the real OCP::ClusterObject over an inline fake api that keeps
@@ -473,13 +473,15 @@ subtest 'end to end: robocop hands a control-plane join exactly the stored list'
     my $ctrl = OCP::Robocop::Controller->new(
         kube => $api, ssh_key => 'K', server_url => 'U', join_token => 'T',
         distribution => 'rke2', pod_cidr => '10.42.0.0/16', reconciler_id => 'robocop@pod-1');
-    my $r = capture { $ctrl->_cluster_tls_san(ocpnode('police3', phase => 'Pending')) };
+    # The same read hands the registry settings (k508): an object without
+    # spec.registry says so in a line of its own, which this claim leaves out.
+    my $r = capture { $ctrl->_cluster_join_args(ocpnode('police3', phase => 'Pending')) };
     is $r->{died}, '', 'read' or return diag $r->{died};
-    is_deeply $r->{rv}, { tls_san => $stored }, 'tls_san is the stored list, entry by entry';
+    is_deeply $r->{rv}{tls_san}, $stored, 'tls_san is the stored list, entry by entry';
     is_deeply $r->{rv}{tls_san},
         [ OCP::Cmd::Apply::Bootstrap::cp_tls_sans($config, $CP_IP, '10.230.30.54') ],
         'which is the CLI\'s list for the same cluster';
-    is $r->{err}, '', 'and robocop says nothing about a missing list';
+    unlike $r->{err}, qr/tls-san/, 'and robocop says nothing about a missing list';
 };
 
 done_testing;

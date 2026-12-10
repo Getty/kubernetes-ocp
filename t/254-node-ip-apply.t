@@ -204,6 +204,7 @@ package AddConfig {
     sub control_planes { [] }
     sub distribution   { 'rke2' }
     sub pod_cidr       { '10.42.0.0/16' }
+    sub registry_config { {} }   # no registry: block (k508)
     sub project_dir    { $dir }
     sub gpu_enabled    { 0 }
     # robocop: true in ocp.yaml (k482): its Deployment decides who drives the node.

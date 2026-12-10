@@ -492,6 +492,8 @@ sub _cli_reconcile {
         ($kubeconfig   ? (kubeconfig => $kubeconfig) : ()),
         distribution  => ($config->distribution || 'rke2'),
         pod_cidr      => $config->pod_cidr,   # a control-plane join repeats it (k184)
+        # ocp.yaml's registry: block, the mirrors police1's install got (k508).
+        registry_cfg  => $config->registry_config,
         # And the cluster's tls-san list, the one `ocp apply` hands its
         # control-plane joins (k446): without it the new server's certificate
         # carries its own address only. A worker advertises nothing.

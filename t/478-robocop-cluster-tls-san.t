@@ -17,8 +17,11 @@
 #      next resync tries again (a transient API error must not force
 #      `ocp node rm` + `ocp node add`; the CLI may hold the node's lease)
 #
-# A worker, and a Joining/Ready control plane (k468: only its Node is read),
-# read nothing. That robocop's ClusterRole grants get/list/watch on
+# A Joining/Ready control plane (k468: only its Node is read) reads nothing.
+# A worker reads the object since k508 -- for spec.registry, the mirrors of its
+# registries.yaml -- and gets no list; a failed read holds its join back like a
+# control plane's (t/508 holds the registry side). Until k508 a worker read
+# nothing and was never held back: it needed nothing from the object then. That robocop's ClusterRole grants get/list/watch on
 # ocpclusters and no write is t/476 ('robocop reads the OCPCluster and cannot
 # write it'); that OCP::Node puts tls_san (plus the node's address) on a
 # control-plane install is t/08.
@@ -285,7 +288,7 @@ subtest 'a read that fails: no join, not Failed, the cause logged once' => sub {
     my @lines = grep { /tls-san list/ } split /\n/, $err;
     is scalar(@lines), 1, 'one line on STDERR for this reconcile' or diag $err;
     like $lines[0],
-        qr/police2: not joined this time, the tls-san list a control-plane join carries could not be read: could not read OCPCluster ocp-system\/cluster: /,
+        qr/police2: not joined this time, the tls-san list and registry settings a control-plane join carries could not be read: could not read OCPCluster ocp-system\/cluster: /,
         'naming the node and what could not be read';
     like $lines[0], qr/500/, 'with the cause';
     like $lines[0], qr/etcdserver: request timed out/, 'and the API message';
@@ -334,22 +337,23 @@ subtest 'the next resync after the API recovered joins with the list' => sub {
 
 #### who reads nothing
 
-subtest 'a worker reads nothing and gets no list' => sub {
+subtest 'a worker gets no list' => sub {
     my ($called, $got, $err, $k) = run_event(
         node    => { name => 'worker-1', role => 'worker' },
         cluster => cluster_object(apiServer => { tlsSans => ['10.0.0.1'] }));
 
     ok $called, 'OCP::Node is built';
     ok !exists $got->{tls_san}, 'no tls_san for a worker';
-    is scalar($k->cluster_gets), 0, 'the cluster object is not read';
-    unlike $err, qr/tls-san/, 'and nothing is said about it';
+    is scalar($k->cluster_gets), 1, 'the cluster object is read once, for its registry settings (k508)';
+    unlike $err, qr/tls-san/, 'and nothing is said about a list';
 };
 
-subtest 'a worker is not held back by an unreadable cluster object' => sub {
-    my ($called, undef, undef, $k) = run_event(
+subtest 'a worker held back by an unreadable cluster object is not Failed' => sub {
+    my ($called, undef, $err, $k) = run_event(
         node => { name => 'worker-1', role => 'worker' }, cluster_status => 500);
-    ok $called, 'OCP::Node is built';
+    ok !$called, 'no join without the registry settings (k508)';
     is_deeply [ grep { ($_->{phase} // '') eq 'Failed' } $k->status_patches ], [], 'not marked Failed';
+    unlike $err, qr/tls-san/, 'and no tls-san list is named: a worker takes none';
 };
 
 subtest 'a Joining control plane (node only, k468) reads nothing' => sub {

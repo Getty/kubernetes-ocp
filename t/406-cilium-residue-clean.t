@@ -491,6 +491,7 @@ subtest 'ocp apply --clean_cilium_residue: every node the CLI drives gets it' =>
   sub cluster_status { {} }
   sub distribution   { 'rke2' }
   sub pod_cidr       { '10.42.0.0/16' }
+  sub registry_config { {} }   # no registry: block (k508)
 }
 
 subtest 'ocp node add --clean_cilium_residue: the node the CLI joins gets it' => sub {
