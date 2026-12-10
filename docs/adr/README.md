@@ -87,6 +87,7 @@ ADR here.
 | [0035](0035-ship-the-image-not-a-cpan-upload.md) | Ship OCP as its Docker image, and do not upload it to CPAN |
 | [0036](0036-cluster-state-lives-in-one-cluster-object.md) | Keep the cluster's state in one custom resource, `OCPCluster ocp-system/cluster`, not in `.ocp/` |
 | [0037](0037-refuse-a-cluster-of-another-release.md) | Refuse a cluster of another OCP release, and make `ocp update` the only bridge between releases |
+| [0038](0038-robocop-runs-where-ocp-yaml-says.md) | Run robocop only when ocp.yaml asks for it, in the cluster or on a host the operator picks, and trust an external robocop through a Lease it may renew but not create |
 
 ## Provenance
 
@@ -243,10 +244,11 @@ under k488. 0002 adds `local` to the provider types. 0004 drops the pin
 write-back into `ocp.yaml`, which nothing in `lib/` ever did. These five carry
 `## Amendment 2026-12-09`. Two decisions of that day are not built yet: status
 moving into a cluster object (k480) and robocop going from auto-enabled to on
-request (k482). 0004 (inside its amendment) and 0001 carry only a dated note
-on them, and the amendments that retire what they describe come with those
-cards. A note is not an amendment: it says
-what is decided and that the code does not do it yet.
+request (k482). 0004 (inside its amendment) and 0001 carried only a dated
+note on them, and the amendments that retire what they describe came with
+those cards: 0004's with k480 (0036), 0001's with k482 (2026-12-10, below). A
+note is not an amendment: it says what is decided and that the code does not
+do it yet.
 
 0032–0035 record decisions that were in the code, or stated in the grilling,
 without an ADR: the product scope, the operator machine (built under k216 in
@@ -290,6 +292,19 @@ uncommitted tree that builds it. It keeps two sets of choices apart:
 No decision of 0034 or 0036 moved. 0004 carries an `## Amendment 2026-12-10`.
 Its 2026-12-09 section said that `ocp version` refuses without a stamp, but it
 only ever reported.
+
+0038 was written alongside its decision (k482), from the card and from
+commits 1bba6a7 to 3400156. The card records every decision in it as the
+maintainer's, dated 2026-12-09/10 without saying which day. The code calls
+the release check of an external robocop "Q7 on k482", an answer of the
+design pass. 0038 says so where it records that check. Where the card states
+a decision without its reason (the removal of an in-cluster robocop, the
+frozen bundle format, the external mode itself), 0038 gives what follows from
+the code and does not claim it as the maintainer's reason. The same day 0001
+gained an `## Amendment 2026-12-10`. Its split and its opt-in stand. The
+`hetzner` switch-on and the Deployment as the only place to run are gone, and
+"the worker path only ever runs where robocop runs" no longer describes the
+present.
 
 Two ADRs carry rationale that could only be reconstructed, and say so inline:
 [0010](0010-cilium-is-the-whole-network-layer.md) (the rejection of Istio and
