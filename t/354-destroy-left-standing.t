@@ -156,6 +156,8 @@ sub run_destroy {
         local *STDERR = $efh;
         local $ENV{SOPS_AGE_KEY_FILE};
         no warnings 'redefine';
+        # The cluster lock is t/481-destroy-cluster-lock.t's: taken here without an API call.
+        local *OCP::ClusterLock::acquire = sub { $_[0] };
         local *OCP::Provider::for_spec = sub {
             my ($class, $spec) = @_;
             return FakeProvider->new(type => $spec->{provider}, token => $token);
@@ -425,6 +427,8 @@ subtest 'through run_cli: no age key to open kubeconfig.yaml, a local pool -- ex
         local *STDERR;
         open STDERR, '>', \$err or die;
         no warnings 'redefine';
+        # The cluster lock is t/481-destroy-cluster-lock.t's: taken here without an API call.
+        local *OCP::ClusterLock::acquire = sub { $_[0] };
         local *OCP::Secrets::hetzner_token = sub { 'tok' };
         local *OCP::Provider::for_spec = sub {
             my ($class, $spec) = @_;

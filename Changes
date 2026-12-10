@@ -1,6 +1,15 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp apply`, `ocp update` and `ocp destroy` take one cluster-wide lock
+      (Lease `ocp-system/ocp-run`) before their first change. A second run is
+      refused on STDERR with the holder, its command, how long it has held
+      the lock and when it expires, and exits 1; a dry run takes none. Set
+      the holder name with `OCP_LOCK_HOLDER` (the README aliases do). Ctrl-C
+      or SIGTERM releases the lock (exit 130/143). `ocp destroy` holds the
+      lock until the control planes are gone and refuses a held lock even
+      with `--force`; when the API does not answer it says so once on STDERR
+      and tears down anyway.
     - `ocp apply` records the control planes and the tls-san list a
       control-plane join carries in the cluster object (OCPCluster
       `status.controlPlanes`, `status.apiServer.tlsSans`), after the first

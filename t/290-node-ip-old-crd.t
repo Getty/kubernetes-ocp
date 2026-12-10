@@ -27,6 +27,8 @@ use OCP::Config;
 use OCP::Drift;
 use OCP::Node;
 use OCP::Secrets;
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # k481: no Lease on the fake api
 
 no warnings 'once';
 
@@ -59,6 +61,8 @@ no warnings 'once';
 #      ocp-system namespace and the cluster object, before the registry (the
 #      first step that records a hash); on the reconcile path a CRD apply
 #      that fails stops the run, where it used to go on without the CRDs.
+#      Since k481 the ocp-system namespace comes before the CRDs, for the
+#      cluster lock's Lease; it carries no spec.nodeIP.
 #
 
 my $ASKED    = '10.230.30.50';
@@ -516,7 +520,9 @@ sub cr_steps {
 sub writes_after_crds {
     my ($order) = @_;
     my ($crds) = grep { $order->[$_] eq 'crds' } 0 .. $#$order;
-    my @writes = grep { $order->[$_] ne 'crds' } 0 .. $#$order;
+    # ocp-system comes before the CRDs since k481 (the cluster lock's Lease
+    # lives there); a namespace carries no spec.nodeIP.
+    my @writes = grep { $order->[$_] ne 'crds' && $order->[$_] ne 'namespace' } 0 .. $#$order;
     return defined $crds && !grep { $_ < $crds } @writes;
 }
 
@@ -548,7 +554,7 @@ subtest 'deploy: CRDs first, then the OCPNodes that carry spec.nodeIP' => sub {
         provider => 'ssh', ssh_key_path => '/nonexistent', deploy_step => 2,
     }) };
     is $r->{died}, "STOP\n", 'deploy reached the police2+ OCPNodes' or return diag $r->{died};
-    is_deeply \@order, [ 'crds', 'namespace', 'cluster object', 'registry',
+    is_deeply \@order, [ 'namespace', 'crds', 'cluster object', 'registry',
                          'police1 OCPNode', 'police2+ OCPNodes' ], 'in this order'
         or diag explain \@order;
     ok writes_after_crds(\@order), 'no spec.nodeIP written before the CRD that declares it';
@@ -589,7 +595,7 @@ sub reconcile_order {
 subtest 'reconcile: CRDs first, then police1\'s OCPNode' => sub {
     my $r = reconcile_order();
     is $r->{died}, '', 'the reconcile ran' or return diag $r->{died};
-    is_deeply $r->{order}, [ 'crds', 'namespace', 'cluster object', 'registry', 'police1 OCPNode' ],
+    is_deeply $r->{order}, [ 'namespace', 'crds', 'cluster object', 'registry', 'police1 OCPNode' ],
         'in this order; police2+ are not written here' or diag explain $r->{order};
     ok writes_after_crds($r->{order}), 'no spec.nodeIP written before the CRD that declares it';
 };
@@ -600,8 +606,9 @@ subtest 'reconcile: a CRD apply that fails writes no OCPNode after it, and stops
                  . 'where ocp apply records what it rolls out: '
                  . "server-side apply of CustomResourceDefinition failed: 403\n",
         'the run stops with the cause, in one line' or diag $r->{died};
-    is_deeply $r->{order}, [ 'crds' ],
-        'nothing after it: no namespace, no object, no registry, no OCPNode on the CRD that was there';
+    is_deeply $r->{order}, [ 'namespace', 'crds' ],
+        'nothing after it: no object, no registry, no OCPNode on the CRD that was there'
+        or diag explain $r->{order};
 };
 
 done_testing;

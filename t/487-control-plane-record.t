@@ -47,6 +47,8 @@ use OCP::Cmd::Node::Add;
 use OCP::Config;
 use OCP::ErrorLine;
 use OCP::Robocop::Controller;
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # k481: no Lease on the fake api
 
 OCP::ErrorLine::set_cluster_endpoint(undef);
 

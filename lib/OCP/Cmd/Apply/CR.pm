@@ -78,9 +78,11 @@ CRD document, and C<ocp deploy-robocop> (L<OCP::Cmd::DeployRobocop>) makes it
 too.
 
 C<ensure_cluster_object> is the first write of both apply paths, right
-after the API handle exists (k480): C<ensure_crds>, the C<ocp-system>
-namespace (C<ensure_system_namespace>) and the cluster object's spec
-(L<OCP::ClusterObject/ensure_spec>), then
+after the API handle exists (k480): the C<ocp-system> namespace
+(C<ensure_system_namespace>), the cluster lock
+(L<OCP::Role::Cmd::ClusterLock>, k481: a run that finds it held dies with the
+lock's refusal before it writes anything else), C<ensure_crds> and the cluster
+object's spec (L<OCP::ClusterObject/ensure_spec>), then
 L<OCP::ClusterObject/adopt_local> -- what it adopted and removed as C<[ok]>
 lines on STDOUT, a legacy file it kept and why as a C<[WARN]> on STDERR,
 counted in C<{_apply_warnings}>. Every hash-gated step after it reads and
@@ -216,9 +218,9 @@ sub ensure_system_namespace {
 }
 
 # The first writes of both apply paths, right after the API handle exists
-# (k480): OCP's CRDs, ocp-system and the cluster object's spec, then what an
-# older cluster kept in .ocp/ adopted into it. Every hash-gated step after this
-# reads and records what it rolled out in that object, so it has to be there
+# (k480): ocp-system, the cluster lock (k481), OCP's CRDs and the cluster
+# object's spec, then what an older cluster kept in .ocp/ adopted into it.
+# Every hash-gated step after this reads and records what it rolled out in that object, so it has to be there
 # first -- the hashes used to be saved long before the CRDs were applied.
 # adopt_local prints nothing: what it did goes to STDOUT, a file it kept and
 # why to STDERR. A failure stops the run with its cause: without the object
@@ -232,17 +234,24 @@ sub ensure_system_namespace {
 sub ensure_cluster_object {
     my ($self, $api, $config, %opt) = @_;
     my $object = $self->_cluster_object;
-    my $ok = eval {
+    my $refuse = sub {
+        die 'Could not set up the cluster object ('.$OCP::ClusterObject::KIND.' '
+            . $OCP::ClusterObject::NAMESPACE.'/'.$OCP::ClusterObject::NAME
+            . '), where ocp apply records what it rolls out: '
+            . OCP::ErrorLine::cause_line($_[0])."\n";
+    };
+    # The cluster lock (k481) before anything else this run writes: only
+    # ocp-system, where its Lease lives, comes first -- creating a namespace
+    # that exists changes nothing. The CRDs, the spec and the adoption of
+    # .ocp/ files are a run's own writes, and two runs must not race there.
+    # A refusal dies with the lock's own line, unwrapped.
+    eval { ensure_system_namespace($self, $api); 1 } or $refuse->($@);
+    $self->_take_cluster_lock($api, 'apply');
+    eval {
         $self->_ensure_crds($api);
-        ensure_system_namespace($self, $api);
         $object->ensure_spec($config);
         1;
-    };
-    die 'Could not set up the cluster object ('.$OCP::ClusterObject::KIND.' '
-        . $OCP::ClusterObject::NAMESPACE.'/'.$OCP::ClusterObject::NAME
-        . '), where ocp apply records what it rolls out: '
-        . OCP::ErrorLine::cause_line($@)."\n"
-        unless $ok;
+    } or $refuse->($@);
     print '  [ok] ensured '.$OCP::ClusterObject::KIND.'/'.$OCP::ClusterObject::NAME."\n";
 
     return drop_legacy_files($self, $config) if $opt{fresh};

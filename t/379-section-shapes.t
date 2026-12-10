@@ -17,6 +17,7 @@ use OCP::Config;
 use OCP::Cmd::Status;
 use OCP::Cmd::Update;
 use lib 't/lib';
+use OCPTest::FakeClusterLock;   # k481: no Lease on the fake api
 use OCPTest::FakeClusterObject;
 use OCP::Rex;
 use OCP::Robocop::Manifest;

@@ -198,6 +198,8 @@ sub run_destroy {
         local *STDOUT = $ofh;
         local *STDERR = $efh;
         no warnings 'redefine';
+        # The cluster lock is t/481-destroy-cluster-lock.t's: taken here without an API call.
+        local *OCP::ClusterLock::acquire = sub { $_[0] };
         local *OCP::Provider::for_spec = sub {
             my ($class, $spec) = @_;
             return FakeProvider->new(type => $spec->{provider}, token => $token);

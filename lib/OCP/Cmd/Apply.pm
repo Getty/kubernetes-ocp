@@ -46,6 +46,8 @@ with 'OCP::Role::Cmd';
 # robocop's credentials Secret, written before its Deployment wherever apply
 # rolls robocop out -- the same code as `ocp deploy-robocop` (k169).
 with 'OCP::Role::Cmd::RobocopCredentials';
+# The cluster lock (k481), taken in OCP::Cmd::Apply::CR::ensure_cluster_object.
+with 'OCP::Role::Cmd::ClusterLock';
 
 has _ssh_key_path => (is => 'rw');
 

@@ -14,6 +14,7 @@ use OCP::Rex;
 use OCP::Versions;
 
 use lib 't/lib';
+use OCPTest::FakeClusterLock;   # k481: no Lease on the fake api
 use OCPTest::FakeClusterObject;
 
 #

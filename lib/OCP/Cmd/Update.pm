@@ -18,6 +18,7 @@ use Term::ANSIColor qw(colored);
 
 with 'OCP::Role::Cmd';
 with 'OCP::Role::Cmd::Confirm';
+with 'OCP::Role::Cmd::ClusterLock';
 
 option dry_run => (
     is      => 'ro',
@@ -213,6 +214,12 @@ sub execute {
             return 1;
         }
     }
+
+    # The cluster lock (k481) before the first write, held until execute
+    # ends. After the dry run, which changes nothing, and after the question:
+    # a person reading the manual steps keeps nobody else waiting. A run that
+    # finds it held dies with the holder named, nothing changed.
+    $self->_take_cluster_lock($self->_k8s_api($config), 'update');
 
     # Perform updates
     print "\nStarting updates...\n\n";

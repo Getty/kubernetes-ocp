@@ -38,6 +38,8 @@ use lib 'lib';
 
 use OCP;
 use OCP::Cmd::Update;
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # k481: no Lease on the fake api
 use OCP::Versions;
 
 use OCP::ErrorLine;

@@ -133,6 +133,8 @@ sub run_destroy {
         local *STDERR = $efh;
         local $SIG{__WARN__} = sub { push @warnings, @_ };
         no warnings 'redefine';
+        # The cluster lock is t/481-destroy-cluster-lock.t's: taken here without an API call.
+        local *OCP::ClusterLock::acquire = sub { $_[0] };
         local *OCP::Provider::for_spec = sub { $fake };
         local *OCP::Secrets::hetzner_token = sub { 'tok' };
         my @r = eval { $cmd->execute([], []) };

@@ -17,6 +17,7 @@ use OCP::Secrets;
 
 with 'OCP::Role::Cmd';
 with 'OCP::Role::Cmd::Confirm';
+with 'OCP::Role::Cmd::ClusterLock';
 
 option force => (
     is    => 'ro',
@@ -934,6 +935,43 @@ sub _stop_robocop {
     return;
 }
 
+# The cluster lock (k481, OCP::Role::Cmd::ClusterLock), taken as soon as
+# the API answers: before the node list is read, so the list the question
+# shows is not changed under it by another run, and before the first change.
+# Returns the refusal line when another run holds the lock, else nothing.
+#
+# No lock is no reason to stop. A teardown has to clean up a cluster whose
+# API is half gone or that never had an ocp-system -- that is when people
+# run it -- so an API that does not answer, or a Lease that cannot be read
+# or written, is said on STDERR once and the run goes on unguarded. Only a
+# lock another run holds stops it: that run is working, and is who the
+# lock is for. --force does not change that: it confirms the teardown, it
+# does not overrule a second operator.
+#
+# The refusal is told from a failure by its type
+# (OCP::ClusterLock->is_refusal), not by its wording.
+sub _lock_cluster {
+    my ($self, $api) = @_;
+    unless ($api) {
+        # No kubeconfig.yaml at all is no cluster to lock: nothing to say.
+        $self->_say_no_lock('the cluster API does not answer') if $self->_api_down;
+        return;
+    }
+    return if eval { $self->_take_cluster_lock($api, 'destroy'); 1 };
+    my $err = $@;
+    return "$err" if $self->_cluster_lock_class->is_refusal($err);
+    $self->_say_no_lock(OCP::ErrorLine::one_line($err));
+    return;
+}
+
+sub _say_no_lock {
+    my ($self, $why) = @_;
+    print STDERR "[WARN] No cluster lock taken ($why): another ocp apply, update or\n";
+    print STDERR "       destroy is not held off while this one runs. The teardown goes on,\n";
+    print STDERR "       as it must for a cluster that is half gone.\n";
+    return;
+}
+
 sub execute {
     my ($self, $args, $chain) = @_;
 
@@ -963,7 +1001,18 @@ sub execute {
     # The cluster API, if it still answers: its OCPNodes are the only record
     # of the workers robocop brought up (k177), its provider CRs hold the
     # tokens a worker was created with (k181).
-    my $api   = $self->_cluster_api($config);
+    my $api = $self->_cluster_api($config);
+
+    # The cluster lock (k481): another run holding it stops this one here,
+    # before anything is read or changed. Held until execute ends -- through
+    # the control planes too, abandoned below rather than released; a Ctrl-C
+    # or TERM before that releases it (OCP::Role::Cmd::ClusterLock).
+    if (defined(my $refused = $self->_lock_cluster($api))) {
+        print STDERR '[!!] '.$refused;
+        print STDERR "     Nothing was deleted. Run `ocp destroy` again once that run is done.\n";
+        return 1;
+    }
+
     my $nodes = $self->_collect_nodes($config, $hetzner_prov, $api);
 
     # A paid server no token reaches is refused BEFORE anything is deleted
@@ -1151,6 +1200,23 @@ sub execute {
     my @still_installed;
     my @unchecked;
     for my $node (@$nodes) {
+        # The lock is abandoned before the first node that may carry the
+        # API -- a control plane, or a server whose role no source knew
+        # (k481): held through the control-plane deletes, so no ocp apply
+        # can take it and scale robocop back up while they run, but with no
+        # call to the API from here on. Its Lease lives in that API and goes
+        # with it; released after it, the release would wait out a dead
+        # API's timeout and then warn about a lock that went with the
+        # cluster. Before the FIRST such node, not the last: with several
+        # control planes the API goes when etcd loses its quorum, an ssh or
+        # local one goes during its uninstall, and a server of unknown role
+        # may be either. It is renewed once first, while the API still
+        # answers, so it holds a full TTL from here (quietly skipped when
+        # the API is already gone). A teardown that fails here and leaves
+        # the API up leaves the Lease held by nobody alive: it expires by
+        # its TTL (OCP::Role::Cmd::ClusterLock::_abandon_cluster_lock).
+        $self->_abandon_cluster_lock if ($node->{role} // '') ne 'worker';
+
         print "Deleting $node->{name}...\n";
 
         # Every such node has an adapter: the refusal above saw to it (k181).
@@ -1581,6 +1647,29 @@ zero first so it does not provision a replacement for a worker it sees
 disappear.  A Hetzner server is deleted together with its known_hosts
 entries.
 
+As soon as the cluster API answers, before the node list is read and
+anything is changed, destroy takes the cluster lock (L<OCP::ClusterLock>,
+the Lease C<ocp-system/ocp-run>) that C<ocp apply> and C<ocp update> take
+too.  When another run holds it, the teardown stops there: the lock's line
+-- who holds it, for which command, since when and until when -- and
+C<Nothing was deleted.> on STDERR, and the command returns 1, C<--force> or
+not.  The lock is held through the control planes as well: before the first
+of them -- or a server whose role is not known -- it is abandoned, not
+released (L<OCP::ClusterLock/abandon>).  It is renewed one last time, its
+renewer stops, no further call goes to the API, and the Lease stays held
+for its full 120 seconds, so no other run takes the lock while the control
+planes are torn down; the Lease then goes with the cluster.  A teardown
+that fails there and leaves the API up leaves the Lease to expire, within
+120 seconds of that renewal.  A teardown of
+workers only releases the lock when it ends.  No lock is no reason to stop a
+teardown: when the API does not answer, or the Lease cannot be read or
+written, one C<[WARN]> on STDERR says that no lock was taken and why, and
+the teardown goes on unguarded -- it has to clean up a cluster that is half
+gone.  While the lock is held, Ctrl-C (or a C<TERM>) releases it and ends
+the run at once, exit 130 (143), one line on STDERR saying so
+(L<OCP::Role::Cmd::ClusterLock>); the local state is kept, and C<ocp
+destroy> run again finishes the job.
+
 C<ocp apply> keeps what the cluster became in its cluster object,
 C<OCPCluster ocp-system/cluster>, which lives in the cluster and goes with it:
 destroy does not touch it.  A checkout from before that object may still hold
@@ -1639,6 +1728,11 @@ deletes nothing and returns 1.  A piped C<y> is not a confirmation.
 
 When no node is found, C<--force> likewise skips the question before the
 local state is removed.
+
+C<--force> does not skip the cluster lock (see L</DESCRIPTION>): it
+confirms this teardown, it does not overrule another run.  A cluster locked
+by a running C<ocp apply>, C<update> or C<destroy> is refused with
+C<--force> as without it.
 
 =opt keep_status
 

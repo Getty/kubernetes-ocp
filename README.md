@@ -116,6 +116,7 @@ shell session:
 alias ocp='docker run --rm -it --net=host -v $(pwd):/ocp \
   -v ~/.ssh:/home/ocp/.ssh:ro \
   -e TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo UTC)} -e LANG \
+  -e OCP_LOCK_HOLDER="$USER@$(hostname)" \
   raudssus/ocp'
 ```
 
@@ -123,7 +124,8 @@ alias ocp='docker run --rm -it --net=host -v $(pwd):/ocp \
 
 ```bash
 alias ocp='docker run --rm -it -v $(pwd):/ocp \
-  -v ~/.ssh:/home/ocp/.ssh:ro raudssus/ocp'
+  -v ~/.ssh:/home/ocp/.ssh:ro \
+  -e OCP_LOCK_HOLDER="$USER@$(hostname)" raudssus/ocp'
 ```
 
 What each part is doing, so you can adjust it with confidence:
@@ -134,6 +136,7 @@ What each part is doing, so you can adjust it with confidence:
 | `-v ~/.ssh:...:ro` | Read-only, so commands can reach an `ssh`/`local` provider host. Not needed for a pure Hetzner cluster. |
 | `--net=host` (Linux) | Lets the container reach your host's own localhost — needed for `--provider local`. On macOS and Windows, `host.docker.internal` handles this without the flag. |
 | `-e TZ` / `-e LANG` | So the cluster gets your timezone and locale rather than the container's. |
+| `-e OCP_LOCK_HOLDER` | The name `ocp apply`, `update` and `destroy` put on the cluster-wide lock, so a second operator is told who is working. Without it the lock names the container (`ocp@<container id>`). |
 | `--rm -it` | Throw the container away afterwards; keep an interactive terminal for the PIN prompts. |
 
 Check that it works:

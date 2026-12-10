@@ -9,8 +9,9 @@
 #     .ocp/deployed.yaml;
 #   * the release stamp (_stamp_ocp_version) writes status.release.ocpVersion
 #     and status.lastApplyTime, and no .ocp/status.yaml;
-#   * ensure_cluster_object, the first step of both apply paths, applies the
-#     CRDs, then ocp-system, then the object's spec, then adopts the legacy
+#   * ensure_cluster_object, the first step of both apply paths, ensures
+#     ocp-system, takes the cluster lock (k481), applies the CRDs, then the
+#     object's spec, then adopts the legacy
 #     files: what it adopted and removed on STDOUT, a file it kept and why on
 #     STDERR (counted as an apply warning); a failure in any of the first
 #     three stops it with its cause, in one line, before anything is adopted;
@@ -45,6 +46,8 @@ use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::DeployedHash;
 use OCP::Cmd::Apply::Health;
 use OCP::Cmd::Apply::Registry;
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # k481: no Lease on the fake api
 use OCP::Config;
 use OCP::ErrorLine;
 
@@ -245,21 +248,29 @@ sub ensure_on {
         push @{ $api->{calls} }, 'crds';
         die $o{crds_fail} if $o{crds_fail};
     };
+    # k481: where the cluster lock is taken, in the same sequence.
+    my $take = \&OCP::Cmd::Apply::_take_cluster_lock;
+    local *OCP::Cmd::Apply::_take_cluster_lock = sub {
+        push @{ $api->{calls} }, 'lock '.$_[2];
+        return $take->(@_);
+    };
     my $r = capture { OCP::Cmd::Apply::CR::ensure_cluster_object($apply, $api, $config,
         $o{fresh} ? (fresh => 1) : ()) };
     $r->{apply} = $apply;
     return $r;
 }
 
-subtest 'CRDs, namespace, spec, then the adoption' => sub {
+subtest 'namespace, cluster lock, CRDs, spec, then the adoption' => sub {
     my $config = project('status.yaml'   => { ocpVersion => '0.001' },
                          'deployed.yaml' => { registry => 'abc' });
     my $api = FakeApi->new;
     my $r = ensure_on($api, $config);
     is $r->{died}, '', 'ran' or return diag $r->{died};
-    my @first = grep { /^(crds|ensure|apply|patch_status)/ } @{ $api->{calls} };
-    is_deeply [ @first[0 .. 3] ],
-        [ 'crds', 'ensure Namespace/ocp-system', 'apply OCPCluster', 'patch_status OCPCluster' ],
+    # k481: ocp-system first (the Lease lives there), then the lock, then
+    # every write that is this run's own.
+    my @first = grep { /^(crds|ensure|apply|patch_status|lock)/ } @{ $api->{calls} };
+    is_deeply [ @first[0 .. 4] ],
+        [ 'ensure Namespace/ocp-system', 'lock apply', 'crds', 'apply OCPCluster', 'patch_status OCPCluster' ],
         'in this order' or diag explain $api->{calls};
     is $api->{object}{spec}{clusterName}, 'lab', 'the spec is there';
     is $api->{object}{status}{release}{ocpVersion}, '0.001', 'the stamp adopted';
