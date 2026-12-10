@@ -23,6 +23,12 @@
 #   * a robocop Deployment read that fails other than with a 404 is not "no
 #     robocop": the robocop part stops with its cause on STDERR, nothing
 #     written for it, exit 1; the switch stands (k329)
+#   * robocop follows robocop.run (k482): run: cluster rolls robocop-credentials
+#     as robocop: true does; run: external has no Secret in the cluster to
+#     roll -- nothing is written or restarted there, a [WARN] on STDERR says
+#     the bundle carries the old robo key and is issued again with
+#     `ocp robocop bundle`, exit 0, with or without a cluster to reach;
+#     robocop off (no robocop: block) writes nothing for it
 #   * an ocp.yaml that validate() refuses stops the command before the first
 #     prompt and before any file is written or machine touched, with every
 #     one of validate()'s lines on STDERR, exit 1 (k321) -- robocop:, name:
@@ -695,6 +701,90 @@ subtest 'k329: a robocop Deployment that cannot be read is not "no robocop"' => 
         ok !(grep { $_ eq 'Deployment/ocp-system/robocop' } @{ $api->{log} }),
             "$what: the Deployment not re-applied";
         is_deeply $api->{deleted}, [], "$what: no pod restarted";
+    }
+};
+
+# --- robocop.run (k482) -----------------------------------------------------
+#
+# _reroll_robocop asked robocop_enabled, which is true for run: external as
+# well: the external robocop got a robocop-credentials Secret and a
+# Deployment in the cluster it does not run in -- a second robocop, on the
+# provider and the workers of the first. It asks where robocop runs now.
+
+# Everything the cluster saw for robocop: what was ensured, what deleted.
+sub robocop_traffic {
+    my ($api) = @_;
+    return [ grep { m{robocop} } @{ $api->{log} }, @{ $api->{deleted} } ];
+}
+
+my $EXTERNAL_WARN = qr/^\[WARN\] robocop runs outside the cluster \(robocop\.run: external\): its bundle\n\s+still carries the robo key from before this switch\. Issue it again\n\s+with 'ocp robocop bundle'/m;
+
+subtest 'k482: robocop.run decides what is rolled after the switch' => sub {
+    {
+        my $dir = dev_project(robocop => { run => 'cluster', security_level => 'secret' });
+        cluster_hosts($dir);
+        my $api = FakeApi->new(nodes => cluster_nodes(), deployment => 1);
+        my $r = run_secure($dir, api => $api);
+
+        is $r->{rv}, 0, 'run: cluster: exit 0' or diag $r->{err}, $r->{died};
+        my (undef, undef, $keys) = staged_keys($dir);
+        my $secret = $api->secret;
+        ok $secret, 'run: cluster: robocop-credentials written';
+        is MIME::Base64::decode_base64($secret->{data}{'robo-ssh-key'} // ''),
+            $keys->get_automation_key->{private},
+            'run: cluster: with the new robo key';
+        ok( (grep { $_ eq 'Deployment/ocp-system/robocop' } @{ $api->{log} }),
+            'run: cluster: Deployment ensured' );
+        is_deeply $api->{deleted}, [ 'Pod/robocop-abc' ], 'run: cluster: the running pod restarted';
+        unlike $r->{err}, qr/ocp robocop bundle/, 'run: cluster: no bundle warning';
+    }
+
+    {
+        my $dir = dev_project(robocop => { run => 'external', security_level => 'secret' });
+        cluster_hosts($dir);
+        my $api = FakeApi->new(nodes => cluster_nodes());
+        my $r = run_secure($dir, api => $api);
+
+        is $r->{died}, '', 'run: external: no exception' or diag $r->{died};
+        is $r->{rv}, 0, 'run: external: exit 0, the switch is not failed for it' or diag $r->{err};
+        ok -f $dir->child('keys.yaml'), 'run: external: switched';
+        like $r->{err}, $EXTERNAL_WARN, 'run: external: the [WARN] on STDERR, naming the command';
+        unlike $r->{out}, qr/\[WARN\]|ocp robocop bundle/, 'run: external: nothing of it on STDOUT';
+        unlike $r->{out}, qr/robocop is not enabled/, 'run: external: not called "not enabled"';
+        ok !$api->secret, 'run: external: no robocop-credentials Secret in the cluster';
+        is_deeply robocop_traffic($api), [], 'run: external: nothing ensured or deleted for robocop';
+        unlike $r->{err}, qr/\[!!\]/, 'run: external: no failure reported';
+    }
+
+    {
+        # No kubeconfig: there was nothing in the cluster to roll anyway, and
+        # the bundle is just as old.
+        my $dir = dev_project(robocop => { run => 'external' });
+        %HOSTS = ();
+        @MACHINES = ('cp.k96.test');
+        add_host('cp.k96.test', authorized => bootstrap_public($dir));
+        my $r = run_secure($dir);
+
+        is $r->{rv}, 0, 'run: external, no cluster: exit 0' or diag $r->{err}, $r->{died};
+        like $r->{err}, $EXTERNAL_WARN, 'run: external, no cluster: the [WARN] all the same';
+        unlike $r->{out}, qr/first 'ocp apply'/, 'run: external, no cluster: not deferred to ocp apply';
+    }
+
+    {
+        # robocop off: no block at all, the default since k482.
+        my $dir = dev_project();
+        my $spec = $ocp->load_file($dir->child('ocp.yaml')->stringify);
+        delete $spec->{robocop};
+        $ocp->dump_file($dir->child('ocp.yaml')->stringify, $spec);
+        cluster_hosts($dir);
+        my $api = FakeApi->new(nodes => cluster_nodes(), deployment => 1);
+        my $r = run_secure($dir, api => $api);
+
+        is $r->{rv}, 0, 'off: exit 0' or diag $r->{err}, $r->{died};
+        like $r->{out}, qr/^\[--\] robocop is not enabled in ocp\.yaml/m, 'off: said on STDOUT';
+        unlike $r->{err}, qr/ocp robocop bundle/, 'off: no bundle warning';
+        ok !$api->secret, 'off: no Secret written';
+        is_deeply robocop_traffic($api), [], 'off: nothing ensured or deleted for robocop';
     }
 };
 

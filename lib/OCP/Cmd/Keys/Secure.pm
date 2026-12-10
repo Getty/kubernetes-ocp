@@ -194,7 +194,7 @@ sub _migrate {
 # Every line validate() has, all at once, before the terminal check, the age
 # key, a PIN, a machine or a file (k321). After the switch this command does
 # `ocp apply`'s work from ocp.yaml, with apply's code: robocop_step rolls
-# robocop out -- robocop_enabled and robocop_security_level croak there on
+# robocop out -- robocop_run and robocop_security_level croak there on
 # what validate() refuses, robocop_image fails the rollout, network.pod_cidr
 # goes into robocop's env as written -- and the keys are stored at Hetzner
 # under names made of name:, which a list made ocp-ARRAY(0x...)-admin. Each
@@ -467,12 +467,24 @@ sub _upload_to_hetzner {
 # no second PIN2. A Deployment that was running restarts so its pod reads the
 # new Secret.
 #
+# robocop.run: external (k482) has no Secret in the cluster to roll: its
+# credentials travel in the bundle `ocp robocop bundle` cut, and a bundle cut
+# before this switch does not carry the robo key keys.yaml holds now. A
+# [WARN] on STDERR says so -- something is left to do -- and the switch does
+# not count as failed for it.
+#
 # The switch has happened by now and is not undone by anything here. True
-# unless robocop should run and could not be rolled out.
+# unless robocop should run in the cluster and could not be rolled out.
 sub _reroll_robocop {
     my ( $self, $config, $secrets, $api, $admin ) = @_;
 
-    unless ($config->robocop_enabled) {
+    if ($config->robocop_external) {
+        print STDERR "[WARN] robocop runs outside the cluster (robocop.run: external): its bundle\n"
+            . "       still carries the robo key from before this switch. Issue it again\n"
+            . "       with 'ocp robocop bundle' and restart robocop with the new one.\n";
+        return 1;
+    }
+    unless ($config->robocop_in_cluster) {
         print "[--] robocop is not enabled in ocp.yaml: no credentials to roll out\n";
         return 1;
     }
@@ -691,12 +703,15 @@ deployed leaves this to its first C<ocp apply>, which uploads both anyway.
 
 =item *
 
-With robocop enabled and a cluster to reach, the C<robocop-credentials>
+With robocop running in the cluster and a cluster to reach, the C<robocop-credentials>
 Secret is written with the new robo key (the token read reuses this run's
 admin key, no second PIN2) and the Deployment is ensured; a robocop that was
 running is restarted to read it. Whether one was running is read first: a
 read that fails other than with a 404 writes nothing for robocop and is
-reported as the failure below.
+reported as the failure below. With C<robocop.run: external> there is no
+Secret in the cluster to write: a C<[WARN]> on STDERR says that robocop's
+bundle still carries the old robo key and is to be issued again with
+C<ocp robocop bundle>; the exit code stays 0 for it.
 
 =back
 
