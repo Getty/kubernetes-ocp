@@ -1,0 +1,29 @@
+---
+class: standard
+completed: 2026-12-10T07:39:16Z
+created: 2026-12-10T00:41:47Z
+id: 494
+priority: medium
+started: 2026-12-10T03:13:48Z
+status: done
+tags:
+- lock
+- node
+title: ocp node add and ocp node rm take the cluster lock (k481 follow-up)
+updated: 2026-12-10T07:39:16Z
+---
+
+ocp node add and ocp node rm take the cluster lock (k481 follow-up).
+
+PROBLEM: node add writes OCPNodes and the cluster object (status.controlPlanes/tlsSans since k480), and node rm deletes OCPNodes and rewrites the cluster object for a control plane. Neither takes the k481 cluster lock (lib/OCP/ClusterLock.pm, role OCP::Role::Cmd::ClusterLock), so they can race an ocp apply/update/destroy. Today only apply, update, destroy and ocp robocop bundle take it (grep ClusterLock in lib/OCP/Cmd).
+
+PLAN: both commands take the lock after the API answers and before their first write, through the role; refusal on STDERR naming the holder (OCP::ClusterLock::Refused); INT/TERM release as the role does.
+(deploy-robocop and deploy-image: with k495, which touches the same files.)
+
+DONE WHEN: t/ covers refusal, release on success, release on die, for both commands.
+
+2026-12-10 07:13 Wired: node add and node rm consume OCP::Role::Cmd::ClusterLock (holder labels 'node add' / 'node rm'). Placement: node add after its reads (release refusal k487, Failed-terminal k448, provider resolve, flag validation) and before _refuse_unstored_node_ip / robocop read / host preflight (SSH probe + PIN2) / the OCPNode ensure. No ensure_system_namespace first (unlike robocop bundle): t/487 and t/448 claim nothing is written before those refusals, and the provider just read proves ocp-system exists. node rm after the OCPNode is found (an unknown name takes no lock; the OCPNode read proves ocp-system), before _provider (key/PIN2) and the teardown. Held for the whole command incl. the wait for Ready: robocop takes no ocp-run lock (in-cluster rbac.yaml grants no leases; external rbac grants get/update on robocop-external only; OCP::Node's node lease is an OCPNode annotation), so no deadlock; the hold also covers _record_control_plane and the GPU stack writes after Ready. Known gap left as it was: refuse_other_release in node add stays before the lock (moving it under the lock would precede it with a write or reorder k487/k448).
+
+2026-12-10 07:16 Done, uncommitted tree. lib/OCP/Cmd/Node/Add.pm + Rm.pm take the lock via the role (placement and why: previous note). New t/494-node-lock.t: both consume the role with the real class; refusal via OCP->run_cli against a held Lease with the real OCP::ClusterLock (exit 1, STDERR 'Error: the cluster is locked by ... (ocp destroy) ...', STDOUT empty, only reads, Lease read last); Refused object from execute; acquire before preflight/write, held through CLI drive and robocop wait, --nowait released after the write; release on die and on not-Ready; rm held through teardown incl. --keep_machine, release on teardown die; no lock for k448 Failed-terminal add or unknown-name rm. FakeClusterLock now also covers Node::Add/Rm; 12 node tests load it (they reach the lock with fakes that know no Lease). t/481-cluster-lock-commands.t left alone: it covers apply/update only (destroy and bundle have their own files), so the role check sits in t/494. Mutation-checked: 6 mutants (no lock / lock after write / release before drive, for add; no lock / after provider / before OCPNode read, for rm) all red. make test over 109 files (every node, lock and FakeClusterLock test): PASS, no skips. Follow-up for doc lane: POD of OCP::ClusterLock, OCP::Role::Cmd::ClusterLock and the node add/rm commands still name only apply/update/destroy.
+
+2026-12-10 07:38 Committed 66a52c6 (code, tests, Changes) and 1042c15 (docs); pushed to main. make test green over this tree (Files=383, Tests=5390).
