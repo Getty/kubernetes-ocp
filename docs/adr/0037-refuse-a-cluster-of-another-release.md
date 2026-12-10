@@ -134,7 +134,9 @@ first. This replaces the old three methods and their one-release view. The
 data lives in `OCP::Versions`, beside the pins it belongs to. The refusal
 texts live there as well *(main agent, Q6)*, not in a new `OCP::Release`.
 
-Each break has a `Changes` bullet that starts `BREAKING:`. The design adds a
+Each break has a `Changes` bullet marked `Breaking:`, the spelling `Changes`
+already uses *(main agent, 2026-12-10: the existing convention over the
+design's `BREAKING:`)*. The design adds a
 test (card step 7, `t/487-changes-breaks.t`) that, for each release section,
 compares the number of those bullets with the breaks `OCP::Versions` records.
 The worker writes the data and the release manager writes the bullet.
