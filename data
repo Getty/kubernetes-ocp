@@ -1,0 +1,29 @@
+---
+claimed_at: 2026-12-10T20:22:46Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T20:22:56Z
+created: 2026-12-10T10:36:06Z
+id: 504
+priority: low
+started: 2026-12-10T19:53:08Z
+status: done
+tags:
+- secrets
+- keys
+title: OCP::Keys add_key stores a 'general' key age-only, but update_key/decrypt_key
+  demand a PIN2 for it
+updated: 2026-12-10T20:22:56Z
+---
+
+Found by the k412 worker (2026-12-10). After k412, add_key refuses an admin key without a PIN2. It still stores a key with purpose general age-only, while update_key and decrypt_key require a PIN2 for every key that is not automation. So such a key can be written and then not be opened or updated the way it was stored.
+
+Check first whether any caller stores purpose general today (grep add_key, add_cluster_keys). If none does, the smallest fix is that add_key accepts only admin (with a PIN2) and automation (age-only), and refuses any other purpose. Otherwise apply the admin rule to general as well.
+
+Done: add_key and decrypt_key/update_key agree for every purpose; t/ pins it.
+
+2026-12-10 19:57 Caller sweep (lib/, bin/, t/, xt/): no add_key caller stores purpose general (or omits purpose); every call is admin+pin2 or automation, add_cluster_keys likewise. Fix: add_key takes only admin (PIN2 required, as k412) and automation, layering by purpose like decrypt_key/update_key; any other purpose or none croaks 'OCP::Keys->add_key: purpose must be admin or automation', nothing written. Also found and fixed in the same mismatch: an automation key given a pin2 was stored with a PIN2 layer decrypt_key never peels; add_key now ignores that pin2 as update_key does (k411). Regression test t/504-add-key-purposes.t, red on the old code (12/14 failed).
+
+Done. lib/OCP/Keys.pm add_key: purpose required, admin (PIN2 required, unchanged k412 message) or automation; anything else or none croaks 'OCP::Keys->add_key: purpose must be admin or automation, not ...', nothing written. Layering now by purpose (automation age only, pin2 ignored as update_key does; admin age+PIN2), matching decrypt_key/update_key. POD + SYNOPSIS updated (SYNOPSIS add_key had no purpose). New t/504-add-key-purposes.t: red on old code (12/14), green now. Targeted run: make test over t/504 + every t/ file calling add_key/add_cluster_keys (41 files, 474 tests): only t/306-machines-spec-errors.t test 3 failed, and it passed alone on rerun (make test-v TESTS=t/306...: Result: PASS); t/306 only uses add_cluster_keys, which is unchanged in behaviour, and lib/OCP/Role/Cmd/Machines.pm was being edited concurrently by another worker. Full suite not run. Drift for the dispatcher: lib/OCP/Cmd/Keys/Show.pm still documents --purpose general (option doc + POD) though the command refuses it (t/75, t/209) -- a doc fix, not done here.
+
+2026-12-10 20:22 Committed in 72d1317
