@@ -1,0 +1,38 @@
+---
+class: standard
+completed: 2026-12-10T12:21:01Z
+created: 2026-11-06T23:05:37Z
+id: 422
+priority: low
+started: 2026-11-08T01:07:26Z
+status: done
+tags:
+- decision
+- robocop
+- cilium
+title: A robocop-joined worker gets the Cilium leftover cleanup without a reboot (OCPNode
+  spec field)
+updated: 2026-12-10T12:21:01Z
+---
+
+A robocop-joined worker gets the Cilium leftover cleanup without a reboot.
+
+From k406 point 1 (2026-11-06): ocp apply and ocp node add take --clean_cilium_residue; robocop-joined workers do not, since no OCPNode or OCPNodeProvider field carries it. Today the refusal says: reboot a host robocop joins; node add refuses the switch when robocop does the join.
+
+DECISION (maintainer 2026-11-08; 2026-12-10: build now): a per-node OCPNode spec field, spec.cleanCiliumResidue. ocp node add --clean_cilium_residue sets it when robocop does the join; robocop passes it to from_cr and clears it once the node is Ready, so it cannot fire again. No cluster-wide OCPNodeProvider flag.
+
+NOTE AFTER k482: robocop is off by default; with robocop off node add does the join itself and already honours the switch. The field matters for run: cluster and run: external.
+
+Lanes: infra (CRD), apply (node add), robocop (pass + clear), state (OCP::Node). DONE WHEN: CRD field, node add sets it, robocop clears it after Ready, refusal texts updated; t/ for set, pass-through and clear.
+
+2026-12-10 11:27 Decision (worker): OCP::Node itself reads spec.cleanCiliumResidue (OR'd with its clean_cilium_residue attribute), like spec.gpu/spec.nodeIP, and removes it on Ready -- trigger-neutral, so robocop's existing from_cr call carries it with no controller change; a CLI-driven OCPNode carrying it is honoured too. Removal: merge patch spec.cleanCiliumResidue=null under the node lease (acquire/patch/release), in _wait_ready after the Ready write and again in _verify while the field is still set -- that second call is the crash guard. Never fatal: held lease = silent, next pass; other error = warn, node stays Ready. Re-fire impossible anyway: only an install (Pending/Provisioning/Installing) reads it, and the Rex clean is idempotent. RBAC: both Roles (in-cluster, external) already grant patch on ocpnodes, no change. IO::K8s class has spec => Opaque, no change. node add: robocop drives -> writes the field (JSON true) after checking the CRD declares it (old CRD -> refused, nothing written, 'ocp apply first'); CLI drives -> no field, attribute as before. --nowait refusal kept.
+
+2026-12-10 11:27 Also found (not in scope, for the dispatcher): (a) ocp apply --clean_cilium_residue does not write the field onto the Pending OCPNodes it creates for ocp.yaml workers when robocop drives them -- POD now says so, the way back is node rm + node add with the switch; candidate follow-up card. (b) node add --nowait still refuses the switch; with the field it could write it for robocop to honour -- maintainer call.
+
+2026-12-10 11:27 Done: CRD share/robocop/crds/ocpnode.yaml spec.cleanCiliumResidue (boolean, no default); OCP::Node reads it for the install and removes it after Ready under the node lease (also on every Ready pass while still set = crash guard; never fatal); ocp node add writes it when robocop joins (cluster Ready Deployment / external fresh Lease), refused on a CRD without it; old refusal texts gone (node add, Rexfile sentence, POD). Docs: OCP::Node / Node::Add / Apply POD, docs/robocop.md, ocp-usage commands.md. Tests: new t/422-clean-cilium-residue-field.t (9 subtests: CRD + every node-add spec key declared, node add per mode, old-CRD refusal, robocop end-to-end via Controller->_on_node_event: one install with clean, removal after Ready as lease/patch/release, no-field case, crash-guard, lease-held/patch-fail); t/406 updated for the dropped refusal and sentence. Verified with make test (Docker) on t/422, t/406, t/445 and 34 other related files: all PASS. Mutation check in the image: 9 mutations (spec not read, no clear on Ready, no clear in verify, no lease, lease conflict warns, node add never/always writes, no CRD check, old Rexfile sentence) each turn t/422 red.
+
+2026-12-10 12:02 Back from review, fixed. (1) t/482 hang -- code bug, not fixture: OCP::Node::_acquire_lease classified any error text matching /\b409\b/ as a lost lease race. My Node.pm edits moved _put_cr's update() call to line 409; t/482's FakeApi has no update(), so the die read 'Can't locate object method update ... at lib/OCP/Node.pm line 409.', was taken for a 409, reconcile stepped aside every pass and reconcile_until_ready slept out READY_TIMEOUT (900 s) past the 300 s watchdog. Fix: OCP::Node::_api_status_is($err, $code) -- error object's ->code, else the message with the trailing Perl source location stripped; used for the 409 in _acquire_lease and the 404 in _get_cr. Regression subtest in t/422 (red when the 409 check reverts to the bare regex). Fixture unchanged. Also found: the same bare /\b404\b/ / /\b409\b/ text matches remain in OCP::Node (_lease_holder_gone, teardown 404s, _converge_node_meta 409) -- same line-number fragility, left alone (not this card). (2) t/52: Apply.pm back to 699 lines by shortening my own comment/POD. make test (Docker): t/482, t/52, t/422, t/406, t/445 + 87 node/robocop/lease files = 92 files, 1043 tests, PASS.
+
+2026-12-10 12:02 Re-handoff after review: t/482 hang fixed in code (409 read off a Perl line number, OCP::Node::_api_status_is), t/52 line budget restored (Apply.pm 699). 92 related files green in make test.
+
+Committed: 5fd198d (code, tests, Changes), 9ff6343 (docs). Follow-ups k506, k507.
