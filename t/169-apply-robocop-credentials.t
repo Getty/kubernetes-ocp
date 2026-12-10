@@ -291,7 +291,9 @@ subtest 'a Secret without a token is not current' => sub {
 
     my $r = run_step(dir => $dir, api => $api);
     is secret_values($api)->{'rke2-token'}, $TOKEN, 'rewritten with the token';
-    is scalar @{ $r->{ssh} }, 1, 'which took the SSH read';
+    # The first run read the token over SSH and stored it in secrets.yaml
+    # (k503); the rewrite takes it from there.
+    is scalar @{ $r->{ssh} }, 0, 'from secrets.yaml, where the first run stored it: no SSH read';
 };
 
 subtest 'secret_approved, fresh apply: the PIN2 of the admin step is the approval' => sub {

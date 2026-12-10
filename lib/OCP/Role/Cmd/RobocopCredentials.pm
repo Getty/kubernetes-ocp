@@ -303,7 +303,9 @@ sub _cp_ssh_access {
 
 # Control-plane address + join token. The token from secrets.yaml when it is
 # there (k501): no key, no SSH, no PIN2. Otherwise read off the control plane
-# with the key _cp_ssh_access picks.
+# with the key _cp_ssh_access picks, and stored in secrets.yaml (k503) -- the
+# one place ocp apply's robocop credentials, ocp deploy-robocop and ocp
+# robocop bundle read it over SSH. None of them gets here on a dry run.
 sub _cp_join_token {
     my ($self, $config, $secrets, $admin, $host, $api) = @_;
 
@@ -312,7 +314,9 @@ sub _cp_join_token {
 
     my $key;
     ($host, $key) = $self->_cp_ssh_access($config, $admin, $host, $api);
-    return ($host, $self->_read_join_token($config, $host, $key->path));
+    my $token = $self->_read_join_token($config, $host, $key->path);
+    $self->keep_join_token($secrets, $token);
+    return ($host, $token);
 }
 
 # Read the RKE2/K3s node-join token off the control plane over SSH
@@ -415,7 +419,8 @@ B<before> the Deployment, or the pod sits in C<CreateContainerConfigError>.
 
 Per C<robocop.security_level> it writes C<server-url> (the RKE2 join URL),
 C<rke2-token> (the node-join token: C<join_token> from F<secrets.yaml>, else
-read off the control plane over SSH -- L<OCP::Role::Cmd::JoinToken>) and
+read off the control plane over SSH and stored in F<secrets.yaml> --
+L<OCP::Role::Cmd::JoinToken/keep_join_token>) and
 the robo key: C<robo-ssh-key>, the private half, for C<secret> and
 C<secret_approved>; C<robo-ssh-public-key>, the public half, for C<inject>,
 where the private key only ever reaches the pod through C<ocp inject-key>.

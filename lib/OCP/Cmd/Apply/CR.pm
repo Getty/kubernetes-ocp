@@ -1866,14 +1866,19 @@ sub cli_reconcile_workers {
     my $hinted = 0;
 
     # The join token once, reused for every worker: secrets.yaml's join_token
-    # when it holds one (k501), else read off the CP over SSH.
+    # when it holds one (k501), else read off the CP over SSH and stored in
+    # secrets.yaml (k503).
     my $join_token = '';
     my $server_url = $config->join_url($cp_ip);
     my $ssh_key    = eval { path($ssh_key_path)->slurp } // '';
 
+    my $read_over_ssh;
     eval {
-        $join_token = $self->stored_join_token($secrets)
-            // $self->read_cp_join_token($config, $cp_ip, $ssh_key_path);
+        $join_token = $self->stored_join_token($secrets);
+        unless (defined $join_token) {
+            $join_token = $self->read_cp_join_token($config, $cp_ip, $ssh_key_path);
+            $read_over_ssh = 1;
+        }
     };
     if ($@ || !$join_token) {
         # The control plane itself refused the key — same diagnosis, and the
@@ -1887,6 +1892,8 @@ sub cli_reconcile_workers {
         } } @$names;
         return @results;
     }
+    # After the check above: it reads $@, which the store's own eval resets.
+    $self->keep_join_token($secrets, $join_token) if $read_over_ssh;
 
     # The project's kubeconfig, read once for every node (k196): OCP::Node
     # hands it to a worker's agent install, which checks the agent's version

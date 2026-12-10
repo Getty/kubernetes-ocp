@@ -453,10 +453,14 @@ sub _cli_reconcile {
         $server_url = $config->join_url($cp_ip);
 
         # secrets.yaml's join_token when it holds one (k501); the control
-        # plane's node-token file otherwise. The key above is needed either
-        # way: the new machine is installed with it.
-        $join_token = $self->stored_join_token($secrets)
-            // $self->read_cp_join_token($config, $cp_ip, $ssh_key_path);
+        # plane's node-token file otherwise, stored in secrets.yaml then
+        # (k503). The key above is needed either way: the new machine is
+        # installed with it.
+        $join_token = $self->stored_join_token($secrets);
+        unless (defined $join_token) {
+            $join_token = $self->read_cp_join_token($config, $cp_ip, $ssh_key_path);
+            $self->keep_join_token($secrets, $join_token);
+        }
         die "Could not retrieve join token from control plane\n"
           . $key->migration_hint
             unless $join_token;
@@ -1408,9 +1412,12 @@ C<--provider> and lists the candidates.
 
 =head1 SSH ACCESS
 
-The CLI reconcile path — the one taken when Robocop is not running — reads
-the cluster's join token off the control plane over SSH and hands the same
-key to L<OCP::Node> for the new machine.  That key is chosen by
+The CLI reconcile path — the one taken when Robocop is not running — takes
+the cluster's join token from F<secrets.yaml>, or, when that has none, reads
+it off the control plane over SSH and stores it there (C<[ok] Stored the
+cluster join token in secrets.yaml>, no PIN asked for it).  It hands the key
+that reaches the control plane to L<OCP::Node> for the new machine, whichever
+way the token came.  That key is chosen by
 L<OCP::ClusterKey>: the PIN2-protected admin key in secure mode, on every
 provider, and the bootstrap key F<.ocp/id_ed25519> in a C<--nopassword>
 project.  So a secure-mode project prompts for PIN2 here, once.

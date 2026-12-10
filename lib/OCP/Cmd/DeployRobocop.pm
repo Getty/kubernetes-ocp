@@ -194,7 +194,8 @@ C<ocp-system> that the controller mounts, through
 L<OCP::Role::Cmd::RobocopCredentials> -- the same code C<ocp apply> uses. Per
 C<robocop.security_level> it writes three keys: C<robo-ssh-key> (the decrypted
 private robo key), C<server-url> (the RKE2 join URL) and C<rke2-token> (the
-node-join token, read off the control-plane disk over SSH). C<secret> gates the
+node-join token: C<join_token> from F<secrets.yaml>, else read off the
+control-plane disk over SSH and stored in F<secrets.yaml>). C<secret> gates the
 write behind PIN1 for the age key and whatever key reaches the control plane;
 C<secret_approved> additionally requires an explicit PIN2 admin approval, reused
 for the SSH read. C<inject> writes C<robo-ssh-public-key> (the public half)

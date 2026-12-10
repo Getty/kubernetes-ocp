@@ -385,7 +385,8 @@ cluster of another OCP release, as C<ocp apply> does
 Before it writes anything into the cluster it reads the secrets: the Hetzner
 API token for C<hetzner-default> when F<ocp.yaml> has a hetzner provider
 (none there is a refusal), the join token (C<join_token> from F<secrets.yaml>,
-else off the first control plane over SSH) and the robo private key, as the
+else off the first control plane over SSH, then stored in F<secrets.yaml> with
+an C<[ok]> line on STDERR) and the robo private key, as the
 C<robocop-credentials> Secret gets them
 (L<OCP::Role::Cmd::RobocopCredentials>; C<secret_approved> asks for its PIN2
 approval). A provider added by hand is not copied into the bundle: robocop

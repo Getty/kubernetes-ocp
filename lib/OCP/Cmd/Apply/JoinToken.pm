@@ -63,9 +63,10 @@ sub sync {
     unless (defined $key_path) {
         return if defined $stored;
         print STDERR "  [WARN] secrets.yaml has no join token, and this run holds no key for $cp\n"
-            . "         that needs no PIN2: not stored. A restore onto new machines needs it;\n"
-            . "         an ocp apply that holds the admin key (a repair asked PIN2) or\n"
-            . "         OCP_OPERATOR_KEY stores it.\n";
+            . "         that needs no PIN2: not stored. A restore onto new machines needs it.\n"
+            . "         'ocp node add', 'ocp deploy-robocop' or 'ocp robocop bundle' stores it\n"
+            . "         (they read it with the admin key anyway), as does an ocp apply that\n"
+            . "         holds the admin key (a repair asked PIN2) or OCP_OPERATOR_KEY.\n";
         return;
     }
 
@@ -166,7 +167,9 @@ F<secrets.yaml> has none (C<[ok] Stored the cluster join token in
 secrets.yaml>) or holds another one (C<[ok] The join token on police1 differs
 from the one in secrets.yaml: updated secrets.yaml>). The same token is left
 alone, without a line and without a rewrite. No key at hand: a stored token
-is left alone; a missing one is a C<[WARN]> on STDERR, not counted. A read or
+is left alone; a missing one is a C<[WARN]> on STDERR, not counted, that
+names C<ocp node add>, C<ocp deploy-robocop> and C<ocp robocop bundle> as the
+commands that store it (they read it over SSH anyway, L<OCP::Role::Cmd::JoinToken/keep_join_token>). A read or
 a write that fails is a counted C<[WARN]>. No PIN is asked.
 
 =func dry_run

@@ -100,7 +100,9 @@ package FakeApi {
 package FakeSecrets {
     # k501: no join token in secrets.yaml -- the joins read it over SSH, as before
     sub join_token        { undef }
-    sub new               { my ($c, %a) = @_; bless { token => $HZ_TOKEN, %a }, $c }
+    # k503: what the command read off the control plane is stored; records it
+    sub set_join_token    { my ($s, $t) = @_; push @{ $s->{stored} }, $t; 1 }
+    sub new               { my ($c, %a) = @_; bless { token => $HZ_TOKEN, stored => [], %a }, $c }
     sub hetzner_token     { $_[0]{token} }
     sub ensure_age_key    { 1 }
     sub sops_age_key_file { undef }
@@ -242,11 +244,14 @@ my $RBAC = [ map { "$_->{kind}/$_->{metadata}{name}" }
 
 subtest 'happy path: objects applied, Lease created, file with exactly the frozen keys' => sub {
     my $dir = project();
-    my $r = run_bundle($dir);
+    my $secrets = FakeSecrets->new;
+    my $r = run_bundle($dir, secrets => $secrets);
     is $r->{died}, '', 'no death' or diag $r->{died};
     is $r->{rv}, 0, 'exit 0';
     is $r->{out}, '', 'STDOUT empty: the bundle went to the file';
     no_secret_in($r->{err}, 'STDERR');
+    is_deeply $secrets->{stored}, [ $JOIN ], 'the join token it read is stored in secrets.yaml (k503)';
+    unlike $r->{err}, qr/\[WARN\] Join token not saved/, 'no unsaved-token warning on STDERR';
 
     is_deeply $r->{api}->calls('ensure'), [ 'Namespace/ocp-system', @$RBAC ],
         'ocp-system, then every object of rbac.yaml in order (the token Secret was absent)';

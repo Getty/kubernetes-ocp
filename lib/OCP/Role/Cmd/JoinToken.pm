@@ -50,6 +50,29 @@ sub read_cp_join_token {
     return $token;
 }
 
+# A token a command read off the control plane because secrets.yaml had none
+# is stored there (k503): ocp node add, ocp deploy-robocop, ocp robocop bundle
+# and ocp apply's joins hold the key for that read already, so a secure-mode
+# cluster gets its token stored without a PIN2 asked only for it. The write
+# needs no PIN either: secrets.yaml was just read to find no token, with the
+# age key that encrypts it again. One line when written; a write that fails
+# (an operator identity that cannot tell the project's recipient) is a [WARN]
+# on STDERR, and the command goes on -- the token it read is good. 1 when
+# written, 0 otherwise.
+sub keep_join_token {
+    my ($self, $secrets, $token) = @_;
+    return 0 unless $secrets && defined $token && length $token;
+
+    my $written = eval { $secrets->set_join_token($token) };
+    unless (defined $written) {
+        print STDERR '  [WARN] Join token not saved to secrets.yaml: '
+            . OCP::ErrorLine::cause_line($@) . "\n";
+        return 0;
+    }
+    print "  [ok] Stored the cluster join token in secrets.yaml\n" if $written;
+    return $written ? 1 : 0;
+}
+
 1;
 
 __END__
@@ -60,7 +83,8 @@ Consumed by L<OCP::Role::Cmd::RobocopCredentials> (and so by C<ocp apply>,
 C<ocp deploy-robocop> and C<ocp robocop bundle>) and by C<ocp node add>. Every
 command that hands a machine the cluster's join token takes it from
 F<secrets.yaml> (L<OCP::Secrets/join_token>) when it is there, and reads it
-off the control plane over SSH only when it is not.
+off the control plane over SSH only when it is not -- and then stores it
+there (L</keep_join_token>, k503).
 
 The token is the content of the distribution's F<server/node-token> file
 (C<$OCP::Node::RKE2_TOKEN_PATH>, C<$OCP::Node::K3S_TOKEN_PATH>), the form
@@ -88,5 +112,16 @@ The token read off the control plane at C<$host> as C<root>, with the key at
 C<$key_path>, trailing whitespace trimmed; C<''> when the file is empty or not
 there. A connection that fails dies with L<OCP::SSH>'s error. From then on
 the value is masked in what OCP prints (L<OCP::ErrorLine/add_secret>).
+
+=method keep_join_token
+
+    $self->keep_join_token($secrets, $token);
+
+Stores C<$token>, just read with L</read_cp_join_token> because F<secrets.yaml>
+had none, with L<OCP::Secrets/set_join_token>, and prints C<[ok] Stored the
+cluster join token in secrets.yaml> (on the selected handle: C<ocp robocop
+bundle> selects STDERR). A token already stored is not rewritten. Asks no
+PIN. A write that fails is a C<[WARN]> on STDERR and returns 0; the caller
+goes on with the token. Returns 1 when written.
 
 =cut

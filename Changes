@@ -8,7 +8,10 @@ Revision history for OCP
       no longer carries, one line each, with a key the run already holds
       (no extra PIN). The joins (`ocp apply`, `ocp node add`, the robocop
       credentials, `ocp robocop bundle`) read it from there and fall back
-      to the control plane over SSH. The token is never printed.
+      to the control plane over SSH; a token one of them (`ocp node add`,
+      `ocp deploy-robocop`, `ocp robocop bundle`, `ocp apply`) had to read
+      that way is stored in secrets.yaml, no extra PIN, and the `ocp apply`
+      warning about a missing token names them. The token is never printed.
     - Security: the kubeconfig OCP saves and hands out keeps the cluster CA
       and verifies the API server; it no longer sets
       insecure-skip-tls-verify. The next `ocp apply` puts the CA into an
