@@ -154,8 +154,16 @@ sub add_key {
     my $type    = $params{type}    or croak "type required";
     my $private = $params{private} or croak "private key required";
     my $public  = $params{public};
-    my $pin2    = $params{pin2};      # Optional! (automation keys don't need PIN2)
-    my $purpose = $params{purpose} // 'general';  # automation, admin, general
+    my $pin2    = $params{pin2};
+    my $purpose = $params{purpose};
+
+    # The private half is layered by purpose, as decrypt_key and update_key
+    # read and rewrite it (k504): automation age only, admin age + PIN2. Any
+    # other purpose would be stored one way and opened another, so it is
+    # refused before anything is read or written.
+    croak __PACKAGE__.'->add_key: purpose must be admin or automation, not '
+        .(defined $purpose ? "'".$purpose."'" : 'none')
+        unless defined $purpose && ($purpose eq 'admin' || $purpose eq 'automation');
 
     # An admin key without a PIN2 would sit under the age layer alone while
     # its purpose says admin (k412) -- refused before anything is read or
@@ -175,17 +183,12 @@ sub add_key {
         croak "Key '$name' already exists. Use update_key or choose different name.";
     }
 
-    # Encrypt private key. A PIN2 is set when it is defined and not empty --
-    # never "when it is true": "0" is a PIN2, and reading it as none stored
-    # the admin key age-only (k390).
-    my $encrypted_private;
-    if (defined $pin2 && length $pin2) {
-        # Double encrypt (age + password) for admin keys
-        $encrypted_private = $self->_double_encrypt($private, $pin2);
-    } else {
-        # Single encrypt (age only) for automation keys
-        $encrypted_private = $self->_single_encrypt($private);
-    }
+    # Encrypt private key by purpose, never by whether a pin2 came along: an
+    # automation key given one would carry a PIN2 layer decrypt_key never
+    # peels (k504), so its pin2 is ignored, as update_key ignores it (k411).
+    my $encrypted_private = $purpose eq 'automation'
+        ? $self->_single_encrypt($private)
+        : $self->_double_encrypt($private, $pin2);
 
     # Add key
     push @{$data->{keys}}, {
@@ -206,13 +209,16 @@ sub add_key {
 
 =method add_key(%params)
 
-Adds a key. Required params: name, type, private. Optional: public,
-C<purpose> (C<automation>, C<admin> or C<general>, the default) and
-C<pin2>. With a C<pin2> that is defined and not empty (C<"0"> is one) the
-private half is double encrypted (PIN2 + age); without one it gets the age
-layer only, as an automation key does. An C<admin> key needs a C<pin2>:
-without one it croaks C<admin key needs a PIN2> and writes nothing, so no
-admin key is ever stored age-only. Croaks when the name is taken.
+Adds a key. Required params: name, type, private and C<purpose>, which is
+C<admin> or C<automation>. Optional: public and C<pin2>. The private half is
+layered by purpose, as L</decrypt_key> and L</update_key> read it: an
+C<automation> key gets the age layer only (a C<pin2> is ignored), an
+C<admin> key age + PIN2. An C<admin> key needs a C<pin2> that is defined and
+not empty (C<"0"> is one): without one it croaks C<admin key needs a PIN2>
+and writes nothing, so no admin key is ever stored age-only. Any other
+purpose, or none, croaks C<OCP::Keys-E<gt>add_key: purpose must be admin or
+automation> and writes nothing; an operator key, which has no private half
+here, goes in through L</add_public_key>. Croaks when the name is taken.
 
 =cut
 
@@ -999,6 +1005,7 @@ __END__
     $keys->add_key(
         name    => 'cluster-ssh-2024',
         type    => 'ssh_ed25519',
+        purpose => 'admin',
         private => $private_key_content,
         public  => $public_key_content,
         pin2    => 'secret-pin2',

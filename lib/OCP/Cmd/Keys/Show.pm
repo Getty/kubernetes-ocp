@@ -15,7 +15,7 @@ with 'OCP::Role::Cmd';
 option purpose => (
     is      => 'ro',
     format  => 's',
-    doc     => 'Which key to print: admin (default), automation, general',
+    doc     => 'Which key to print: admin (default), automation, operator',
 );
 
 option name => (
@@ -176,10 +176,13 @@ deployed and no cluster running.
 
 =head1 OPTIONS
 
-=head2 --purpose <admin|automation|general>
+=head2 --purpose <admin|automation|operator>
 
 Which key to print. Defaults to C<admin>, the key that reaches control planes
-and backs C<ocp ssh>.
+and backs C<ocp ssh>. C<automation> is the key robocop uses; C<operator> is a
+key added with C<ocp keys operator add>. There is no C<general> purpose: no key
+is created with it, so it matches nothing and is refused like any other
+unknown purpose.
 
 =head2 --name <name>
 
