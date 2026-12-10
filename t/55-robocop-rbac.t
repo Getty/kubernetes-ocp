@@ -251,11 +251,22 @@ subtest 'external robocop RBAC: exactly the listed verbs, no cluster-wide secret
         'ClusterRole: /pods'                         => [ sort qw(get list) ],
         'ClusterRole: /pods/eviction'                => [ 'create' ],
         'Role: /secrets'                             => [ 'get' ],
-        'Role: coordination.k8s.io/leases'           => [ 'create' ],
         'Role: coordination.k8s.io/leases@robocop-external' => [ sort qw(get update) ],
     );
     is_deeply \%got, \%want, 'external robocop gets exactly the listed grants'
         or diag explain \%got;
+
+    # No create on leases, in any rule, named or not: RBAC cannot narrow
+    # create to a name, so the token could make any Lease in ocp-system (the
+    # ocp-run lock, k481). `ocp robocop bundle` creates robocop-external with
+    # the admin kubeconfig.
+    my @lease_create = grep {
+        m{^(?:Cluster)?Role: coordination\.k8s\.io/leases(?:@|$)}
+            && grep { $_ eq 'create' || $_ eq '*' } @{ $got{$_} }
+    } keys %got;
+    is_deeply \@lease_create, [], 'no create on leases (bundle creates the liveness Lease)';
+    my @unnamed_leases = grep { m{^(?:Cluster)?Role: coordination\.k8s\.io/leases$} } keys %got;
+    is_deeply \@unnamed_leases, [], 'every leases grant is held to resourceNames';
 
     # The point of the namespaced Role: no Secret outside ocp-system, and no
     # list/watch inside it (the in-cluster ClusterRole's cluster-wide

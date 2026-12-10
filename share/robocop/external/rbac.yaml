@@ -12,7 +12,8 @@
 #     Secret of a provider added by hand (OCP::Provider::from_cr);
 #   * OCPNodeProviders read only: robocop never writes one;
 #   * a liveness Lease of its own, ocp-system/robocop-external, which tells the
-#     CLI and OCP::Node's lease check that the external robocop is alive.
+#     CLI and OCP::Node's lease check that the external robocop is alive. It
+#     may renew that Lease, never create one (see the Role below).
 # t/55-robocop-rbac.t holds this file to exactly these verbs.
 ---
 apiVersion: v1
@@ -124,16 +125,10 @@ rules:
   verbs:
   - get
 
-# The liveness Lease. RBAC cannot narrow create to a name (the name is not
-# known when a create is authorized), so create has its own rule; get and
-# update are held to robocop-external.
-- apiGroups:
-  - coordination.k8s.io
-  resources:
-  - leases
-  verbs:
-  - create
-
+# The liveness Lease, and only it: get and update, held to robocop-external.
+# No create: RBAC cannot narrow create to a name, so a create grant would let
+# this token make any Lease in ocp-system -- the ocp-run lock (k481) among
+# them. `ocp robocop bundle` creates the Lease with the admin kubeconfig.
 - apiGroups:
   - coordination.k8s.io
   resources:
