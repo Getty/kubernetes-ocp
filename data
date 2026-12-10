@@ -1,0 +1,44 @@
+---
+class: standard
+created: 2026-12-09T17:05:13Z
+depends_on:
+- 483
+- 484
+- 479
+- 480
+id: 485
+priority: high
+status: todo
+tags:
+- apply
+- infra
+- state
+title: ocp update upgrades RKE2/K3s itself, node by node
+updated: 2026-12-10T06:32:21Z
+---
+
+ocp update upgrades RKE2/K3s itself, node by node.
+
+DECISION (product grilling 2026-12-09; ADR 0034): ocp update also moves the distribution, one node at a time, control planes first, then workers. No rollback: a snapshot (k483) is taken before the first node, ocp restore (k484) is the way back.
+WHY: today the distribution gap is only reported as manual work (lib/OCP/Drift.pm, lib/OCP/Cmd/Update.pm).
+
+VERIFIED FACTS (infra lane 2026-12-09)
+- Servers first, one at a time, then agents. No skipping minors -> stations like @CILIUM_STATIONS.
+- The RKE2 install script only installs, the service must be restarted; K3s restarts itself. Drain is not required by either.
+- share/Rexfile sets hold_running => 1 in both install tasks, so a re-run at a newer pin changes nothing. Without the hold Rex::Rancher is already an idempotent upgrade (skew check, install, verify, restart); the agent preflight refuses a kubelet newer than the control plane.
+- Hazards: lifting hold_running globally would upgrade on every apply -- scope it to ocp update. The full install task also runs prepare_node, GPU and residue steps. No drain/cordon in rex-rancher. A single control plane means API downtime; rollback needs a snapshot from the OLD minor.
+- Cilium and gateway_api move first, to a release that lists the target Kubernetes minor.
+- Stale link in lib/OCP/Cmd/Update.pm (docs.rke2.io/upgrade/basic_upgrade -> upgrades/manual).
+
+RULES FROM THIS SESSION
+- Takes the cluster lock (k481, already held by ocp update).
+- The release stamp in the cluster object (k480/k487) moves only at the end.
+- An external robocop (k482) refuses the newer cluster afterwards: ocp update says on STDERR that it must be restarted with the new image and a fresh bundle.
+
+PLAN
+1. Stations for RKE2/K3s minors in OCP::Versions.
+2. Per node: cordon/drain policy (decide and record; never drain a single-control-plane cluster dead), reinstall at the pin with the hold lifted for this run only, wait Ready, next.
+3. Stop on the first failure with the cluster in a described, re-runnable state.
+
+DEPENDS ON: k483 (snapshot before the first node).
+DONE WHEN: lab scenario upgrades a 3+3 cluster one minor under load; a stop midway leaves it healthy and re-runnable; t/ covers order, stop-on-failure and the stamp.
