@@ -596,6 +596,7 @@ subtest 'ocp apply on the cluster that exists: a Failed node is not installed ag
     local *OCP::Cmd::Apply::rex_prober                    = sub { undef };
     local *OCP::Cmd::Apply::host_probe_warning            = sub { '' };
     local *OCP::Cmd::Apply::Drift::gpu_dry_run            = sub { () };
+    local *OCP::Cmd::Apply::JoinToken::sync               = sub { () };   # k501, t/501
     local *OCP::Cmd::Apply::_setup_registry               = sub { 'unchanged' };
     local *OCP::Cmd::Apply::_configure_registry_dns       = sub { 0 };
     local *OCP::Cmd::Apply::_setup_nfd                    = sub { 'unchanged' };

@@ -282,6 +282,8 @@ subtest 'ocp node add probes the new host instead of skipping' => sub {
 };
 
 package FakeSecrets {
+    # k501: no join token in secrets.yaml -- the joins read it over SSH, as before
+    sub join_token        { undef }
     sub ensure_age_key    { 1 }
     sub unlock_age_key    { 1 }
     sub sops_age_key_file { undef }

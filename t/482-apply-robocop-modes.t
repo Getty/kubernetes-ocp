@@ -82,7 +82,8 @@ package FakeApi {
     sub calls { my ($s, $what) = @_; [ map { $_->[1] } grep { $_->[0] eq $what } @{ $s->{calls} } ] }
 }
 
-package FakeSecrets { sub new { bless {}, shift } sub hetzner_token { $TOKEN } sub read_kubeconfig { "apiVersion: v1\n" } }
+package FakeSecrets { sub new { bless {}, shift } sub hetzner_token { $TOKEN } sub read_kubeconfig { "apiVersion: v1\n" }
+    sub join_token { undef } }    # k501: none stored, the joins read it over SSH
 
 package FakeOcp { sub new { bless {}, shift } sub verbose { 0 } }
 

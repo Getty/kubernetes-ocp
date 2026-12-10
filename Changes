@@ -1,6 +1,14 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - secrets.yaml holds the cluster's RKE2/K3s join token (join_token), so
+      the project files alone can join a control plane after the first one
+      is lost. `ocp apply` stores it at bootstrap, and on an existing
+      cluster stores a missing one or replaces one the first control plane
+      no longer carries, one line each, with a key the run already holds
+      (no extra PIN). The joins (`ocp apply`, `ocp node add`, the robocop
+      credentials, `ocp robocop bundle`) read it from there and fall back
+      to the control plane over SSH. The token is never printed.
     - Security: the kubeconfig OCP saves and hands out keeps the cluster CA
       and verifies the API server; it no longer sets
       insecure-skip-tls-verify. The next `ocp apply` puts the CA into an

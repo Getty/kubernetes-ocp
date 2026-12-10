@@ -26,6 +26,8 @@ use OCP::SSH;
 with 'OCP::Role::Cmd';
 # It writes the OCPNode and, for a control plane, the cluster object (k494).
 with 'OCP::Role::Cmd::ClusterLock';
+# The join token: secrets.yaml first, the control plane over SSH as fallback (k501).
+with 'OCP::Role::Cmd::JoinToken';
 
 option name => (
     is     => 'rw',
@@ -450,20 +452,11 @@ sub _cli_reconcile {
 
         $server_url = $config->join_url($cp_ip);
 
-        my $dist = $config->distribution || 'rke2';
-        my $token_path = $dist eq 'k3s'
-            ? $OCP::Node::K3S_TOKEN_PATH
-            : $OCP::Node::RKE2_TOKEN_PATH;
-
-        require OCP::SSH;
-        my $cp_ssh = OCP::SSH->new(
-            host     => $cp_ip,
-            key_file => $ssh_key_path,
-            user     => 'root',
-        );
-        my $result = $cp_ssh->run("cat $token_path");
-        $join_token = $result->{stdout};
-        chomp $join_token if $join_token;
+        # secrets.yaml's join_token when it holds one (k501); the control
+        # plane's node-token file otherwise. The key above is needed either
+        # way: the new machine is installed with it.
+        $join_token = $self->stored_join_token($secrets)
+            // $self->read_cp_join_token($config, $cp_ip, $ssh_key_path);
         die "Could not retrieve join token from control plane\n"
           . $key->migration_hint
             unless $join_token;

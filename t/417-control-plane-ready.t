@@ -150,6 +150,8 @@ sub bootstrap {
     local *OCP::Provider::for_spec       = sub { T::Prov->new };
     local *OCP::Cmd::Apply::_k8s_api     = sub { $api };
     local *OCP::Secrets::save_kubeconfig = sub { 1 };
+    # k501: the join token's store is t/501's; nothing of it here
+    local *OCP::Cmd::Apply::JoinToken::store_at_bootstrap = sub { 1 };
     local *OCP::SSH::new                 = sub { bless {}, 'OCP::SSH' };
     local *OCP::SSH::wait_for_ssh        = sub { 1 };
     local *OCP::SSH::run                 = sub { { stdout => '' } };

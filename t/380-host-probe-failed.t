@@ -264,6 +264,9 @@ my %STUB_RETURN = (
     # The control planes' Ready wait (k417, t/417): FakeApi lists no Node,
     # and this file is about the host probes.
     *OCP::Cmd::Apply::CR::check_control_plane_ready = sub { () };
+    # The join token in secrets.yaml (k501, t/501): this file is about the
+    # host probes.
+    *OCP::Cmd::Apply::JoinToken::sync = sub { () };
 }
 
 # One `ocp apply` reconcile in $dir, a dry run or a real one. The real run

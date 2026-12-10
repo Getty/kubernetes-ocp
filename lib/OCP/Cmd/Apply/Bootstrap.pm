@@ -14,6 +14,7 @@ use OCP::Rex;
 use OCP::Secrets;
 use OCP::SSH;
 use OCP::Versions;
+use OCP::Cmd::Apply::JoinToken ();
 use OCP::Cmd::Apply::K8s ();
 
 =head1 SYNOPSIS
@@ -767,6 +768,15 @@ sub bootstrap_control_plane {
 
     print "  [ok] Kubeconfig saved (encrypted to kubeconfig.yaml)\n";
     print "       Install it with: ocp kubeconfig -e\n";
+
+    # The join token into secrets.yaml (k501), read on police1 with the key
+    # the install used: the joins below read it from there, and a restore
+    # onto new machines needs it once police1 is gone.
+    OCP::Cmd::Apply::JoinToken::store_at_bootstrap($self, $config, $secrets,
+        name     => $cp_name,
+        host     => $cp_host,
+        key_path => $ssh_key_path,
+    );
 
     # Initialize K8s API for all subsequent component deployments
     my $api = $self->_k8s_api($result->{kubeconfig});

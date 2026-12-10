@@ -182,6 +182,8 @@ my $KC = "apiVersion: v1\nclusters:\n- cluster:\n    server: https://1.2.3.4:644
 
 {
     package FakeSecrets;
+    # k501: no join token in secrets.yaml -- the joins read it over SSH, as before
+    sub join_token      { undef }
     sub new             { my ($c, $kc) = @_; bless { kc => $kc }, $c }
     sub read_kubeconfig { $_[0]{kc} }
 }

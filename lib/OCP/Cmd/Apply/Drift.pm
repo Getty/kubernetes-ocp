@@ -8,6 +8,7 @@ use OCP::Cmd::Apply::AMDGPU ();
 use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Deploy;
+use OCP::Cmd::Apply::JoinToken ();
 use OCP::Cmd::Apply::K8s ();
 use OCP::Cmd::Apply::KubeconfigCA ();
 use OCP::Cmd::Apply::Network;
@@ -576,6 +577,14 @@ sub reconcile_components {
     print "  [..] Checking the control-plane record...\n";
     OCP::Cmd::Apply::CR::record_control_planes($self, $self->_k8s_api, $config, $cp_ip);
 
+    # The join token in secrets.yaml (k501): stored when it is missing,
+    # updated when police1's differs, with a key this run holds without a
+    # prompt -- a repair above may have asked PIN2 for the admin key. Before
+    # robocop and the workers, which read it from there. A control-plane
+    # matter: not with --only workers, as the readiness check above.
+    OCP::Cmd::Apply::JoinToken::sync($self, $config, $secrets, name => $cp_name, host => $cp_ip)
+        unless ($self->only // '') eq 'workers';
+
     # robocop (k173). `robocop.enabled` means robocop runs, so every reconcile
     # makes sure of it -- whether or not a worker is missing, whether or not
     # ocp.yaml lists one. That is what repairs a cluster left with the
@@ -894,6 +903,12 @@ sub dry_run_report {
     my %named = map { ($_->{label} // '') => 1 } @$drift;
     my @amd   = grep { !$named{ $_->{label} } } OCP::Cmd::Apply::AMDGPU::dry_run($self, $config);
 
+    # The join token a real run would store in secrets.yaml (k501): read
+    # there, not on police1.
+    my $join_token = ($self->only // '') eq 'workers' ? 0
+        : OCP::Cmd::Apply::JoinToken::dry_run($self, $config, $secrets,
+            name => $self->_cp_identity($config)->{name});
+
     # One failed read is one thing that could not be checked (k413): the
     # entries of a step check that failed name it as their step -- the GPU
     # Operator probe, its CRD probe and gpu_dry_run all ask whether the GPU
@@ -904,7 +919,7 @@ sub dry_run_report {
     my $report_only = scalar grep { $is_report_only->($_) } @$drift;
     my $unknown     = scalar grep { !defined $_->{step} || !$step_seen{ $_->{step} }++ } @errors;
     my $actions     = scalar(@$drift) + scalar(@gpu) + scalar(@robocop) + scalar(@amd)
-        - $report_only - scalar(@errors) + scalar(@missing) + scalar(@relabel);
+        - $report_only - scalar(@errors) + scalar(@missing) + scalar(@relabel) + $join_token;
 
     print "\n";
     print "  $actions difference(s) a real run would act on.\n";

@@ -93,6 +93,8 @@ sub provider {
 }
 {
     package FakeSecrets;
+    # k501: no join token in secrets.yaml -- the joins read it over SSH, as before
+    sub join_token      { undef }
     sub new             { bless {}, shift }
     sub read_kubeconfig { undef }
 }

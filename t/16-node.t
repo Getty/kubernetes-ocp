@@ -2114,11 +2114,18 @@ subtest 'the join-token path is one constant, not one per caller' => sub {
     is $OCP::Node::RKE2_TOKEN_PATH, '/var/lib/rancher/rke2/server/node-token',
         'and the rke2 path is the one on disk inside the server';
 
-    # Both call sites reference the constants, neither spells the literal.
-    # The literal is what was duplicated; the constant reference is what the
-    # fix replaced it with, and the two files have to stay aligned for the
-    # duplication not to come back.
+    # Neither former call site spells the literal. Since k501 both reach the
+    # path through OCP::Role::Cmd::JoinToken (the joins read secrets.yaml
+    # first), the one reader left, which references the constants.
     for my $file (qw(lib/OCP/Cmd/Node/Add.pm lib/OCP/Cmd/Apply/CR.pm)) {
+        my $src = Path::Tiny::path(__FILE__)->parent->parent->child($file)->slurp_utf8;
+        unlike $src, qr{/var/lib/rancher/k3s/server/node-token},
+            "$file does not name the k3s token path as a literal";
+        unlike $src, qr{/var/lib/rancher/rke2/server/node-token},
+            "$file does not name the rke2 token path as a literal";
+        like $src, qr{read_cp_join_token}, "$file reads the token through OCP::Role::Cmd::JoinToken";
+    }
+    for my $file (qw(lib/OCP/Role/Cmd/JoinToken.pm)) {
         my $src = Path::Tiny::path(__FILE__)->parent->parent->child($file)->slurp_utf8;
         unlike $src, qr{/var/lib/rancher/k3s/server/node-token},
             "$file does not name the k3s token path as a literal";

@@ -645,6 +645,9 @@ YAML
     {
         open my $efh, '>', \$err or die $!;
         local *STDERR = $efh;
+        # The join token in secrets.yaml (k501) is t/501's.
+        no warnings 'redefine';
+        local *OCP::Cmd::Apply::JoinToken::sync = sub { () };
         ($out, $result) = capture_stdout { $apply->_reconcile_components($config) };
     }
 

@@ -7,11 +7,12 @@ use MIME::Base64 ();
 
 use OCP::Cmd::Apply::K8s ();   # read_or_absent: only a 404 is no Secret
 use OCP::Keys;
-use OCP::Node ();      # for the join-token file paths ($RKE2_TOKEN_PATH etc.)
 use OCP::Secrets;
-use OCP::SSH;
 
 requires qw( cluster_ssh_key cluster_ssh_key_if_known require_admin_approval );
+
+# The join token: secrets.yaml first, the control plane over SSH as fallback (k501).
+with 'OCP::Role::Cmd::JoinToken';
 
 # The K8s Secret the robocop Deployment mounts (share/robocop/deployment.yaml,
 # k129). `ocp deploy-robocop` and `ocp apply` both write it through this role,
@@ -24,13 +25,14 @@ my $ROBOCOP_NAMESPACE  = 'ocp-system';
 #
 # "Already says" is checked on what can be had without leaving the process:
 # the exact key set of the level, the robo key (age layer only -- the PIN1 of
-# this apply unlocked it already), the join URL, and a non-empty rke2-token.
-# The token itself is NOT compared: knowing it means an SSH read of the control
-# plane, which in secure mode costs the admin key, i.e. a PIN2 prompt -- the
-# one cost this check exists to avoid on every reconcile. The node-token file
-# does not change over a cluster's life (the Rexfile reuses it, k84), so a
-# token that is there is taken as the right one; `ocp deploy-robocop` rewrites
-# it unconditionally when it has to be refreshed.
+# this apply unlocked it already), the join URL, and a non-empty rke2-token --
+# the one in secrets.yaml, when it holds one (k501). Without it the token is
+# NOT compared: knowing it means an SSH read of the control plane, which in
+# secure mode costs the admin key, i.e. a PIN2 prompt -- the one cost this
+# check exists to avoid on every reconcile. The node-token file does not
+# change over a cluster's life (the Rexfile reuses it, k84), so a token that
+# is there is taken as the right one; `ocp deploy-robocop` rewrites it
+# unconditionally when it has to be refreshed.
 #
 # Returns 'current', 'written' or 'kept'. Dies, writing nothing, when the
 # Secret cannot be read -- anything but a 404, see _robocop_credentials_state
@@ -98,14 +100,15 @@ sub _robo_key_unreadable {
 #   robo-ssh-key   the decrypted PRIVATE robo (automation) key
 #                  (inject: robo-ssh-public-key, its public half, instead)
 #   server-url     the RKE2 join URL
-#   rke2-token     the node-join token, read off the control-plane disk over SSH
+#   rke2-token     the node-join token: secrets.yaml's join_token, else read off
+#                  the control-plane disk over SSH (k501)
 #
-# The token lives ONLY as a file on the control plane (no K8s Secret holds it --
-# verified for k129), so it has to be read over SSH. Reaching the control
-# plane needs the key its machines trust: the admin key (PIN2) in secure mode,
-# the bootstrap key in --nopassword dev mode. secret_approved's PIN2 approval
-# unlocks that admin key and reuses it for the SSH read, so a single PIN2
-# covers everything.
+# secrets.yaml holds the token since k501 (ocp apply stores it). Only a
+# project without it has the token read over SSH, from the file on the control
+# plane. Reaching the control plane needs the key its machines trust: the
+# admin key (PIN2) in secure mode, the bootstrap key in --nopassword dev mode.
+# secret_approved's PIN2 approval unlocks that admin key and reuses it for the
+# SSH read, so a single PIN2 covers everything.
 #
 # %opt: host -- the control plane to read the token from and to name in the
 # join URL. `ocp apply` has it in hand; without it, the cluster status is asked.
@@ -124,8 +127,7 @@ sub _apply_credentials_secret {
         ? $self->_robocop_admin_approval($config)
         : undef;
 
-    my ($host, $key) = $self->_cp_ssh_access($config, $admin, $opt{host}, $api);
-    my $token = $self->_read_join_token($config, $host, $key->path);
+    my ($host, $token) = $self->_cp_join_token($config, $secrets, $admin, $opt{host}, $api);
 
     my $creds = $self->_robocop_credentials($config, $host, $token, $level);
 
@@ -238,6 +240,8 @@ sub _robocop_credentials_state {
     my @have = sort grep { $_ ne 'rke2-token' } keys %$data;
     return 'outdated' unless join("\0", @have) eq join("\0", sort keys %want);
     return 'outdated' unless length($data->{'rke2-token'} // '');
+    my $stored = $self->stored_join_token($secrets);
+    return 'outdated' if defined $stored && $data->{'rke2-token'} ne $stored;
     for my $k (keys %want) {
         return 'outdated' unless ($data->{$k} // '') eq $want{$k};
     }
@@ -297,27 +301,30 @@ sub _cp_ssh_access {
     return ($host, $key);
 }
 
-# Read the RKE2/K3s node-join token off the control plane over SSH, mirroring
-# OCP::Cmd::Apply::CR. The token is a file on disk whose path differs by
-# distribution; robocop later hands it to the agents it joins.
+# Control-plane address + join token. The token from secrets.yaml when it is
+# there (k501): no key, no SSH, no PIN2. Otherwise read off the control plane
+# with the key _cp_ssh_access picks.
+sub _cp_join_token {
+    my ($self, $config, $secrets, $admin, $host, $api) = @_;
+
+    my $stored = $self->stored_join_token($secrets);
+    return ($self->_cp_host($config, $host, $api), $stored) if defined $stored;
+
+    my $key;
+    ($host, $key) = $self->_cp_ssh_access($config, $admin, $host, $api);
+    return ($host, $self->_read_join_token($config, $host, $key->path));
+}
+
+# Read the RKE2/K3s node-join token off the control plane over SSH
+# (OCP::Role::Cmd::JoinToken). The token is a file on disk whose path differs
+# by distribution; robocop later hands it to the agents it joins.
 sub _read_join_token {
     my ($self, $config, $host, $key_path) = @_;
 
-    my $token_path = ($config->distribution || 'rke2') eq 'k3s'
-        ? $OCP::Node::K3S_TOKEN_PATH
-        : $OCP::Node::RKE2_TOKEN_PATH;
-
-    my $token = '';
-    eval {
-        my $ssh = OCP::SSH->new(host => $host, key_file => $key_path, user => 'root');
-        my $res = $ssh->run("cat $token_path");
-        $token = $res->{stdout} // '';
-        chomp $token;
-        1;
-    };
+    my $token = eval { $self->read_cp_join_token($config, $host, $key_path) };
     my $ssh_err = $@;
 
-    return $token if length $token;
+    return $token if defined $token && length $token;
 
     # The control plane refused the key or the file was empty. A refused admin
     # key on a cluster set up before ADR 0027 is the likely cause, so append the
@@ -407,7 +414,8 @@ every path of C<ocp apply> that rolls robocop out. It must be in place
 B<before> the Deployment, or the pod sits in C<CreateContainerConfigError>.
 
 Per C<robocop.security_level> it writes C<server-url> (the RKE2 join URL),
-C<rke2-token> (the node-join token, read off the control plane over SSH) and
+C<rke2-token> (the node-join token: C<join_token> from F<secrets.yaml>, else
+read off the control plane over SSH -- L<OCP::Role::Cmd::JoinToken>) and
 the robo key: C<robo-ssh-key>, the private half, for C<secret> and
 C<secret_approved>; C<robo-ssh-public-key>, the public half, for C<inject>,
 where the private key only ever reaches the pod through C<ocp inject-key>.
@@ -420,15 +428,16 @@ L<OCP::Role::Cmd> prompts, and the admin key it yields is reused for the SSH
 read of the token.
 
 C<_ensure_robocop_credentials> skips the write when the Secret already carries
-the level's key set, the current robo key and join URL, and a non-empty token.
+the level's key set, the current robo key and join URL, and a non-empty token
+-- the one in F<secrets.yaml>, when it holds one.
 Only a 404 makes the Secret missing: a read that fails otherwise dies with its
 cause, before anything is written, prompted for or read over SSH.
 A run whose age identity cannot read the robo private key (C<SOPS_AGE_KEY_FILE>
 of an operator) leaves an existing Secret of the C<secret> levels as it
 is, with a C<[WARN]> on STDERR, and fails on a missing one: writing it is the
 project key's holder's job. C<inject> needs the public half only.
-The token's value is not compared: that would need the SSH read, and with it
-the admin key and a PIN2 prompt on every reconcile. C<ocp deploy-robocop>
+Without a token in F<secrets.yaml> its value is not compared: that would need
+the SSH read, and with it the admin key and a PIN2 prompt on every reconcile. C<ocp deploy-robocop>
 always writes.
 
 The dry run's check reads the robo key with the project key the run holds in

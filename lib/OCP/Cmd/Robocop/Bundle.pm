@@ -56,10 +56,10 @@ our $DEFAULT_FILE    = 'robocop-bundle.json';
 has _token_tries => (is => 'ro', default => 30);
 
 # What the bundle reads of ocp.yaml (k400): where and how robocop runs and
-# which image, the first control plane (the join token and URL are read
-# there, over SSH with the key cluster_ssh_key picks), the distribution (the
-# token file's path), the cluster's name and every provider (which token
-# goes in).
+# which image, the first control plane (the join URL names it; the join
+# token is read there, over SSH with the key cluster_ssh_key picks, when
+# secrets.yaml holds none -- k501), the distribution (the token file's path),
+# the cluster's name and every provider (which token goes in).
 sub spec_paths {
     my ($self) = @_;
     return (
@@ -130,9 +130,9 @@ sub _bundle {
     my $providers = $self->_provider_tokens($config, $secrets);
     $secrets->ensure_age_key;
     my $admin = $level eq 'secret_approved' ? $self->_robocop_admin_approval($config) : undef;
-    my ($host, $key) = $self->_cp_ssh_access($config, $admin, undef, $api);
-    my $creds = $self->_robocop_credentials($config, $host,
-        $self->_read_join_token($config, $host, $key->path), $level);
+    # The join token from secrets.yaml, else off the control plane (k501).
+    my ($host, $token) = $self->_cp_join_token($config, $secrets, $admin, undef, $api);
+    my $creds = $self->_robocop_credentials($config, $host, $token, $level);
 
     $self->_apply_rbac($api);
     $self->_ensure_liveness_lease($api);
@@ -384,8 +384,9 @@ cluster of another OCP release, as C<ocp apply> does
 
 Before it writes anything into the cluster it reads the secrets: the Hetzner
 API token for C<hetzner-default> when F<ocp.yaml> has a hetzner provider
-(none there is a refusal), the join token off the first control plane over
-SSH and the robo private key, as the C<robocop-credentials> Secret gets them
+(none there is a refusal), the join token (C<join_token> from F<secrets.yaml>,
+else off the first control plane over SSH) and the robo private key, as the
+C<robocop-credentials> Secret gets them
 (L<OCP::Role::Cmd::RobocopCredentials>; C<secret_approved> asks for its PIN2
 approval). A provider added by hand is not copied into the bundle: robocop
 reads its token Secret in C<ocp-system>.

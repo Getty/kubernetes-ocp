@@ -20,7 +20,6 @@ use OCP::Node;
 use OCP::NodeMeta;
 use OCP::Provider;
 use OCP::Robocop::Manifest;
-use OCP::SSH;
 use OCP::Versions ();
 
 =head1 SYNOPSIS
@@ -1866,23 +1865,15 @@ sub cli_reconcile_workers {
     # machines are five failures, not five essays.
     my $hinted = 0;
 
-    # Retrieve join token from the CP once, reused for every worker.
+    # The join token once, reused for every worker: secrets.yaml's join_token
+    # when it holds one (k501), else read off the CP over SSH.
     my $join_token = '';
     my $server_url = $config->join_url($cp_ip);
     my $ssh_key    = eval { path($ssh_key_path)->slurp } // '';
 
     eval {
-        my $cp_ssh = OCP::SSH->new(
-            host     => $cp_ip,
-            key_file => $ssh_key_path,
-            user     => 'root',
-        );
-        my $token_path = $distribution eq 'k3s'
-            ? $OCP::Node::K3S_TOKEN_PATH
-            : $OCP::Node::RKE2_TOKEN_PATH;
-        my $res = $cp_ssh->run("cat $token_path");
-        $join_token = $res->{stdout} // '';
-        chomp $join_token;
+        $join_token = $self->stored_join_token($secrets)
+            // $self->read_cp_join_token($config, $cp_ip, $ssh_key_path);
     };
     if ($@ || !$join_token) {
         # The control plane itself refused the key — same diagnosis, and the

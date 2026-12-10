@@ -98,6 +98,8 @@ package FakeApi {
 }
 
 package FakeSecrets {
+    # k501: no join token in secrets.yaml -- the joins read it over SSH, as before
+    sub join_token        { undef }
     sub new               { my ($c, %a) = @_; bless { token => $HZ_TOKEN, %a }, $c }
     sub hetzner_token     { $_[0]{token} }
     sub ensure_age_key    { 1 }
