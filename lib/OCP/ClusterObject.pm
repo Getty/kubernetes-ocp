@@ -118,12 +118,14 @@ sub spec_for {
     my $pins = (OCP::Versions->get_versions // {})->{components} // {};
     my %seen;
     return {
-        clusterName => $config->name,
-        release     => {
+        clusterName  => $config->name,
+        distribution => $config->distribution,
+        podCidr      => $config->pod_cidr,
+        release      => {
             ocpVersion => ''.OCP->VERSION,
             pins       => { map { ($_ => ''.$pins->{$_}) } grep { !ref $pins->{$_} } keys %$pins },
         },
-        tlsSans => [ sort grep { defined && !ref && length && !$seen{$_}++ } $config->extra_tls_sans ],
+        tlsSans      => [ sort grep { defined && !ref && length && !$seen{$_}++ } $config->extra_tls_sans ],
     };
 }
 
@@ -132,10 +134,16 @@ sub spec_for {
     my $spec = $object->spec_for($config);
 
 The spec L</ensure_spec> writes, for an L<OCP::Config>: C<clusterName>,
+C<distribution> and C<podCidr> (L<OCP::Config/distribution> and
+L<OCP::Config/pod_cidr>, the default when ocp.yaml sets none),
 C<release.ocpVersion> and C<release.pins> (this OCP and its
 L<OCP::Versions> pins), and C<tlsSans>, the names the control planes'
 C<tls_san:> lists add, sorted. All of it something the operator chose:
-F<ocp.yaml>, and the OCP release they run (ADR 0004).
+F<ocp.yaml>, and the OCP release they run (ADR 0004). C<distribution> and
+C<podCidr> are what a control-plane join needs and an external robocop has
+no other source for (k482); the in-cluster one also gets them as
+C<OCP_DISTRIBUTION> / C<OCP_POD_CIDR>. Both refuse an ocp.yaml validate()
+refuses, as their accessors do.
 
 =cut
 

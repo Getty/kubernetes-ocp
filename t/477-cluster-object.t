@@ -11,7 +11,8 @@
 #   1. read: only a 404 is "no object"; any other failure dies with its cause;
 #      hashes is {} when there is no object (or no usable hashes)
 #   2. ensure_spec: one Server-Side Apply (fieldManager ocp, force), the spec
-#      from spec_for, no status key in the body; dies on the API's 404 (no CRD)
+#      from spec_for, no status key in the body; dies on the API's 404 (no CRD);
+#      spec_for mirrors kubernetes.dist and network.pod_cidr (k482)
 #   3. every status writer goes through OCP::K8s->patch_status, with
 #      reconciler: cli, and through nothing else; and no other module of lib/
 #      or bin/ writes the OCPCluster status
@@ -207,12 +208,27 @@ subtest 'spec_for: what this run aims for' => sub {
         { provider => 'ssh', tls_san => [ 'c.example', 'a.example', '' ] },
     ]);
     is_deeply $object->spec_for($config), {
-        clusterName => 'lab',
-        release     => { ocpVersion => ''.OCP->VERSION, pins => { cilium => '1.20.0', registry => '3.0.0' } },
-        tlsSans     => [ qw(a.example b.example c.example) ],
-    }, 'clusterName, release.ocpVersion, release.pins (scalars only), tlsSans sorted and de-duplicated';
+        clusterName  => 'lab',
+        distribution => 'rke2',
+        podCidr      => $OCP::Config::DEFAULT_POD_CIDR,
+        release      => { ocpVersion => ''.OCP->VERSION, pins => { cilium => '1.20.0', registry => '3.0.0' } },
+        tlsSans      => [ qw(a.example b.example c.example) ],
+    }, 'clusterName, distribution and podCidr (defaults), release.ocpVersion, release.pins (scalars only), tlsSans sorted and de-duplicated';
 
     is_deeply $object->spec_for(config_for())->{tlsSans}, [], 'no tls_san: an empty list, not absent';
+
+    # k482: an external robocop reads distribution and podCidr from the object,
+    # so they mirror ocp.yaml, not the defaults.
+    my $set = $object->spec_for(config_for(
+        kubernetes => { dist => 'k3s' }, network => { pod_cidr => '10.100.0.0/16' },
+    ));
+    is $set->{distribution}, 'k3s',           'distribution: kubernetes.dist from ocp.yaml';
+    is $set->{podCidr},      '10.100.0.0/16', 'podCidr: network.pod_cidr from ocp.yaml';
+
+    # Both refuse what validate() refuses, as their accessors do: no spec
+    # written from an ocp.yaml that would not validate.
+    ok !eval { $object->spec_for(config_for(kubernetes => { dist => 'rke3' })); 1 }, 'an unknown dist: refused';
+    ok !eval { $object->spec_for(config_for(network => { pod_cidr => 'nope' })); 1 }, 'a pod_cidr that is no CIDR: refused';
 };
 
 subtest 'ensure_spec: one Server-Side Apply, spec only' => sub {
