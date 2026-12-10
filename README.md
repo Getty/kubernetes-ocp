@@ -497,14 +497,16 @@ ocp version
 
 Stated plainly, so nothing surprises you halfway through:
 
-- **RKE2 deploys every control plane, but there is no HA client endpoint
-  yet.** `ocp apply` bootstraps all of them (embedded-etcd join: the first as
+- **Several control planes share one API name only if you keep it.**
+  `ocp apply` bootstraps all of them (embedded-etcd join: the first as
   cluster-init, the rest joining as servers), and every control plane's
   address is in every control plane's TLS SANs — so etcd quorum survives one
-  going down. What's still missing is a load balancer, VIP or DNS name in
-  front of them: the kubeconfig and every other client keeps pointing at the
-  first control plane's address, so losing that one machine still costs you
-  API access even though the rest of the cluster is fine.
+  going down. `api_endpoint` in `ocp.yaml` names the endpoint clients use and
+  puts it in the certificates and `kubeconfig.yaml`, but OCP creates no load
+  balancer, VIP or DNS record: pointing the name at the control planes is
+  yours. Without it, the kubeconfig names the first control plane. Joins
+  always go to the first control plane, and a running cluster's certificates
+  get a newly added name only by the manual rotation `ocp apply` reports.
 - **k3s runs one control plane.** Several control planes with k3s are planned,
   not built: configure more than one and `ocp apply` prints a loud warning and
   bootstraps only the first.
@@ -529,8 +531,7 @@ Stated plainly, so nothing surprises you halfway through:
 ### Planned, not built
 
 Decided, but none of this exists yet: `ocp snapshot` and `ocp restore`,
-`ocp node rebuild`, an RKE2 upgrade through `ocp update`, and one API
-endpoint name for several control planes.
+`ocp node rebuild`, and an RKE2 upgrade through `ocp update`.
 
 ## Where to read more
 

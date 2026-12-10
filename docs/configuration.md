@@ -14,6 +14,10 @@ setting seems to have no effect, check its spelling first.
 ```yaml
 name: mycluster                # cluster name; also the "ocp-cluster" label
 
+api_endpoint: api.example.com  # optional: the one name (or address) clients
+                               # reach the API at -- see "One API endpoint
+                               # for several control planes" below
+
 kubernetes:
   dist: rke2                   # rke2 (default) or k3s
   version: ''                  # empty = OCP::Versions' pinned default,
@@ -24,7 +28,7 @@ control_planes:                # Hash (1 CP), Hash + `nodes: N` (N identical
   server_type: cx32            # rke2 deploys every entry; k3s only the first.
                                # At most 7 either way (etcd): `nodes:` and the
                                # list both. An even count gets a [WARN].
-  location: fsn1               # No HA client endpoint yet — see "What OCP can't do yet" in README.
+  location: fsn1               # One name for all of them: api_endpoint above.
   image: debian-13
   network: cai-live            # optional, hetzner only: an EXISTING Hetzner
                                # network (name or id) the server joins. OCP
@@ -161,6 +165,47 @@ every control plane after the first. The first control plane has nothing to
 join and registers its default route's address. On a host with several
 networks, set `node_ip:` when that is not the address the other nodes reach
 it by.
+
+## One API endpoint for several control planes
+
+`api_endpoint` is the host name or address your clients use for the API
+server. You keep it pointed at the control planes: round-robin DNS, your own
+load balancer, whatever fits. OCP creates no load balancer and no VIP, on
+Hetzner and on your own machines alike. One control plane may set it too.
+
+```yaml
+api_endpoint: api.example.com
+```
+
+- Every control plane's API server certificate carries the name: it joins
+  the tls-san list each one is installed or joined with, as a `tls_san:`
+  name does.
+- `kubeconfig.yaml` and `ocp kubeconfig` name `https://api.example.com:6443`.
+  The cluster CA stays in them, so kubectl verifies the name.
+- OCP itself keeps talking to the first control plane's address, so
+  `ocp apply` works before the name resolves. `kubeconfig.yaml` keeps that
+  address in an extension of its own (`ocp.internal/control-plane`) that
+  kubectl ignores, and `ocp kubeconfig` leaves it out.
+- `ocp apply` prints a `[WARN]` on STDERR when the name does not resolve,
+  does not answer on 6443, or answers with a certificate that lacks it.
+- Workers and further control planes still join at the first control plane,
+  not at the name.
+
+Setting it on a running cluster rewrites `kubeconfig.yaml` on the next
+`ocp apply`, and removing it gives the first control plane's address back.
+The certificates of the running control planes do not get the name by
+themselves: RKE2 and K3s keep a certificate once they issued it. `ocp apply`
+and `ocp status` report it as drift, one entry per control plane, with the
+manual step: add the name under `tls-san:` in `/etc/rancher/rke2/config.yaml`
+(`k3s` for K3s), then `systemctl stop rke2-server && rke2 certificate rotate
+&& systemctl start rke2-server`, one control plane at a time. The same check
+reports a first control plane whose certificate lacks the addresses of
+control planes that came later, as on a fresh Hetzner cluster, where the
+others had no address yet when the first was installed.
+
+`api_endpoint` is one host name or IP address, without a port and without
+`https://`: `api_endpoint: must be a host name or IP address (what clients
+reach the API server at, without a port), not 'api.example.com:6443'`.
 
 ## A Hetzner cluster on a private network
 

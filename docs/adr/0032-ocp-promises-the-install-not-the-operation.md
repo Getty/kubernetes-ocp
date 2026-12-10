@@ -98,6 +98,7 @@ by the maintainer.
 - A highly available API endpoint for several control planes cannot be a
   Hetzner Load Balancer. Whatever k137 decides has to work on `ssh` machines
   too. Until then several control planes are reached through one address.
+  *(amended 2026-12-10, see below)*
 - Not encrypting pod traffic (ADR 0010, amendment 2026-12-09) is consistent
   with this scope: the base is fixed and minimal; encryption is a user's
   `cilium.helm_values` and untested by OCP.
@@ -114,3 +115,18 @@ by the maintainer.
   creates and deletes machines, and robocop is recommended with it (ADR 0001,
   note of 2026-12-09). An `ssh` or `local` cluster gets every other part of
   the stack the same way.
+
+## Amendment 2026-12-10 (k137)
+
+The API endpoint for several control planes is a name the operator keeps:
+`api_endpoint` at the top of `ocp.yaml`, a host name or address, optional,
+allowed with one control plane too (maintainer, 2026-12-09 and 2026-12-10).
+Round-robin DNS or an own load balancer stand behind it; OCP creates neither,
+on Hetzner and on `ssh` machines alike, which is what the consequence above
+asked for. OCP puts the name into every control plane's certificate (the
+tls-san list of each install and join) and into `kubeconfig.yaml` as the
+server, and keeps talking to a control plane's own address itself. Joins stay
+on the first control plane: a round-robin name can land a join on a control
+plane that is not up yet. A running cluster's certificates are not reissued
+by OCP; the missing name is reported as drift with the rotation step, as ADR
+0022 reports a gap rather than mending it with a second mechanism.

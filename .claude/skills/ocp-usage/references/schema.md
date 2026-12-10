@@ -9,6 +9,14 @@ aliases: `controlPlanes:`/`cps:`/`k8s:` are **not** read. Canonical keys:
 
 ```yaml
 name: mycluster
+api_endpoint: api.example.com   # optional (k137): the name/address clients reach
+                            # the API at, you keep it pointed at the CPs (DNS
+                            # round robin, own LB; OCP makes none). Joins every
+                            # CP's tls-san; kubeconfig.yaml + `ocp kubeconfig`
+                            # name https://<it>:6443, OCP itself still talks to
+                            # police1 (extension ocp.internal/control-plane).
+                            # No port, no URL. A running cluster's certs lacking
+                            # it = report-only drift (rotate by hand)
 kubernetes:
   dist: rke2                # or k3s
   version: ''               # empty = fall back to the OCP::Versions manifest
