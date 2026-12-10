@@ -139,4 +139,137 @@ subtest 'the role stays namespaced to what OCP owns' => sub {
         or diag "wildcard resources: @all_res";
 };
 
+#
+# k482: the OCPCluster spec carries distribution and podCidr, so a robocop
+# outside the cluster can read them where the in-cluster one gets
+# OCP_DISTRIBUTION / OCP_POD_CIDR. Read through OCP::Drift->shipped_ocp_crds,
+# the path apply and drift take, not by file name.
+#
+subtest 'OCPCluster spec declares distribution and podCidr (k482)' => sub {
+    require OCP::Config;
+    require OCP::Drift;
+    local $ENV{OCP_SHARE_DIR} = $root->child('share')->stringify;
+
+    my ($crd) = grep { ($_->{metadata}{name} // '') eq 'ocpclusters.ocp.internal' }
+        OCP::Drift->shipped_ocp_crds;
+    ok $crd, 'the shipped CRDs include ocpclusters.ocp.internal'
+        or return;
+
+    my $schema = $crd->{spec}{versions}[0]{schema}{openAPIV3Schema};
+    my $spec   = $schema->{properties}{spec};
+
+    is $spec->{properties}{distribution}{type}, 'string', 'spec.distribution is a string';
+    is_deeply [ sort @{ $spec->{properties}{distribution}{enum} // [] } ],
+        [ sort @OCP::Config::DISTRIBUTIONS ],
+        'spec.distribution enum is exactly @OCP::Config::DISTRIBUTIONS';
+    is $spec->{properties}{podCidr}{type}, 'string', 'spec.podCidr is a string';
+
+    # Additive: an object written by an older ocp (neither field) stays valid.
+    my %required = map { $_ => 1 } @{ $spec->{required} // [] };
+    ok !$required{distribution}, 'spec.distribution is optional';
+    ok !$required{podCidr},      'spec.podCidr is optional';
+};
+
+#
+# k482: the RBAC an external robocop gets. Unlike the in-cluster role above,
+# this file is held to exactly its verbs: everything it grants travels in a
+# kubeconfig off the cluster, so a grant added here must be added to this
+# list on purpose.
+#
+my $ext = $root->child('share/robocop/external/rbac.yaml');
+
+subtest 'external robocop RBAC: parses, names its objects (k482)' => sub {
+    ok -f $ext, 'share/robocop/external/rbac.yaml exists' or return;
+    my @ext_docs = YAML::XS::LoadFile($ext->stringify);
+    my %by = map { ("$_->{kind}/" . ($_->{metadata}{namespace} // '') . "/$_->{metadata}{name}") => $_ }
+        grep { ref $_ eq 'HASH' && $_->{kind} } @ext_docs;
+
+    is_deeply [ sort keys %by ], [ sort(
+        'Namespace//ocp-system',
+        'ServiceAccount/ocp-system/robocop-external',
+        'ClusterRole//robocop-external',
+        'ClusterRoleBinding//robocop-external',
+        'Role/ocp-system/robocop-external',
+        'RoleBinding/ocp-system/robocop-external',
+        'Secret/ocp-system/robocop-external-token',
+    ) ], 'exactly the expected objects';
+
+    for my $b ('ClusterRoleBinding//robocop-external', 'RoleBinding/ocp-system/robocop-external') {
+        my $kind = $b =~ /^Cluster/ ? 'ClusterRole' : 'Role';
+        is_deeply $by{$b}{roleRef},
+            { apiGroup => 'rbac.authorization.k8s.io', kind => $kind, name => 'robocop-external' },
+            "$b binds $kind/robocop-external";
+        is_deeply $by{$b}{subjects},
+            [ { kind => 'ServiceAccount', name => 'robocop-external', namespace => 'ocp-system' } ],
+            "$b binds the robocop-external ServiceAccount, and only it";
+    }
+
+    my $tok = $by{'Secret/ocp-system/robocop-external-token'};
+    is $tok->{type}, 'kubernetes.io/service-account-token', 'token Secret is a service-account-token';
+    is $tok->{metadata}{annotations}{'kubernetes.io/service-account.name'}, 'robocop-external',
+        'token Secret names the ServiceAccount';
+
+    # The in-cluster deploy (deploy-robocop, apply's ensure_robocop) reads
+    # only the direct children of share/robocop/; the external objects must
+    # not reach a cluster that runs robocop inside.
+    # Same glob as OCP::Cmd::DeployRobocop::_apply_manifests and
+    # OCP::Cmd::Apply::CR::ensure_robocop.
+    my @in_cluster = grep { ref $_ eq 'HASH' }
+        map { YAML::XS::LoadFile($_->stringify) }
+        $root->child('share/robocop')->children(qr/\.ya?ml$/);
+    my @leaked = grep { ($_->{metadata}{name} // '') =~ /^robocop-external/ } @in_cluster;
+    is scalar(@leaked), 0,
+        'no robocop-external object is among the files the in-cluster deploy applies';
+};
+
+subtest 'external robocop RBAC: exactly the listed verbs, no cluster-wide secrets (k482)' => sub {
+    my @ext_docs = YAML::XS::LoadFile($ext->stringify);
+
+    # "Kind: group/resource[@name,...]" => [ sorted verbs ]
+    my %got;
+    for my $doc (grep { ref $_ eq 'HASH' && ($_->{kind} // '') =~ /^(?:Cluster)?Role$/ } @ext_docs) {
+        for my $rule (@{ $doc->{rules} // [] }) {
+            my $names = $rule->{resourceNames} ? '@' . join(',', @{ $rule->{resourceNames} }) : '';
+            for my $g (@{ $rule->{apiGroups} }) {
+                for my $r (@{ $rule->{resources} }) {
+                    my $key = "$doc->{kind}: $g/$r$names";
+                    ok !$got{$key}, "$key is granted in one rule only";
+                    $got{$key} = [ sort @{ $rule->{verbs} } ];
+                }
+            }
+        }
+    }
+
+    my %want = (
+        'ClusterRole: ocp.internal/ocpnodes'
+            => [ sort qw(get list watch create update patch delete) ],
+        'ClusterRole: ocp.internal/ocpnodes/status'  => [ sort qw(get update patch) ],
+        'ClusterRole: ocp.internal/ocpnodeproviders' => [ sort qw(get list watch) ],
+        'ClusterRole: ocp.internal/ocpclusters'      => [ sort qw(get list watch) ],
+        'ClusterRole: /nodes'
+            => [ sort qw(get list watch patch update delete) ],
+        'ClusterRole: /pods'                         => [ sort qw(get list) ],
+        'ClusterRole: /pods/eviction'                => [ 'create' ],
+        'Role: /secrets'                             => [ 'get' ],
+        'Role: coordination.k8s.io/leases'           => [ 'create' ],
+        'Role: coordination.k8s.io/leases@robocop-external' => [ sort qw(get update) ],
+    );
+    is_deeply \%got, \%want, 'external robocop gets exactly the listed grants'
+        or diag explain \%got;
+
+    # The point of the namespaced Role: no Secret outside ocp-system, and no
+    # list/watch inside it (the in-cluster ClusterRole's cluster-wide
+    # secrets grant is k497's, and must not be copied here).
+    my @cluster_secrets = grep { /^ClusterRole: [^\/]*\/secrets/ } keys %got;
+    is_deeply \@cluster_secrets, [], 'the ClusterRole names no secrets';
+
+    my ($role) = grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'Role' } @ext_docs;
+    is $role->{metadata}{namespace}, 'ocp-system', 'the secrets grant is namespaced to ocp-system';
+
+    my @wild = grep { grep { $_ eq '*' } @{ $got{$_} } } keys %got;
+    is_deeply \@wild, [], 'no * verb';
+    my @wild_res = grep { m{/\*} } keys %got;
+    is_deeply \@wild_res, [], 'no * resource';
+};
+
 done_testing;

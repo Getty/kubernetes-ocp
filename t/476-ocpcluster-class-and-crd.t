@@ -138,9 +138,12 @@ subtest 'the CRD names the Kind the class implements' => sub {
 };
 
 subtest 'the CRD declares exactly the fields ocp writes' => sub {
+    # distribution and podCidr (k482) are declared ahead of the writer:
+    # OCP::ClusterObject::spec_for fills them in a later step of that card.
     is_deeply [ leaves($schema->{spec}, 'spec') ],
-        [ qw(spec.clusterName spec.release.ocpVersion spec.release.pins spec.tlsSans) ],
-        'spec: clusterName, release.ocpVersion, release.pins, tlsSans';
+        [ qw(spec.clusterName spec.distribution spec.podCidr
+             spec.release.ocpVersion spec.release.pins spec.tlsSans) ],
+        'spec: clusterName, distribution, podCidr, release.ocpVersion, release.pins, tlsSans';
     is_deeply [ leaves($schema->{status}, 'status') ],
         [ qw(status.apiServer.tlsSans status.controlPlanes status.hashes status.lastApplyTime
              status.reconciler status.release.components status.release.ocpVersion) ],

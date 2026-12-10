@@ -1,0 +1,170 @@
+# robocop outside the cluster (k482): what `robocop: { run: external }` gets.
+#
+# Not part of the in-cluster deploy: `ocp apply` and `ocp deploy-robocop` read
+# only the files directly in share/robocop/, never this subdirectory. The
+# command that hands out the external bundle applies this file and builds a
+# kubeconfig from the token Secret at the end.
+#
+# The grants follow the in-cluster role (share/robocop/rbac.yaml) for the
+# calls robocop makes, with three differences:
+#   * no Secret anywhere but ocp-system, and there only get: the bundle carries
+#     the provider token apply derives from secrets.yaml; get is for the token
+#     Secret of a provider added by hand (OCP::Provider::from_cr);
+#   * OCPNodeProviders read only: robocop never writes one;
+#   * a liveness Lease of its own, ocp-system/robocop-external, which tells the
+#     CLI and OCP::Node's lease check that the external robocop is alive.
+# t/55-robocop-rbac.t holds this file to exactly these verbs.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ocp-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: robocop-external
+  namespace: ocp-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: robocop-external
+rules:
+# OCPNodes and their status: as the in-cluster role.
+- apiGroups:
+  - ocp.internal
+  resources:
+  - ocpnodes
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+
+- apiGroups:
+  - ocp.internal
+  resources:
+  - ocpnodes/status
+  verbs:
+  - get
+  - update
+  - patch
+
+# Read only: the provider CRs (Controller loads one per OCPNode) and the
+# cluster object (distribution, podCidr, tls-san, release).
+- apiGroups:
+  - ocp.internal
+  resources:
+  - ocpnodeproviders
+  - ocpclusters
+  verbs:
+  - get
+  - list
+  - watch
+
+# Core Nodes: as the in-cluster role (OCP::Node: get, cordon by patch, delete
+# on teardown).
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+  - patch
+  - update
+  - delete
+
+# The drain in OCP::Node::teardown (list by spec.nodeName, evict) and the
+# lease-holder check (get).
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+
+- apiGroups:
+  - ""
+  resources:
+  - pods/eviction
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: robocop-external
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: robocop-external
+subjects:
+- kind: ServiceAccount
+  name: robocop-external
+  namespace: ocp-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: robocop-external
+  namespace: ocp-system
+rules:
+# Provider token Secrets in ocp-system, read one by one: no list, no watch.
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+
+# The liveness Lease. RBAC cannot narrow create to a name (the name is not
+# known when a create is authorized), so create has its own rule; get and
+# update are held to robocop-external.
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  resourceNames:
+  - robocop-external
+  verbs:
+  - get
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: robocop-external
+  namespace: ocp-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: robocop-external
+subjects:
+- kind: ServiceAccount
+  name: robocop-external
+  namespace: ocp-system
+---
+# Long-lived token for the ServiceAccount above: the token controller fills in
+# data.token and data.ca.crt. Deleting the Secret revokes the token.
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: robocop-external-token
+  namespace: ocp-system
+  annotations:
+    kubernetes.io/service-account.name: robocop-external

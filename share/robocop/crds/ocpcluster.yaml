@@ -40,6 +40,21 @@ spec:
                 type: string
                 description: "Name of the OCP cluster (the `name:` from ocp.yaml)"
 
+              # The two facts a control-plane join needs and an external
+              # robocop has no other source for: the in-cluster one gets them
+              # as OCP_DISTRIBUTION / OCP_POD_CIDR (k482). The enum is
+              # @OCP::Config::DISTRIBUTIONS; t/55 holds the two together.
+              distribution:
+                type: string
+                enum:
+                - rke2
+                - k3s
+                description: "Kubernetes distribution the cluster runs (`kubernetes.dist` from ocp.yaml)"
+
+              podCidr:
+                type: string
+                description: "Pod network of the cluster (`network.pod_cidr` from ocp.yaml)"
+
               release:
                 type: object
                 description: >-
