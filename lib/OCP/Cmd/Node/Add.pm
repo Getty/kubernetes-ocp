@@ -104,9 +104,10 @@ option node_ip => (
     doc    => 'Address the node registers by (RKE2/K3s node-ip): one IP, or v4,v6',
 );
 
-# Hands OCP::Node clean_cilium_residue (k406): the install clears what Cilium
-# left on the machine from an earlier cluster instead of refusing it. Only a
-# join this command runs itself takes it -- see execute.
+# The install clears what Cilium left on the machine from an earlier cluster
+# instead of refusing it (k406). A join this command runs itself gets it as
+# OCP::Node's clean_cilium_residue; one robocop runs, as the OCPNode's
+# spec.cleanCiliumResidue (k422) -- see execute.
 option clean_cilium_residue => (
     is  => 'ro',
     doc => 'Clear Cilium state an earlier cluster left on the machine, without a reboot',
@@ -256,7 +257,7 @@ sub _validate_flags {
 }
 
 sub _build_cr {
-    my ($self, $provider_name) = @_;
+    my ($self, $provider_name, %opt) = @_;
 
     # spec.gpu is declared `type: boolean` in the OCPNode CRD. The bare Perl 1
     # that MooX::Options hands over serializes as a JSON integer and the API
@@ -275,6 +276,8 @@ sub _build_cr {
         (%labels            ? (labels     => \%labels)           : ()),
         (@taints            ? (taints     => \@taints)           : ()),
         ($self->node_ip     ? (nodeIP     => $self->node_ip)     : ()),
+        # A JSON boolean, as for gpu: robocop does the join (k422).
+        ($opt{clean_cilium_residue} ? (cleanCiliumResidue => JSON::PP::true) : ()),
     );
 
     return {
@@ -650,21 +653,24 @@ sub execute {
         $self->_preflight_host($provider_type) unless $robocop_ready;
     }
 
-    # --clean_cilium_residue reaches an install this command runs itself only
-    # (k406): no OCPNode field carries it, so robocop's install would refuse
-    # the machine as if it had not been given. Said before the first write.
+    # --clean_cilium_residue reaches the install of whoever joins the node: a
+    # join this command runs as OCP::Node's switch (k406), one robocop runs as
+    # the OCPNode's spec.cleanCiliumResidue (k422), which OCP::Node removes once
+    # the node is Ready. Written only then, and only into a CRD that stores it:
+    # an older one drops the field without an error, and robocop's install
+    # would refuse the machine as if the switch had not been given. --nowait
+    # asks nobody who joins. Said before the first write.
+    my $clean_field;
     if ($self->clean_cilium_residue) {
         die "--clean_cilium_residue: with --nowait this command installs nothing, "
           . "so nothing would clear the machine. Nothing was written. Leave out --nowait\n"
             if $self->nowait;
         $robocop_ready //= $self->_robocop_ready($api);
-        die "--clean_cilium_residue: robocop joins this node, and robocop takes no "
-          . "such switch. Nothing was written. Reboot the machine instead, then add "
-          . "the node without it\n"
-            if $robocop_ready;
+        $clean_field = $robocop_ready ? 1 : 0;
+        $self->_refuse_unstored_clean_field($api) if $clean_field;
     }
 
-    my $cr = $self->_build_cr($provider_name);
+    my $cr = $self->_build_cr($provider_name, clean_cilium_residue => $clean_field);
     $api->ensure($cr);
 
     my $key_note = $self->_ssh_keys_note($provider_type);
@@ -840,9 +846,41 @@ sub _refuse_unstored_node_ip {
       . "  Nothing was written.\n";
 }
 
+# --clean_cilium_residue with robocop doing the join (k422): the CRD has to
+# store spec.cleanCiliumResidue, read as for spec.nodeIP above.
+sub _refuse_unstored_clean_field {
+    my ($self, $api) = @_;
+
+    my $crd = eval {
+        OCP::Cmd::Apply::K8s::crd_read($self, $api, $OCPNODE_CRD);
+    };
+    if (my $err = $@) {
+        $err .= "\n" unless $err =~ /\n\z/;
+        die "--clean_cilium_residue: could not check that this cluster stores "
+          . "spec.cleanCiliumResidue: $err  Nothing was written.\n";
+    }
+    return 1 if $crd && $self->_crd_declares_spec_field($crd, 'cleanCiliumResidue');
+
+    die "--clean_cilium_residue: robocop joins this node and reads the switch off its\n"
+      . "  OCPNode, but this cluster's OCPNode CRD ($OCPNODE_CRD) "
+      . ($crd ? "has no spec.cleanCiliumResidue -- an\n  older ocp installed it -- so the "
+              . "API server would drop the field without an error\n"
+              : "is missing, so nothing\n  could store it and robocop's install would "
+              . "refuse the machine\n")
+      . "  Run `ocp apply` first: it " . ($crd ? 'updates' : 'installs')
+      . " the CRD. Then run this command again.\n"
+      . "  Nothing was written.\n";
+}
+
 # spec.nodeIP in the schema of the CRD's v1, which must be served.
 sub _crd_declares_node_ip {
     my ($self, $crd) = @_;
+    return $self->_crd_declares_spec_field($crd, 'nodeIP');
+}
+
+# spec.$field in the schema of the CRD's v1, which must be served.
+sub _crd_declares_spec_field {
+    my ($self, $crd, $field) = @_;
     my $versions = ref $crd eq 'HASH' && ref $crd->{spec} eq 'HASH'
         ? $crd->{spec}{versions} : undef;
     my ($v1) = grep { ref $_ eq 'HASH' && ($_->{name} // '') eq 'v1' }
@@ -850,7 +888,7 @@ sub _crd_declares_node_ip {
     return 0 unless $v1 && $v1->{served};
 
     my $at = $v1;
-    for my $key (qw( schema openAPIV3Schema properties spec properties nodeIP )) {
+    for my $key (qw( schema openAPIV3Schema properties spec properties ), $field) {
         return 0 unless ref $at eq 'HASH';
         $at = $at->{$key};
     }
@@ -1373,10 +1411,17 @@ With C<--clean_cilium_residue> the install clears that state instead,
 without a reboot (L<Rex::Rancher::Uninstall/check_cilium_residue> with
 C<clean>), and checks the machine again: anything left fails the node,
 asking for a reboot.  A machine with nothing on it, or one running RKE2 or
-K3s, is not touched.  Only a join this command runs itself takes the switch:
-with Robocop running, Robocop joins the node and takes no such switch, and
-with C<--nowait> nothing is installed in this run -- both are refused before
-anything is written.
+K3s, is not touched.
+
+With Robocop running (C<robocop: true> or C<run: external>), Robocop joins
+the node, and the switch goes into the C<OCPNode> as
+C<spec.cleanCiliumResidue: true>, which Robocop's install reads.  Once the
+node is C<Ready> the field is removed, so it reaches no later install.  The
+cluster's C<OCPNode> CRD has to declare the field -- one an older C<ocp>
+installed does not, and the API server would drop it without an error -- so
+the command refuses, before anything is written, and asks for C<ocp apply>
+first.  With C<--nowait> nobody is asked to join the node in this run, and
+the switch is refused before anything is written.
 
 The refusal leaves the node's C<OCPNode> in phase C<Failed>, and C<Failed> is
 terminal.  Running the same C<ocp node add> again, with the switch or without,

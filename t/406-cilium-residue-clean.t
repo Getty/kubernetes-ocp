@@ -65,13 +65,13 @@ no warnings 'once';   # the sandbox package is filled by a string eval
 #      sentence, and the switch runs its cleanup line and probes again --
 #      clean => 1 is an option that library reads;
 #   5. OCP::Rex hands clean_cilium_residue => 1 to the install tasks only
-#      when asked; OCP::Node only when its attribute is set (not by default,
-#      which is what robocop gets);
+#      when asked; OCP::Node only when its attribute is set (not by default;
+#      the OCPNode's spec.cleanCiliumResidue is t/422-clean-cilium-residue-field.t);
 #   6. `ocp apply --clean_cilium_residue` reaches the first control plane's
 #      install (install_server) and every node the CLI drives (OCP::Node);
 #   7. `ocp node add --clean_cilium_residue` reaches the node the CLI joins,
-#      and is refused before anything is written with --nowait or when robocop
-#      would join the node;
+#      and is refused before anything is written with --nowait; when robocop
+#      joins the node it goes on to the write (k422: the field, t/422);
 #   8. the refusal with its switch sentence is the failed task's reason
 #      through OCP::Rex, whole -- what ocp prints and robocop writes into the
 #      Failed OCPNode.
@@ -91,7 +91,7 @@ my $SWITCH_FIRST = qr/In OCP that clearing is --clean_cilium_residue: run ocp ap
 sub switch_join {
   my ($name, $role) = @_;
   my $role_flag = $role eq 'control-plane' ? ' --role control-plane' : '';
-  return qr/In OCP that clearing is --clean_cilium_residue, and running the install again takes a new OCPNode, as this one stays Failed: note its PROVIDER and IP in ocp node ls, then ocp node rm \Q$name\E --keep_machine and ocp node add \Q$name$role_flag\E --provider PROVIDER with the switch, plus --host IP for an ssh provider and any --node_ip, --label, --taint or --gpu it had; or without the switch after a reboot\. robocop takes no such switch: reboot a host robocop joins\./;
+  return qr/In OCP that clearing is --clean_cilium_residue, and running the install again takes a new OCPNode, as this one stays Failed: note its PROVIDER and IP in ocp node ls, then ocp node rm \Q$name\E --keep_machine and ocp node add \Q$name$role_flag\E --provider PROVIDER with the switch, plus --host IP for an ssh provider and any --node_ip, --label, --taint or --gpu it had; or without the switch after a reboot\./;
 }
 
 my $CHECK = 'Rex::Rancher::Uninstall::check_cilium_residue';
@@ -358,7 +358,7 @@ subtest 'OCP::Node: clean_cilium_residue only when the caller sets it' => sub {
   for my $off ([], [ clean => 0 ]) {
     $call = node_install(@$off);
     ok !exists $call->[1]{clean_cilium_residue},
-      'none ' . (@$off ? 'when set false' : 'by default -- what robocop, which sets nothing, gets');
+      'none ' . (@$off ? 'when set false' : 'by default');
   }
 };
 
@@ -525,6 +525,7 @@ sub add_execute {
     +{ metadata => { name => 'ssh-default' }, spec => { type => 'ssh' } } };
   local *OCP::Cmd::Node::Add::_validate_flags   = sub { 1 };
   local *OCP::Cmd::Node::Add::_refuse_unstored_node_ip = sub { 1 };
+  local *OCP::Cmd::Node::Add::_refuse_unstored_clean_field = sub { 1 };
   local *OCP::Cmd::Node::Add::_robocop_ready    = sub { $o{robocop} };
   local *OCP::Cmd::Node::Add::_preflight_host   = sub { $preflights++; 1 };
   local *OCP::Cmd::Node::Add::_build_cr         = sub { die "WROTE\n" };
@@ -534,13 +535,9 @@ sub add_execute {
   return ($ok, $@, scalar @AddApi::ensured);
 }
 
-subtest 'ocp node add --clean_cilium_residue: refused where no install of its own follows' => sub {
+subtest 'ocp node add --clean_cilium_residue: refused where nobody joins the node' => sub {
   my ($ok, $err, $written) = add_execute(robocop => 1);
-  ok !$ok, 'robocop joins the node: refused';
-  is $err, "--clean_cilium_residue: robocop joins this node, and robocop takes no such switch. "
-    . "Nothing was written. Reboot the machine instead, then add the node without it\n",
-    'saying why and what to do instead';
-  is $written, 0, 'nothing written';
+  is $err, "WROTE\n", 'robocop joins the node: it goes on to the write (k422)';
 
   ($ok, $err, $written) = add_execute(robocop => 0, nowait => 1);
   ok !$ok, '--nowait: refused';

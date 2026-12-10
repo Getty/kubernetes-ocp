@@ -114,6 +114,16 @@ spec:
                 type: boolean
                 description: "Per-node GPU switch; absent follows the cluster-wide gpu.enabled"
 
+              # The install clears Cilium state an earlier cluster left on the
+              # machine instead of refusing it (k422, the field form of
+              # --clean_cilium_residue, k406). Written by ocp node add when
+              # robocop joins the node; OCP::Node removes it once the node is
+              # Ready, so it never reaches a second install. No default: a
+              # schema default would be stamped into every CR.
+              cleanCiliumResidue:
+                type: boolean
+                description: "Clear Cilium datapath state an earlier cluster left on the machine at install, without a reboot. Removed once the node is Ready"
+
               # Taints/tolerations
               taints:
                 type: array

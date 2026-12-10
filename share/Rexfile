@@ -1129,8 +1129,11 @@ sub _node_ip_from_route_opt {
 #     after them -- the library names its own Perl call, which no OCP user
 #     types. One line still, so OCP::Rex relays it whole.
 #
-# The switch is a task parameter, set by ocp itself only: robocop sets none
-# (no OCPNode field carries it), so the sentence says what to do there.
+# The switch is a task parameter: ocp sets it for --clean_cilium_residue, and
+# OCP::Node -- in ocp and in robocop -- for an OCPNode with
+# spec.cleanCiliumResidue (k422), which `ocp node add --clean_cilium_residue`
+# writes when robocop joins the node. So the sentence's node add is the way
+# back whoever joins it.
 sub _cilium_residue_check {
     my ($params, $role) = @_;
     return Rex::Rancher::Uninstall->check_cilium_residue(clean => 1)
@@ -1175,8 +1178,7 @@ sub _cilium_residue_switch_text {
          . "IP in ocp node ls, then ocp node rm $name --keep_machine and ocp node add "
          . "$name$role_flag --provider PROVIDER with the switch, plus --host IP for an "
          . 'ssh provider and any --node_ip, --label, --taint or --gpu it had; or without '
-         . 'the switch after a reboot. robocop takes no such switch: reboot a host '
-         . 'robocop joins.';
+         . 'the switch after a reboot.';
 }
 
 # The pod network, stated on both sides: the server's cluster-cidr and

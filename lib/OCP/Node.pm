@@ -118,7 +118,9 @@ has reconciler_id => (is => 'ro', default => sub { 'cli' });
 # where the install would refuse the host otherwise (k406): handed to the
 # install task as clean_cilium_residue. Set by whoever drives the node --
 # `ocp apply --clean_cilium_residue` and `ocp node add --clean_cilium_residue`
-# do; nothing on the OCPNode CR carries it, so robocop sets none.
+# do. The OCPNode's spec.cleanCiliumResidue asks the same of whoever installs
+# it (k422): `ocp node add` writes it when robocop joins the node. See
+# _cleans_cilium_residue.
 has clean_cilium_residue => (is => 'ro', default => 0);
 
 # Set when the last reconcile left the node alone because another reconciler
@@ -390,10 +392,24 @@ sub _get_cr {
         $self->k8s->get($self->_kind, $self->name, namespace => $self->namespace);
     };
     if (my $err = $@) {
-        die $err unless $err =~ /\b404\b/;
+        die $err unless $self->_api_status_is($err, 404);
         return undef;
     }
     return $self->_struct($obj);
+}
+
+# Whether $err is the API's answer $code: an error object's code, or the
+# status in a plain message -- never a number in the Perl source location a
+# die appends (" at lib/OCP/Node.pm line 409."). That location used to count:
+# a fake API without update() died "... line 409.", read as the lease's 409,
+# and the CLI waited the whole ready budget out on a lease it could never
+# take (k422).
+sub _api_status_is {
+    my ($self, $err, $code) = @_;
+    return ($err->code // 0) == $code ? 1 : 0
+        if Scalar::Util::blessed($err) && $err->can('code');
+    (my $text = "$err") =~ s/ at \S+ line \d+\.?\s*\z//;
+    return $text =~ /\b$code\b/ ? 1 : 0;
 }
 
 # update() takes a blessed IO::K8s object and calls ->metadata on it; handing
@@ -431,7 +447,7 @@ sub _acquire_lease {
     my $updated = eval { $self->_put_cr($cr) };
     if (my $err = $@) {
         die "lease held by another reconciler: lost the race for it, the OCPNode "
-          . "changed between read and write (409)\n" if $err =~ /\b409\b/;
+          . "changed between read and write (409)\n" if $self->_api_status_is($err, 409);
         die $err;
     }
     return $updated;
@@ -1142,7 +1158,7 @@ sub _install_kubernetes {
         (defined $self->timezone ? (timezone => $self->timezone) : ()),
         (defined $self->locale   ? (locale   => $self->locale)   : ()),
         (defined $node_ip        ? (node_ip  => $node_ip)        : ()),
-        ($self->clean_cilium_residue ? (clean_cilium_residue => 1) : ()),
+        ($self->_cleans_cilium_residue ? (clean_cilium_residue => 1) : ()),
     );
 
     # Two GPU inputs meet here. spec.gpu on the OCPNode is per-node: `ocp node
@@ -1338,9 +1354,63 @@ sub _wait_ready {
             joinedAt           => _rfc3339_now(),
             message            => $message,
         );
+        $self->_clear_clean_cilium_residue;
     }
 
     return $ready;
+}
+
+# Whether this install clears Cilium's leftovers (k406): the caller's switch,
+# or the OCPNode's spec.cleanCiliumResidue (k422). Read off the CR the install
+# runs from, the one _install_under_lease read under the lease.
+sub _cleans_cilium_residue {
+    my ($self) = @_;
+    return 1 if $self->clean_cilium_residue;
+    return ($self->cr->{spec} // {})->{cleanCiliumResidue} ? 1 : 0;
+}
+
+# spec.cleanCiliumResidue removed once the node is Ready (k422), so the switch
+# is spent on the install it was written for and on no later one. Asked on the
+# Ready transition and again by every pass over a Ready node (_verify), which
+# is the guard against a reconciler that dies between the two writes: the
+# field stays until a pass removes it. Until then it is harmless -- only an
+# install reads it, and a Joining or Ready node runs none -- and the clean it
+# asks for is idempotent: a machine with nothing on it, or one running
+# RKE2/K3s, is only probed. A pass that dies mid-install (phase still
+# Installing) runs the install again, with the field, as it should.
+#
+# Under the node lease, like every write of the spec's owner, with a merge
+# patch: null deletes the key. Never fatal -- the node is Ready either way, and
+# a phase handler that died here would mark it Failed over a spent switch. A
+# lease someone else holds leaves it to the next pass without a word; any
+# other failure is a warning and the next pass tries again. True when the
+# field is gone.
+sub _clear_clean_cilium_residue {
+    my ($self) = @_;
+    return 1 unless ($self->cr->{spec} // {})->{cleanCiliumResidue};
+
+    my $ok = eval {
+        $self->_acquire_lease;
+        my $patched = eval {
+            $self->k8s->patch('OCPNode', name => $self->name, namespace => $self->namespace,
+                patch => { spec => { cleanCiliumResidue => undef } }, type => 'merge');
+            1;
+        };
+        my $err = $@;
+        eval { $self->_release_lease };
+        die $err unless $patched;
+        1;
+    };
+    if (my $err = $@) {
+        return 0 if $err =~ /^lease held by another reconciler/;
+        chomp $err;
+        $self->_emit('warn', $self->name . ': spec.cleanCiliumResidue not removed, the '
+            . 'next reconcile tries again: ' . $err);
+        return 0;
+    }
+    delete $self->cr->{spec}{cleanCiliumResidue};
+    $self->_emit('info', $self->name . ': spec.cleanCiliumResidue removed, the node is Ready');
+    return 1;
 }
 
 # What is wrong with where a node registered (k254): undef when it carries
@@ -2021,6 +2091,7 @@ sub _verify {
     for my $cond (@{ $node_hash->{status}{conditions} // [] }) {
         if ($cond->{type} eq 'Ready' && $cond->{status} eq 'True') {
             $self->_pin_unpinned;
+            $self->_clear_clean_cilium_residue;
             return 1;
         }
     }
@@ -2440,9 +2511,14 @@ True: the install clears the Cilium datapath state an earlier cluster left on
 a machine without RKE2/K3s, without a reboot, where it would refuse the
 machine otherwise -- the install task's C<clean_cilium_residue> parameter,
 passed only when true.  Default false.  The caller decides: C<ocp apply> and
-C<ocp node add> set it for their C<--clean_cilium_residue>.  No OCPNode field
-carries it, so a node robocop installs gets the refusal, which asks for a
-reboot there.
+C<ocp node add> set it for their C<--clean_cilium_residue>.
+
+The OCPNode's C<spec.cleanCiliumResidue> asks the same of whoever installs
+the node, robocop included: C<ocp node add --clean_cilium_residue> writes it
+when robocop joins the node.  Once the node is C<Ready> the field is removed
+from the OCPNode (a merge patch under the node lease, asked again by every
+pass over a C<Ready> node until it is gone), so it reaches no later install.
+A failed removal is a warning, never a failed node.
 
 =item reconciler_id
 

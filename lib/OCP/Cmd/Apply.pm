@@ -82,7 +82,7 @@ option only => (
 # The install task's clean_cilium_residue (k406), for every install this run
 # does itself: the first control plane (OCP::Rex install_server), police2+
 # and the workers it drives from the CLI (OCP::Node). Workers robocop drives
-# do not get it -- nothing on the OCPNode carries it.
+# do not get it: this run writes no spec.cleanCiliumResidue (k422).
 option clean_cilium_residue => (
     is  => 'ro',
     doc => 'Clear Cilium state an earlier cluster left on a machine, without a reboot',
@@ -675,9 +675,9 @@ cluster that exists C<ocp apply> joins no control plane and drives no
 C<OCPNode> that already exists, so running it again with the switch does not
 reach them.  They need C<ocp node rm NAME --keep_machine>, then C<ocp node
 add>, as the refusal says; the flags are in
-L<OCP::Cmd::Node::Add/CILIUM LEFTOVERS>.  Workers Robocop brings up do not
-get the switch -- Robocop takes no such switch, and its refusal asks for a
-reboot.
+L<OCP::Cmd::Node::Add/CILIUM LEFTOVERS>.  Workers Robocop brings up from
+F<ocp.yaml> get no C<spec.cleanCiliumResidue>; for one of them the same
+C<ocp node add> with the switch writes it (k422).
 
 =method execute
 
