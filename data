@@ -1,0 +1,35 @@
+---
+claimed_at: 2026-12-10T06:26:46Z
+claimed_by: kubernetes-ocp
+class: standard
+created: 2026-12-09T17:03:11Z
+id: 479
+priority: high
+status: in-progress
+tags:
+- lab
+- docs
+- test
+title: 'Test lab: six throwaway Proxmox VMs for real multi-node runs'
+updated: 2026-12-10T06:26:46Z
+---
+
+Test lab: six throwaway Proxmox VMs for real multi-node runs.
+
+DECISION (product grilling 2026-12-09): a feature that needs several real machines counts as done only after it ran green in the lab. Everything in t/ runs against fakes; make smoke covers one control plane and at most one worker.
+
+DONE ON MAIN (12f948c)
+- docs/test-lab.md: the VMs (3 control planes 4 vCPU/8 GB, 3 workers 2 vCPU/4 GB, Debian 13, one bridge, fixed addresses, a clean snapshot), the ENV contract and the automated run.
+- xt/test-lab.t + xt/lib/OCPLab.pm, make test-lab. Runs only with OCP_LAB=1; an opt-in with an incomplete environment bails out. Never part of make test.
+- Scenarios: rke2-1cp-3w, rke2-3cp-3w, k3s-1cp-3w, rke2-reapply, rke2-fresh-checkout, rke2-destroy-reapply. Skipped until their card lands: k137, k483, k484, k485, k486, k488.
+- t/483-test-lab-env.t covers the ENV contract.
+- ENV: OCP_LAB, OCP_LAB_CP_HOSTS, OCP_LAB_WORKER_HOSTS, OCP_LAB_API_NAME, OCP_LAB_SSH_KEY, OCP_LAB_RESET_CMD (required); OCP_LAB_STOP_CMD, OCP_LAB_START_CMD, OCP_LAB_DIST, OCP_LAB_ONLY, OCP_LAB_KEEP, OCP_LAB_VM_PREFIX, OCP_LAB_TIMEOUT, LAB_DOCKER_ARGS (optional).
+
+DECIDED (maintainer 2026-12-09/10): CI on main drives it, prepared on the lab side; concretely a dedicated simpicid instance named ocp brings the VMs up and down per run (k498, needs simpici#40).
+
+LEFT (maintainer side)
+- Build the lab on the Proxmox host and correct docs/test-lab.md where reality differs.
+- First green run of the six live scenarios.
+- docs/development.md names the lab next to smoke.
+
+DONE WHEN: the lab exists and matches docs/test-lab.md, and make test-lab (or the k498 instance) ran the six live scenarios green. That run also closes k480 and gives k482 its external-mode run.
