@@ -30,7 +30,7 @@ package FakeApi  {
         return FakeList->new($s->{ $kind eq 'Node' ? 'nodes' : 'pods' } // []);
     }
 }
-package FakeConfig { sub new { bless { on => $_[1] }, $_[0] } sub robocop_enabled { $_[0]{on} } }
+package FakeConfig { sub new { bless { on => $_[1] }, $_[0] } sub robocop_in_cluster { $_[0]{on} } }
 package FakeApply  { sub new { bless { config => FakeConfig->new($_[1]) }, $_[0] } sub config { $_[0]{config} } }
 package main;
 

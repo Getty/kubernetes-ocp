@@ -41,6 +41,10 @@ use OCP::Versions ();
     my @missing = OCP::Cmd::Apply::CR::missing_worker_ocpnodes($apply, $api, $config);
     my $meta    = OCP::Cmd::Apply::CR::sync_worker_meta($apply, $api, $config);
     OCP::Cmd::Apply::CR::migrate_legacy_nodes($apply, $api);
+    my $mode    = OCP::Cmd::Apply::CR::robocop_mode($apply, $api, $config);
+    my %token   = OCP::Cmd::Apply::CR::local_provider_token($cmd, $provider_cr, $secrets);
+    OCP::Cmd::Apply::CR::remove_robocop($apply, $api, $config)
+        if OCP::Cmd::Apply::CR::robocop_removal_wanted($apply, $config);
     OCP::Cmd::Apply::CR::ensure_robocop($apply, $api, $config);
     OCP::Cmd::Apply::CR::wait_robocop_ready($apply, $api, $timeout);
     OCP::Cmd::Apply::CR::drive_workers($apply, $api, $config, $deps);
@@ -157,6 +161,36 @@ banner reads WITH WARNINGS, and the exit code stays as it was
 of its two C<[WARN]>s a run prints -- C<wait_robocop_ready>'s, for a wait that
 ended on a failed read, and the fallback to the CLI in
 L<OCP::Cmd::Apply::Deploy/worker_step>: C<note_robocop_not_ready>.
+
+C<robocop_mode> says where robocop runs for this apply (k482), read once
+and kept on the apply: C<cluster> or C<external> as C<robocop.run> says,
+C<off> for C<robocop: false> or C<enabled: false>. With no C<robocop:> block
+it reads Deployment C<ocp-system/robocop>: a 404 is C<off>; one that is there
+is C<legacy> -- an older OCP turned robocop on for a Hetzner provider, and
+this run keeps it as C<cluster> would, with one C<[WARN]> on STDERR counted in
+C<{_apply_warnings}> on every apply until the block is written; any other
+failure is C<unknown>, and the robocop step fails with the cause in
+C<{_robocop_mode_error}>, writing and removing nothing. C<ensure_provider_cr>
+writes Secret C<hetzner-api-token-hetzner> only for C<cluster> and C<legacy>;
+a Secret an earlier apply wrote is not removed there.
+
+C<remove_robocop> takes the in-cluster robocop out when F<ocp.yaml> says it
+does not run there -- C<robocop: false>, C<enabled: false> or C<run:
+external> (C<robocop_removal_wanted>); no C<robocop:> block at all is not
+saying so. In that order: Deployment C<robocop>, Secret
+C<robocop-credentials>, Secret C<hetzner-api-token-hetzner>, each in
+C<ocp-system>, one STDOUT line C<[ok] Removed KIND/NAME: robocop does not run
+in this cluster (ocp.yaml); the token stays in secrets.yaml> each. A 404 is
+silent; any other failure is an C<[!!]> on STDERR with the cause, counted in
+C<{_failed_components}>, and the next object is still tried. With
+C<< dry_run =E<gt> 1 >> it only reads and says C<would remove>.
+
+C<local_provider_token> is the token for L<OCP::Provider/from_cr> to stand in
+for that Secret when it is absent: C<< (token => $t) >> from the local
+L<OCP::Secrets/hetzner_token>, only for the C<hetzner-default> CR, never for
+a CR from C<ocp provider add> (k181); an empty list otherwise. C<$secrets>
+may be a code ref returning the L<OCP::Secrets>, called only for that CR.
+C<cli_reconcile_workers>, C<ocp node add> and C<ocp node rm> hand it in.
 
 L<OCP::Cmd::Apply> re-exports the helpers called through it as thin
 C<_method> forwarders — the existing test surface (t/20-apply-refactor.t,
@@ -442,7 +476,18 @@ sub ensure_provider_cr {
 
     if ($type eq 'hetzner') {
         my $secret_name = "hetzner-api-token-$type";
-        my $token = eval { $secrets->hetzner_token };
+        # The provider token goes into the cluster only for a robocop that
+        # runs there (k482): robocop.run cluster, or the cluster an older OCP
+        # turned robocop on for (robocop_mode 'legacy'). Off or external, the
+        # CLI hands from_cr the token it decrypts from secrets.yaml
+        # (local_provider_token) and nothing in the cluster needs it.
+        #
+        # A Secret an earlier apply wrote is not removed here: with robocop
+        # off or external, remove_robocop takes it out together with the
+        # Deployment and robocop-credentials, in the robocop step's place.
+        my $mode  = robocop_mode($self, $api, $config);
+        my $token = ($mode eq 'cluster' || $mode eq 'legacy')
+            ? eval { $secrets->hetzner_token } : undef;
         if ($token) {
             $api->ensure({
                 apiVersion => 'v1',
@@ -1546,6 +1591,142 @@ sub note_robocop_not_ready {
     return;
 }
 
+# Where robocop runs for this apply (k482), once per run: 'cluster' or
+# 'external' as robocop.run says, 'off' for robocop: false or enabled: false,
+# and for no robocop: block at all one read of Deployment ocp-system/robocop:
+#
+#   404      'off'    -- what a hetzner cluster without the block is now
+#   found    'legacy' -- an older OCP turned robocop on for the hetzner
+#                        provider. This run keeps it as robocop.run cluster
+#                        would (the Deployment, its credentials, the token
+#                        Secret): an apply that dropped it would leave an old
+#                        image running against a newer cluster (k487). The
+#                        operator is told on STDERR, counted for the banner,
+#                        on every apply until the block is written.
+#   any other failure 'unknown' -- the robocop step fails with the cause
+#                        ({_robocop_mode_error}), nothing is written for
+#                        robocop and nothing removed (k328).
+#
+# Memoized on the apply, so the token Secret (ensure_provider_cr), the robocop
+# step and the dry run agree, and the [WARN] is said once.
+sub robocop_mode {
+    my ($self, $api, $config) = @_;
+    return $self->{_robocop_mode} if ref $self && defined $self->{_robocop_mode};
+
+    my $mode = $config->robocop_in_cluster       ? 'cluster'
+             : $config->robocop_external         ? 'external'
+             : exists $config->spec->{robocop}   ? 'off'
+             :                                     undef;
+    unless (defined $mode) {
+        my $dep = eval { OCP::Cmd::Apply::K8s::read_or_absent('Deployment ocp-system/robocop',
+            sub { $api->get('Deployment', 'robocop', namespace => 'ocp-system') }) };
+        if (my $err = $@) {
+            $mode = 'unknown';
+            $self->{_robocop_mode_error} = OCP::ErrorLine::cause_line($err) if ref $self;
+        }
+        elsif ($dep) {
+            $mode = 'legacy';
+            print STDERR "  [WARN] robocop runs in this cluster because older OCP turned it on for a\n"
+                . "         Hetzner provider; write `robocop: true` (or `robocop: { run: external }`)\n"
+                . "         into ocp.yaml — nothing was switched off.\n";
+            push @{ $self->{_apply_warnings} }, 'robocop block' if ref $self;
+        }
+        else {
+            $mode = 'off';
+        }
+    }
+    $self->{_robocop_mode} = $mode if ref $self;
+    return $mode;
+}
+
+# The in-cluster robocop objects, in the order they are removed: the
+# Deployment first, so nothing that mounts the Secrets outlives them.
+our @ROBOCOP_OBJECTS = (
+    [ Deployment => 'robocop' ],
+    [ Secret     => 'robocop-credentials' ],
+    [ Secret     => 'hetzner-api-token-hetzner' ],
+);
+
+# Whether ocp.yaml says robocop does not run in the cluster (k482): robocop:
+# false, enabled: false or run: external. No robocop: block at all is not
+# saying so -- that cluster may run the robocop an older OCP turned on, kept
+# by robocop_mode ('legacy').
+sub robocop_removal_wanted {
+    my ($self, $config) = @_;
+    return 1 if $config->robocop_external;
+    return exists $config->spec->{robocop} && !$config->robocop_enabled ? 1 : 0;
+}
+
+# Takes the in-cluster robocop out when ocp.yaml says it does not run there
+# (robocop_removal_wanted; maintainer decision on k482): Deployment
+# ocp-system/robocop, Secret robocop-credentials and the provider token
+# Secret hetzner-api-token-hetzner -- the token stays in secrets.yaml, where
+# the CLI reads it (local_provider_token). One STDOUT line per object removed;
+# a 404 is said by nothing; any other failure is an [!!] on STDERR with the
+# cause, counted in {_failed_components}, and the next object is still tried.
+#
+# With dry_run => 1 nothing is deleted: each object is read, and one that is
+# there is said as "would remove". Returns the dry run's entries (the name of
+# one it would remove, or an error entry for one it could not read) in the
+# shape OCP::Cmd::Apply::Drift counts; the real run returns nothing.
+sub remove_robocop {
+    my ($self, $api, $config, %opt) = @_;
+    my $why = 'robocop does not run in this cluster (ocp.yaml); the token stays in secrets.yaml';
+    my @found;
+
+    for my $obj (@ROBOCOP_OBJECTS) {
+        my ($kind, $name) = @$obj;
+        my $label = "$kind/$name";
+
+        if ($opt{dry_run}) {
+            my $there = eval { OCP::Cmd::Apply::K8s::read_or_absent("$kind ocp-system/$name",
+                sub { $api->get($kind, $name, namespace => 'ocp-system') }) };
+            if (my $err = $@) {
+                my $cause = OCP::ErrorLine::cause_line($err);
+                print "  [robocop] $label could not be checked\n";
+                print STDERR "  [!!] $label not checked: $cause\n";
+                push @found, { kind => 'error', label => $label, cause => $cause,
+                               message => "$label: $cause" };
+            }
+            elsif ($there) {
+                print "  [robocop] $label is there\n"
+                    . "          would remove it: $why\n";
+                push @found, "remove $label";
+            }
+            next;
+        }
+
+        if (eval { $api->delete($kind, name => $name, namespace => 'ocp-system'); 1 }) {
+            print "  [ok] Removed $label: $why\n";
+            next;
+        }
+        next if "$@" =~ /\b404\b/;    # not there: nothing to say
+        print STDERR "  [!!] Could not remove $label: ".OCP::ErrorLine::cause_line($@)."\n";
+        push @{ $self->{_failed_components} }, "remove $label" if ref $self;
+    }
+    return @found;
+}
+
+# The token the CLI decrypted from secrets.yaml, as from_cr's token argument
+# (k482): the stand-in for a hetzner-api-token-hetzner Secret that is not in
+# the cluster because robocop does not run there. Only for hetzner-default,
+# the CR ensure_provider_cr derives from secrets.yaml -- never for a CR from
+# `ocp provider add`, which may hold another project's token (k181). An empty
+# list when there is none to hand in; from_cr then says the Secret's 404.
+# $secrets may be a code ref returning the OCP::Secrets, asked only for
+# hetzner-default -- ocp node rm builds none for another provider.
+sub local_provider_token {
+    my ($self, $prov, $secrets) = @_;
+    return () unless $secrets
+        && ($prov->{spec}{type} // '') eq 'hetzner'
+        && ($prov->{metadata}{name} // '') eq 'hetzner-default';
+    my $token = eval {
+        $secrets = $secrets->() if ref $secrets eq 'CODE';
+        $secrets->hetzner_token;
+    };
+    return defined $token && length $token ? (token => $token) : ();
+}
+
 # Drive worker reconcile. Either poll CR phases (if robocop is running)
 # or run the CLI reconcile path (via OCP::Node) in-process. Returns a
 # list of { name, phase, message } results.
@@ -1730,7 +1911,8 @@ sub cli_reconcile_workers {
                 $hash->{spec}{providerRef}, namespace => $ns);
             $prov_struct = ref($prov_cr) eq 'HASH'
                 ? $prov_cr : $api->k8s->object_to_struct($prov_cr);
-            OCP::Provider->from_cr($prov_struct, k8s => $api);
+            OCP::Provider->from_cr($prov_struct, k8s => $api,
+                local_provider_token($self, $prov_struct, $secrets));
         };
         if ($@ || !$provider) {
             push @results, { name => $name, phase => 'Failed',

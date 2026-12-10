@@ -2,6 +2,8 @@
 use strict;
 use warnings;
 use Test::More;
+
+use JSON::PP ();
 use File::Temp qw( tempdir );
 use IO::Socket::INET ();
 use Path::Tiny qw( path );
@@ -108,6 +110,9 @@ sub project {
     $ocp->dump_file($dir->child('ocp.yaml')->stringify, {
         name           => 'k399',
         control_planes => { provider => 'ssh', host => 'cp.k399.invalid' },
+        # deploy-robocop installs robocop only where ocp.yaml says it runs
+        # in the cluster (k482); without it the command stops before the API.
+        ($o{robocop} ? (robocop => JSON::PP::true) : ()),
     });
     return $dir;
 }
@@ -317,7 +322,8 @@ my @closed_port = (
 for my $row (@closed_port) {
     my ($words, @args) = @$row;
     subtest "ocp $words, the API does not answer" => sub {
-        my ($status, $out, $err) = run_ocp(project(), split(/ /, $words), @args);
+        my ($status, $out, $err) = run_ocp(project($words eq 'deploy-robocop' ? (robocop => 1) : ()),
+            split(/ /, $words), @args);
         like $err, qr{\AError: $unreachable\n\z}, 'STDERR: the one line naming the server';
         like $err, qr{\Q$server\E}, 'the server of the kubeconfig';
         unlike "$out$err", qr/ at \S+ line \d+/, 'no Perl location';

@@ -264,6 +264,8 @@ sub run_drift {
     local *OCP::Drift::new                        = sub { bless {}, 'FakeDrift' };
     local *OCP::Cmd::Apply::_k8s_api              = sub { $_[0]{_k8s_api} };
     local *OCP::Cmd::Apply::rex_prober            = sub { undef };
+    # A cluster without robocop (k482): no robocop step, no Deployment read.
+    local *OCP::Cmd::Apply::CR::robocop_mode      = sub { 'off' };
     local *OCP::Cmd::Apply::host_probe_warning    = sub { '' };
     local *OCP::Cmd::Apply::Drift::gpu_dry_run    = sub { () };
     local *OCP::Cmd::Apply::_run_remedy           = sub { die $die{ $_[2]{remedy}{task} } };

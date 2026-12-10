@@ -580,9 +580,12 @@ sub reconcile_components {
     # re-applied like every other component here. After the CR block (it
     # needs the CRDs), before the workers (it may drive them), behind the
     # worker gate. Turning robocop off does not remove it -- nothing here
-    # tears a component down.
+    # tears a component down. Only for a robocop that runs in the cluster
+    # (k482): robocop.run cluster, or a cluster an older OCP turned it on
+    # for, kept as cluster with a counted [WARN] (CR::robocop_mode).
     my $robocop;
-    if ($config->robocop_enabled && worker_step_wanted($self)) {
+    if (OCP::Cmd::Apply::Deploy::robocop_step_wanted($self, $self->_k8s_api, $config)
+        && worker_step_wanted($self)) {
         $checked++;
         print "  [..] Checking robocop...\n";
         $robocop = OCP::Cmd::Apply::Deploy::robocop_step($self, $self->_k8s_api, $config, {
@@ -594,6 +597,12 @@ sub reconcile_components {
         } elsif ($robocop->{changed}) {
             $updated++;
         }
+    }
+    elsif (OCP::Cmd::Apply::CR::robocop_removal_wanted($self, $config) && worker_step_wanted($self)) {
+        # ocp.yaml says robocop does not run in the cluster (k482): what an
+        # earlier apply rolled out there is taken out. A delete that fails
+        # is counted in {_failed_components} by remove_robocop itself.
+        OCP::Cmd::Apply::CR::remove_robocop($self, $self->_k8s_api, $config);
     }
 
     # Workers (k26). The OCPNode is the reflection of desired state: a worker
@@ -849,8 +858,11 @@ sub dry_run_report {
     # robocop (k173): what the real run's robocop step would write. Reads
     # only -- the credentials check is the same one that keeps a real
     # reconcile PIN2-free.
-    my @robocop = $config->robocop_enabled && worker_step_wanted($self)
+    my @robocop = OCP::Cmd::Apply::Deploy::robocop_step_wanted($self, $self->_k8s_api, $config)
+        && worker_step_wanted($self)
         ? robocop_dry_run($self, $config, $cp_ip, $secrets)
+        : OCP::Cmd::Apply::CR::robocop_removal_wanted($self, $config) && worker_step_wanted($self)
+        ? OCP::Cmd::Apply::CR::remove_robocop($self, $self->_k8s_api, $config, dry_run => 1)
         : ();
 
     # The GPU Operator's ClusterPolicy (lab notes 24, 27): its content against
@@ -1025,6 +1037,17 @@ sub robocop_dry_run {
     my $api   = $self->_k8s_api;
     my $level = $config->robocop_security_level;
     my @found;
+
+    # No robocop: block and a Deployment that could not be read (k482): the
+    # real run's robocop step fails on it, so it is one read that could not
+    # be checked, and nothing past it is.
+    if (OCP::Cmd::Apply::CR::robocop_mode($self, $api, $config) eq 'unknown') {
+        my $cause = $self->{_robocop_mode_error} // 'Deployment ocp-system/robocop could not be read';
+        print "  [robocop] Deployment/robocop could not be checked\n";
+        print STDERR "  [!!] Deployment/robocop not checked: $cause\n";
+        return { kind => 'error', label => 'Deployment/robocop', cause => $cause,
+                 message => "Deployment/robocop: $cause" };
+    }
 
     # The Secret the same way (k329): a read that is no 404 dies in the
     # state, and is no "missing, would write it".

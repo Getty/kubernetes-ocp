@@ -105,6 +105,12 @@ sub capture_stderr (&) {
     }
 }
 
+package InClusterConfig {
+    sub new                { bless {}, shift }
+    sub robocop_in_cluster { 1 }
+    sub robocop_external   { 0 }
+}
+
 my $hetzner_provider = {
     metadata => { name => 'hetzner-a', namespace => 'ocp-system', annotations => {} },
     spec     => { type => 'hetzner', hetzner => { location => 'fsn1' } },
@@ -339,6 +345,9 @@ subtest 'detects Robocop readyReplicas >= 1' => sub {
         provider => 'hetzner-a',
     );
 
+    # robocop: true in ocp.yaml (k482): the Deployment decides.
+    no warnings 'redefine';
+    local *OCP::Cmd::Node::Add::_config = sub { InClusterConfig->new };
     my $robocop_ready = $add->_robocop_ready($k8s);
     ok $robocop_ready, 'Robocop detected as ready (readyReplicas=1)';
 };
@@ -359,6 +368,9 @@ subtest 'Robocop not ready when readyReplicas is 0' => sub {
         provider => 'hetzner-a',
     );
 
+    # robocop: true in ocp.yaml (k482): the Deployment decides.
+    no warnings 'redefine';
+    local *OCP::Cmd::Node::Add::_config = sub { InClusterConfig->new };
     my $robocop_ready = $add->_robocop_ready($k8s);
     ok !$robocop_ready, 'Robocop not ready when readyReplicas=0';
 };
@@ -374,6 +386,9 @@ subtest 'Robocop not ready when Deployment absent' => sub {
         provider => 'hetzner-a',
     );
 
+    # robocop: true in ocp.yaml (k482): the Deployment decides.
+    no warnings 'redefine';
+    local *OCP::Cmd::Node::Add::_config = sub { InClusterConfig->new };
     my $robocop_ready = $add->_robocop_ready($k8s);
     ok !$robocop_ready, 'Robocop not ready when Deployment is absent';
 };

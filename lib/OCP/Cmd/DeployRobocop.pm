@@ -32,7 +32,7 @@ with 'OCP::Role::Cmd::RobocopCredentials';
 sub spec_paths {
     my ($self) = @_;
     return (
-        'robocop', 'robocop.security_level', 'robocop.image',
+        'robocop', 'robocop.security_level', 'robocop.image', 'robocop.run',
         $self->first_control_plane_spec_paths,
         'kubernetes', 'network', 'network.pod_cidr',
     );
@@ -45,6 +45,7 @@ sub execute {
     die "Config file '$file' not found. Run 'ocp init' first.\n" unless -f $file;
 
     my $config  = OCP::Config->new(file => $file);
+    $self->_refuse_not_in_cluster($config);
 
     # The key-delivery model decides what goes into the Secret and which
     # Deployment variant is applied (inject: no private key in either, k2).
@@ -69,6 +70,25 @@ sub execute {
         . "'ocp inject-key' once the pod is running.\n"
         if $level eq 'inject';
     return 0;
+}
+
+# deploy-robocop installs robocop in the cluster, so it runs only where
+# ocp.yaml says robocop runs there (k482): robocop: true, or run: cluster.
+# Unconfigured, off or external it refuses before anything is asked or sent,
+# with the block to write -- robocop no longer turns itself on for a hetzner
+# provider, and installing it against ocp.yaml would be undone by the next
+# ocp apply.
+sub _refuse_not_in_cluster {
+    my ($self, $config) = @_;
+    return if $config->robocop_in_cluster;
+    my $why = $config->robocop_external
+        ? "ocp.yaml says robocop runs outside the cluster (robocop.run: external)"
+        : exists $config->spec->{robocop}
+        ? "ocp.yaml turns robocop off"
+        : "ocp.yaml has no robocop: block, and robocop is off by default";
+    die "ocp deploy-robocop installs robocop in the cluster, but $why.\n"
+      . "Nothing was deployed. To run it in the cluster, write `robocop: true`\n"
+      . "(or `robocop: { run: cluster }`) into ocp.yaml and run `ocp apply`.\n";
 }
 
 # CRDs first, then the rest of share/robocop/ (skipping kustomization.yaml),
@@ -128,6 +148,12 @@ __END__
 
     ocp deploy-robocop
 
+Runs only when F<ocp.yaml> says robocop runs in the cluster --
+C<robocop: true> or C<< robocop: { run: cluster } >>
+(L<OCP::Config/robocop_in_cluster>). Without a C<robocop:> block, with robocop
+turned off, or with C<run: external> it stops before anything is asked or
+sent, names which, and says to write the block and run C<ocp apply>.
+
 Before the manifests, populates the C<robocop-credentials> Secret in
 C<ocp-system> that the controller mounts, through
 L<OCP::Role::Cmd::RobocopCredentials> -- the same code C<ocp apply> uses. Per
@@ -150,7 +176,7 @@ command with the cause instead of being written over blind. The Deployment
 carries the cluster's distribution and pod CIDR from F<ocp.yaml>
 (C<OCP_DISTRIBUTION>, C<OCP_POD_CIDR>); robocop does not start without them.
 
-Before any of it, what it reads of F<ocp.yaml> -- C<robocop>, the first
+Before any of it, what it reads of F<ocp.yaml> -- C<robocop>, C<robocop.run>, the first
 control plane, C<ssh>, C<kubernetes> and C<network.pod_cidr> -- is checked,
 and a value L<OCP::Config/validate> refuses there stops it with that line
 before a PIN is asked (L<OCP::Role::Cmd/refuse_spec_errors>).

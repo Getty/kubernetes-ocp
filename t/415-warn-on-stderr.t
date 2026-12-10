@@ -109,7 +109,7 @@ package FakeConfig {
     sub new             { my ($c, %a) = @_; bless {%a}, $c }
     sub name            { 'k415' }
     sub api_url         { "https://$_[1]:6443" }
-    sub robocop_enabled { $_[0]{robocop} }
+    sub robocop_in_cluster { $_[0]{robocop} }
 }
 package main;
 

@@ -157,6 +157,8 @@ workers:
     provider: ssh
     nodes:
       - host: avatar.example.com
+# robocop in the cluster: the token Secret goes in only then (k482).
+robocop: true
 YAML
 
 my $config = OCP::Config->new(file => $ocp_yaml->stringify);

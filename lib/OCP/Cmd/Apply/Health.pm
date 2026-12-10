@@ -193,7 +193,8 @@ sub _no_amd64_cp {
 =method robocop_arch_warning
 
 C<< robocop_arch_warning($apply, $api, $config) >> returns a C<[WARN]> line
-when robocop is enabled and the cluster's control-plane Nodes include no amd64
+when robocop runs in the cluster (L<OCP::Config/robocop_in_cluster>, or a
+cluster an older OCP turned it on for, C<robocop_mode> in L<OCP::Cmd::Apply::CR>) and the cluster's control-plane Nodes include no amd64
 one, else undef. Reads the Nodes tolerantly: a failed or empty list warns
 nothing. C<$config> is the apply's L<OCP::Config>; without it
 C<< $apply->config >> is asked.
@@ -203,7 +204,12 @@ C<< $apply->config >> is asked.
 sub robocop_arch_warning {
     my ($self, $api, $config) = @_;
     $config //= $self->config;
-    return unless $config->robocop_enabled;
+    # Only a robocop in the cluster has a pod to schedule (k482): an
+    # external one runs wherever the operator starts it. A cluster an older
+    # OCP turned robocop on for counts as in the cluster for this run
+    # (OCP::Cmd::Apply::CR::robocop_mode, read earlier in the run).
+    return unless $config->robocop_in_cluster
+        || (ref $self && ($self->{_robocop_mode} // '') eq 'legacy');
     return unless _no_amd64_cp($api);
     return '[WARN] robocop image is amd64 only, but no control-plane Node is amd64: '
         . 'the robocop pod stays Pending and worker joins through robocop do not run. '

@@ -45,6 +45,11 @@ package FakeK8s {
     sub ensure { my ($s, $o) = @_; push @{ $s->{calls} }, [ 'ensure', $o ]; $o }
     sub patch  { my ($s, $kind) = @_; push @{ $s->{calls} }, [ 'patch', $kind ]; {} }
 }
+package InClusterConfig {
+    sub new                { bless {}, shift }
+    sub robocop_in_cluster { 1 }
+    sub robocop_external   { 0 }
+}
 package main;
 
 my $MESSAGE = 'Rex task failed: Cilium state from an earlier cluster is on this machine';
@@ -70,6 +75,8 @@ sub add {
         # Anything past the refusal would reach for the machine: recorded.
         local *OCP::Cmd::Node::Add::_preflight_host = sub { push @{ $k8s->{calls} }, [ 'preflight' ] };
         local *OCP::Cmd::Node::Add::_cli_reconcile  = sub { push @{ $k8s->{calls} }, [ 'reconcile' ]; 1 };
+        # robocop: true in ocp.yaml (k482): its Deployment decides who drives the node.
+        local *OCP::Cmd::Node::Add::_config         = sub { InClusterConfig->new };
         local *STDOUT = $o;
         local *STDERR = $e;
         $rc = eval { $add->execute([], []) };

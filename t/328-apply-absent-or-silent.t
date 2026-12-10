@@ -99,6 +99,9 @@ sub new_apply {
     package RobocopConfig;
     sub new { bless {}, shift }
     sub robocop_security_level { 'secret' }
+    # robocop: true (k482): the step reads the Deployment once, no block check.
+    sub robocop_in_cluster     { 1 }
+    sub robocop_external       { 0 }
     # get('Deployment', 'robocop') answers from {deployment}: 1 for one that
     # is there, or what the read dies with.
     package RobocopApi;

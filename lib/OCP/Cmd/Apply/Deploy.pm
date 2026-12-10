@@ -250,7 +250,8 @@ sub deploy {
     #      first, regardless of robocop_enabled (k480).
     #   2. Ensure OCPNodeProvider + Secret CRs for every provider referenced.
     #   3. Write CP OCPNode CR (phase=Ready, observational).
-    #   4. If robocop_enabled: deploy robocop -- with or without workers.
+    #   4. If robocop runs in the cluster: deploy robocop -- with or without
+    #      workers (robocop_step_wanted).
     #   5. Write Pending OCPNode CR for each worker pool entry.
     #   6. Workers: let a ready robocop drive them (waiting briefly for one
     #      that is still starting), else drive them from the CLI via
@@ -304,16 +305,20 @@ sub deploy {
         }
     }
 
-    # robocop is a component of its own (k173): `robocop.enabled` means robocop
-    # runs, so it is rolled out whether or not ocp.yaml lists a worker -- it
-    # also picks up the OCPNodes `ocp node add` writes later. After the
-    # control-plane joins, which the CLI drives and robocop must not race,
-    # and before the workers, which it may drive. Its gate is the worker gate:
-    # robocop provisions workers and nothing else, so `--only control-planes`
-    # leaves it alone and `--only workers` includes it.
+    # robocop is a component of its own (k173): robocop.run cluster means
+    # robocop runs in the cluster, so it is rolled out whether or not ocp.yaml
+    # lists a worker -- it also picks up the OCPNodes `ocp node add` writes
+    # later. After the control-plane joins, which the CLI drives and robocop
+    # must not race, and before the workers, which it may drive. Its gate is
+    # the worker gate: robocop provisions workers and nothing else, so `--only
+    # control-planes` leaves it alone and `--only workers` includes it.
+    # External or off, apply installs nothing (k482); a cluster an older OCP
+    # turned robocop on for is kept as cluster ('legacy'), and one whose
+    # Deployment could not be read fails the step ('unknown',
+    # robocop_step).
     my $step = $deploy_step + 2;
     my $robocop;
-    if ($config->robocop_enabled && worker_gate($self)) {
+    if (robocop_step_wanted($self, $api, $config) && worker_gate($self)) {
         print "\n";
         print "Step $step: Deploy robocop controller\n";
         $step++;
@@ -325,6 +330,11 @@ sub deploy {
         # leaves the run short of it, as on the reconcile path (k226).
         push @{ $self->{_failed_components} }, 'robocop'
             if $robocop->{state} eq 'failed';
+    }
+    elsif (OCP::Cmd::Apply::CR::robocop_removal_wanted($self, $config) && worker_gate($self)) {
+        # ocp.yaml says robocop does not run in the cluster: what an
+        # earlier apply rolled out there is taken out (k482).
+        OCP::Cmd::Apply::CR::remove_robocop($self, $api, $config);
     }
 
     if (@$workers && worker_gate($self)) {
@@ -399,6 +409,17 @@ sub gpu_after_join {
     return 1;
 }
 
+# Whether this run has a robocop step at all (k482): robocop.run cluster, a
+# cluster an older OCP turned robocop on for ('legacy'), or one where that
+# could not be told ('unknown', which the step fails). External and off have
+# none: apply installs nothing for them. Both apply paths and the dry run ask
+# it (OCP::Cmd::Apply::Drift).
+sub robocop_step_wanted {
+    my ($self, $api, $config) = @_;
+    my $mode = OCP::Cmd::Apply::CR::robocop_mode($self, $api, $config);
+    return ($mode eq 'cluster' || $mode eq 'legacy' || $mode eq 'unknown') ? 1 : 0;
+}
+
 # Whether --only lets the worker side run -- robocop and the worker step: no
 # --only, or --only workers. Both apply paths put it in front of the same
 # steps (OCP::Cmd::Apply::Drift).
@@ -427,6 +448,17 @@ sub worker_gate {
 # worker_step takes it as $deps->{robocop}.
 sub robocop_step {
     my ($self, $api, $config, $deps) = @_;
+
+    # No robocop: block and a Deployment that could not be read (k482): no
+    # telling whether an older OCP turned robocop on here, so nothing is
+    # written for it and nothing removed -- the step fails with the cause.
+    if (OCP::Cmd::Apply::CR::robocop_mode($self, $api, $config) eq 'unknown') {
+        print STDERR '  [!!] robocop not checked: '
+            .($self->{_robocop_mode_error} // 'Deployment ocp-system/robocop could not be read')."\n";
+        print STDERR "       ocp.yaml has no robocop: block; nothing was written or removed for robocop\n";
+        return { state => 'failed', changed => 0 };
+    }
+
     my $level = $config->robocop_security_level;
 
     print "  [..] Deploying robocop controller ($level)...\n";

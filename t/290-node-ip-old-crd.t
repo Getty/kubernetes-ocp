@@ -219,6 +219,9 @@ package AddConfig {
     sub pod_cidr       { '10.42.0.0/16' }
     sub project_dir    { $dir }
     sub gpu_enabled    { 0 }
+    # robocop: true in ocp.yaml (k482): its Deployment decides who drives the node.
+    sub robocop_in_cluster { 1 }
+    sub robocop_external   { 0 }
 }
 
 package main;

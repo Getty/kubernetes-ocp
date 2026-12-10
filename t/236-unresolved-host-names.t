@@ -210,7 +210,10 @@ subtest '4: a teardown that cannot resolve the name: status.message says so' => 
     sub k8s { $io }
     sub list { my ($s, $kind) = @_; FakeList->new($kind eq 'OCPNodeProvider' ? $s->{providers} : []) }
     sub get {
-        my ($s, $kind, %a) = @_;
+        # get(KIND, NAME, namespace => ...) as OCP::ClusterObject asks (k487),
+        # get(KIND, name => NAME, ...) as node add does.
+        my ($s, $kind, @r) = @_;
+        my %a = @r % 2 ? (name => @r) : @r;
         push @{ $s->{calls} }, [ get => $kind ];
         return $s->{providers}[0] if $kind eq 'OCPNodeProvider';
         return $s->{robocop_ready}
@@ -219,6 +222,12 @@ subtest '4: a teardown that cannot resolve the name: status.message says so' => 
         return undef;
     }
     sub ensure { my ($s, $o) = @_; push @{ $s->{calls} }, [ ensure => $o ]; $o }
+}
+{
+    package InClusterConfig;
+    sub new                { bless {}, shift }
+    sub robocop_in_cluster { 1 }
+    sub robocop_external   { 0 }
 }
 my $ssh_provider = {
     metadata => { name => 'ssh-a', namespace => 'ocp-system', annotations => {} },
@@ -238,6 +247,8 @@ sub add_host {
         local *OCP::Cmd::Node::Add::_resolves_here   = sub { $o{resolves} ? 1 : 0 };
         local *OCP::Cmd::Node::Add::_etc_hosts_file  = sub { "$hosts" };
         local *OCP::Cmd::Node::Add::_ssh_keys_note   = sub { '' };
+        # robocop: true in ocp.yaml (k482): its Deployment decides who drives the node.
+        local *OCP::Cmd::Node::Add::_config          = sub { InClusterConfig->new };
         open my $ofh, '>', \$out or die $!;
         open my $efh, '>', \$err or die $!;
         local *STDOUT = $ofh;

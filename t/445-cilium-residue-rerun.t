@@ -253,6 +253,9 @@ sub check_opts {
   # What a control-plane join's tls-san list is read from (k446).
   sub control_planes { [ { provider => 'ssh', host => '10.230.30.51' } ] }
   sub extra_tls_sans { () }
+  # robocop: true in ocp.yaml (k482): its Deployment decides who drives the node.
+  sub robocop_in_cluster { 1 }
+  sub robocop_external   { 0 }
 }
 
 # STDOUT and STDERR of $code, and what it returned.

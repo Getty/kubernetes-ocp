@@ -464,6 +464,8 @@ YAML
         local *OCP::Cmd::Apply::_k8s_api            = sub { $_[0]{_k8s_api} };
         local *OCP::Secrets::read_kubeconfig        = sub { "apiVersion: v1\n" };
         local *OCP::Cmd::Apply::rex_prober          = sub { undef };
+        # A cluster without robocop (k482): no robocop step, no Deployment read.
+        local *OCP::Cmd::Apply::CR::robocop_mode    = sub { 'off' };
         local *OCP::Drift::new                      = sub { bless {}, 'NoDrift' };
         local *NoDrift::detect                      = sub { [] };
         # The GPU step's Node list, which gpu_dry_run asks the detector for (k469).

@@ -226,6 +226,8 @@ workers:
   - name: pool-a
     provider: hetzner
     nodes: 1
+# robocop in the cluster: the token Secret goes in only then (k482).
+robocop: true
 YAML
 
 my $config = OCP::Config->new(file => $tmp->child('ocp.yaml')->stringify);

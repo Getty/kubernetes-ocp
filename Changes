@@ -1,6 +1,29 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - Breaking: robocop is off unless ocp.yaml has a `robocop:` block (`true`,
+      or a map; `run: cluster` is the default, `run: external` runs it
+      outside the cluster). A hetzner provider no longer turns it on. A
+      cluster that still runs robocop with no block keeps it and gets a
+      [WARN] on STDERR to write the block; `robocop: false` makes `ocp apply`
+      remove the Deployment, `robocop-credentials` and the provider token
+      Secret (the token stays in secrets.yaml).
+    - `ocp apply` and `ocp node add` read the provider token from
+      secrets.yaml when the cluster has no token Secret (robocop off or
+      external); `ocp node add` waits for the in-cluster Deployment, or for
+      a fresh liveness Lease when robocop runs externally.
+    - `ocp deploy-robocop` refuses a project without a `robocop:` block or
+      with `run: external`, before touching the cluster, and names the
+      setting to change.
+    - `ocp destroy` deletes a `hetzner-default` node with the local
+      secrets.yaml token when the cluster has no token Secret.
+    - robocop starts from a bundle file (`ROBOCOP_BUNDLE`) outside the
+      cluster: it holds the lease as `robocop-external@<host>`, renews the
+      Lease `ocp-system/robocop-external`, refuses a cluster of another OCP
+      release, and takes distribution and pod CIDR from the OCPCluster
+      object. A bundle readable by group or others is warned about.
+    - `ocp keys secure` with `run: external` rolls no Secret and prints a
+      [WARN] to issue the bundle again and restart robocop.
     - `ocp status` and `ocp version` say how the cluster's recorded OCP
       release compares to this ocp (older: `ocp update`, newer: the image to
       use); `ocp status --json` adds `relation` (same, older, newer,

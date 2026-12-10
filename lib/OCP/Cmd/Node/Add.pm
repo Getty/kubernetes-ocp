@@ -7,6 +7,7 @@ use MooX::Options;
 use JSON::PP ();
 use Path::Tiny ();
 use Socket ();
+use Time::Piece ();
 use OCP::Choices;
 use OCP::Cmd::Apply::AMDGPU ();
 use OCP::Cmd::Apply::Bootstrap ();
@@ -287,8 +288,22 @@ sub _build_cr {
     };
 }
 
+# Whether a robocop is there to drive the node (k482), by where ocp.yaml says
+# it runs:
+#   cluster   its Deployment ocp-system/robocop has a Ready replica
+#   external  its liveness Lease ocp-system/robocop-external is fresh
+#   off       robocop: false or enabled: false -- this command drives the node
+#   no block  the Deployment, as for cluster: a cluster an older OCP turned
+#             robocop on for still runs it (ocp apply says so, CR::robocop_mode);
+#             none there, and this command drives the node
+# Anything not read is "not ready": the CLI drives the node, and OCP::Node's
+# lease keeps it from racing a robocop that does run.
 sub _robocop_ready {
     my ($self, $api) = @_;
+    my $config = $self->_config;
+
+    return $self->_external_robocop_fresh($api) if $config->robocop_external;
+    return 0 unless $config->robocop_in_cluster || !exists $config->spec->{robocop};
 
     my $deploy = eval {
         $api->get('Deployment', name => 'robocop', namespace => 'ocp-system')
@@ -297,6 +312,34 @@ sub _robocop_ready {
 
     my $h = $api->k8s->object_to_struct($deploy);
     return ($h->{status}{readyReplicas} // 0) >= 1;
+}
+
+# The liveness Lease an external robocop renews (OCP::Node's names for it):
+# fresh while renewTime (acquireTime when it has none) plus
+# leaseDurationSeconds is not past. Absent, unreadable or without those
+# fields is not fresh.
+sub _external_robocop_fresh {
+    my ($self, $api) = @_;
+    my $lease = eval {
+        $api->get('Lease', name => $OCP::Node::EXTERNAL_LIVENESS_LEASE,
+            namespace => $OCP::Node::EXTERNAL_LIVENESS_NAMESPACE)
+    } or return 0;
+    my $spec = $api->k8s->object_to_struct($lease)->{spec} // {};
+    my $renewed  = $self->_lease_epoch($spec->{renewTime} // $spec->{acquireTime});
+    my $duration = $spec->{leaseDurationSeconds};
+    return 0 unless defined $renewed && defined $duration
+        && !ref $duration && $duration =~ /\A\d+\z/;
+    return $renewed + $duration >= time ? 1 : 0;
+}
+
+# Epoch seconds of a Kubernetes Time or MicroTime, undef for anything else.
+sub _lease_epoch {
+    my ($self, $time) = @_;
+    return undef unless defined $time && !ref $time;
+    my ($base, $frac) = $time =~ /\A(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z\z/
+        or return undef;
+    my $t = eval { Time::Piece->strptime($base, '%Y-%m-%dT%H:%M:%S') } or return undef;
+    return $t->epoch + ($frac // 0);
 }
 
 # Robocop is doing the work; this only watches the CR it writes.
@@ -370,7 +413,8 @@ sub _cli_reconcile {
         : undef;
 
     my $provider_obj = $provider_h
-        ? eval { OCP::Provider->from_cr($provider_h, k8s => $api) }
+        ? eval { OCP::Provider->from_cr($provider_h, k8s => $api,
+              OCP::Cmd::Apply::CR::local_provider_token($self, $provider_h, $secrets)) }
         : undef;
 
     # The control plane's address comes from cluster_status: what ocp.yaml

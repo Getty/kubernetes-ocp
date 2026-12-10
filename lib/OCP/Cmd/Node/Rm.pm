@@ -6,10 +6,12 @@ use MooX::Cmd;
 use MooX::Options;
 use List::Util qw(first);
 use OCP::Choices;
+use OCP::Cmd::Apply::CR ();
 use OCP::Config;
 use OCP::ErrorLine ();
 use OCP::Node;
 use OCP::Provider;
+use OCP::Secrets;
 
 with 'OCP::Role::Cmd';
 
@@ -271,7 +273,15 @@ sub _provider {
         %key = (ssh_key_path => $key->path);
     }
 
-    my $provider = eval { OCP::Provider->from_cr($prov_cr, k8s => $api, %key) };
+    # The hetzner-default CR's token Secret is in the cluster only while
+    # robocop runs there (k482): without it the token comes from the local
+    # secrets.yaml, decrypted with the age key this command already holds --
+    # no PIN2. Never for a CR from `ocp provider add` (k181).
+    my $provider = eval {
+        OCP::Provider->from_cr($prov_cr, k8s => $api, %key,
+            OCP::Cmd::Apply::CR::local_provider_token($self, $prov_cr,
+                sub { OCP::Secrets->new(project_dir => $self->_config->project_dir) }));
+    };
     die "Cannot build provider '$provider_name': $@"
       . "Nothing was removed.\n"
         unless $provider;

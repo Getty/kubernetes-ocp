@@ -54,7 +54,9 @@ use OCP::SSH;
     }
 }
 
-{ package FakeConfig; sub project_dir { '/nonexistent/project' } }
+# robocop: true in ocp.yaml (k482): its Deployment decides who drives the node.
+{ package FakeConfig; sub project_dir { '/nonexistent/project' }
+  sub robocop_in_cluster { 1 } sub robocop_external { 0 } }
 
 my $ssh_provider = {
     metadata => { name => 'ssh-a', namespace => 'ocp-system', annotations => {} },

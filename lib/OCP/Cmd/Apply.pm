@@ -683,15 +683,17 @@ reboot.
 
 Bootstraps the first control plane imperatively, then switches to a CR-first
 flow: ensures the C<OCPNode>/C<OCPNodeProvider> CRDs, writes one
-C<OCPNodeProvider> (and backing Secret for Hetzner) per unique provider
-referenced in C<ocp.yaml>, writes an observational C<OCPNode> for the CP --
-C<phase: Ready> when its Node is Ready, C<Joining> with the reason when it is
-not (k417) -- and writes a C<Pending> C<OCPNode> per worker-pool entry.
+C<OCPNodeProvider> per unique provider referenced in C<ocp.yaml>, writes an
+observational C<OCPNode> for the CP -- C<phase: Ready> when its Node is Ready,
+C<Joining> with the reason when it is not (k417) -- and writes a C<Pending>
+C<OCPNode> per worker-pool entry.
 
-If C<robocop> is enabled (see L<OCP::Config/robocop_enabled>) the robocop
-Deployment is applied and given 60s to become ready; on success the CLI simply
-polls worker C<OCPNode> phases until terminal (Ready/Failed/timeout). If
-robocop is disabled or fails to come up, the CLI drives each worker directly
-through L<OCP::Node/reconcile_until_ready>.
+If robocop runs in the cluster (L<OCP::Config/robocop_in_cluster>) the robocop
+Deployment and the Hetzner token Secret are applied, and robocop is given 60s
+to become ready; then the CLI polls worker C<OCPNode> phases until terminal.
+Otherwise -- off, C<run: external>, or not ready -- the CLI drives each worker
+through L<OCP::Node/reconcile_until_ready>. No C<robocop:> block plus an old
+robocop Deployment, C<robocop: false> or C<run: external>: see C<robocop_mode>
+and C<remove_robocop> in L<OCP::Cmd::Apply::CR> (k482).
 
 =cut

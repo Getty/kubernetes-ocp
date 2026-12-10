@@ -23,6 +23,8 @@ use strict;
 use warnings;
 use Test::More;
 
+use JSON::PP ();
+
 use Kubernetes::REST::APIError;
 use Path::Tiny ();
 use YAML::XS ();
@@ -124,6 +126,10 @@ sub config_for {
     $dir->child('ocp.yaml')->spew_utf8(YAML::XS::Dump({
         name           => 'k464',
         control_planes => { provider => 'ssh', host => 'police1.k464.test' },
+        # robocop in the cluster (k482): the dry run checks its Secret and
+        # its Deployment. Without a block it reads the Deployment first, and
+        # one it cannot read is the only thing it can say.
+        robocop        => JSON::PP::true,
     }));
     return OCP::Config->new(file => $dir->child('ocp.yaml')->stringify, ocp => $ocp);
 }
