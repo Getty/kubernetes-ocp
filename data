@@ -1,0 +1,18 @@
+---
+class: standard
+created: 2026-12-10T10:57:34Z
+id: 505
+priority: low
+status: backlog
+tags:
+- registry
+- drift
+title: 'registry.local DNS: two leftovers from k439 (override-only import; writer
+  error hint)'
+updated: 2026-12-10T10:57:34Z
+---
+
+Found by the k439 worker (2026-12-10).
+1. OCP::Corefile corefile_imports_custom / import_patterns look only at top-level imports. A Corefile that imports *.override from /etc/coredns/custom inside a block, but has no top-level *.server import, never reads coredns-custom, so a hosts plugin in such an override is still missed. The stock k3s Corefile has both imports, so stock clusters are covered.
+2. The writer refusal (_hosts_twice_error in lib/OCP/Cmd/Apply/Network.pm) does not point at ConfigMap kube-system/coredns-custom the way the probe manual step does since k439.
+Done: both covered with t/ (extend t/338 for 1, the Network writer test for 2).
