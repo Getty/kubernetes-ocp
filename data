@@ -1,0 +1,36 @@
+---
+class: standard
+created: 2026-12-09T17:04:54Z
+depends_on:
+- 501
+- 490
+id: 483
+priority: high
+status: todo
+tags:
+- infra
+- apply
+- secrets
+title: 'ocp snapshot: take an etcd snapshot and bring it home encrypted'
+updated: 2026-12-10T06:32:03Z
+---
+
+ocp snapshot: take an etcd snapshot and bring it home encrypted.
+
+DECISION (product grilling 2026-12-09): one command triggers the distribution's own snapshot on the first control plane over SSH (rke2/k3s etcd-snapshot save, never kubectl), fetches the file into the project directory, age-encrypted for the project recipients, not committed. Where the file goes next is the user's business; OCP has no push. Later, separate card: an optional ocp.yaml block that lets RKE2 write its snapshots to S3 itself.
+WHY: several control planes protect against a dead server, not against a mistake that replicates at once; a single control plane has no copy at all. The snapshot holds every Secret in plaintext, hence the encryption.
+
+VERIFIED FACTS (infra lane 2026-12-09, rke2-docs/k3s-docs at main)
+- rke2|k3s etcd-snapshot save [--name]; file in /var/lib/rancher/DIST/server/db/snapshots/ as on-demand-NODE-UNIXTS; no retention for on-demand files; uncompressed unless --etcd-snapshot-compress.
+- Scheduled snapshots exist by default (every 12 h, 5 kept, on the node only); S3 is built in (etcd-s3-*).
+- An OCP K3s cluster runs on SQLite (no cluster-init). Maintainer: ocp snapshot works on etcd only and refuses on K3s without etcd, naming kubernetes.etcd (k490). No SQLite copy path.
+- Neither the Rexfile nor Rex::Rancher has snapshot save + fetch; generic gaps go on the rex-rancher board.
+
+DEPENDS ON: k501 (join token in secrets.yaml; without it a snapshot cannot be restored on new hosts), k490 (K3s etcd switch, for the refusal).
+
+PLAN
+1. Rex task in share/Rexfile: save with a name carrying cluster, release and timestamp; fetch; delete the remote file afterwards.
+2. OCP::Cmd::Snapshot: takes the cluster lock (k481); streams the file through Crypt::Age into snapshots/ (which ocp init gitignores); no plaintext left in local temp files.
+3. ocp status warns when no snapshot was ever taken only if that is knowable without a second state file (ADR 0022) -- otherwise not.
+
+DONE WHEN: mocked in t/; taken once for real in the lab (k479; xt/test-lab.t scenario waits on this card), decrypted again, and the remote file is gone; README section.
