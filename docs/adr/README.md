@@ -232,6 +232,15 @@ restart, because a reload keeps the previous configuration. k440 brought the
 wording in `lib/` in line, and made two server blocks that share a key a
 rejected Corefile as well, refused by the writer and reported by the probe.
 
+0022 was amended a third time on 2026-12-10, under k439. The decision did not
+move. The 2026-11-07 amendment said that `*.override` files are not read, and
+for one purpose that is superseded: the snippets k3s imports inside the root
+block are read to count `hosts` plugins in that block, and never to answer
+`registry.local`. The maintainer decided that on 2026-11-08 and confirmed the
+build on 2026-12-10. The amendment also records where the build departs from
+the card's plan: the import is not expanded into the parsed Corefile, where
+record lookup would see override records. A separate count does the job.
+
 The product grilling of 2026-12-09 brought one pass under k489, and no
 decision of an existing ADR moved in it. Five ADRs were amended where the code
 had contradicted them. 0010 no longer counts WireGuard and Hubble among the reasons for Cilium:

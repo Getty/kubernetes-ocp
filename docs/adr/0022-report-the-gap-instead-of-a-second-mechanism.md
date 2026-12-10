@@ -159,7 +159,8 @@ the Corefile through one parser, `OCP::Corefile`:
   says why, as a `[WARN]` on STDERR.
 - **OCP still does not write or maintain the snippet.** It writes only the
   inline record in the Corefile's root block. `coredns-custom` is only read.
-- **`*.override` files are not read.** k3s imports them inside the root block,
+- **`*.override` files are not read.** *(Superseded 2026-12-10 for counting
+  `hosts` plugins, see below.)* k3s imports them inside the root block,
   as plugin lines rather than as server blocks, and `OCP::Corefile` expands
   only top-level imports (`t/338-registry-dns-one-reading.t` holds that). A
   second `hosts` there is what this ADR's Context already ruled out.
@@ -219,3 +220,68 @@ maps the name to the control plane does not count as solved there either.
 The decision did not move. The snippet is still the operator's: OCP reads it
 and does not write it. What changed is the condition for counting it as
 solved. Recorded under k440.
+
+## Amendment 2026-12-10 (k439)
+
+The amendment of 2026-11-07 says:
+
+> **`*.override` files are not read.** k3s imports them inside the root block,
+> as plugin lines rather than as server blocks, and `OCP::Corefile` expands
+> only top-level imports (`t/338-registry-dns-one-reading.t` holds that).
+
+For one purpose that no longer holds. The second sentence of this ADR's
+Context says why it matters: a second `hosts` plugin inside the server block
+is forbidden. With override snippets unread, a `hosts` plugin in one of them
+next to the root block's own made CoreDNS reject the Corefile, and neither
+the writer nor the probe saw it. The maintainer decided on 2026-11-08, and
+confirmed the build on 2026-12-10, that the snippets are read for that check
+and for nothing else.
+
+`*.override` snippets imported inside a server block (k3s's root block:
+`import /etc/coredns/custom/*.override`) are read for one purpose only:
+counting the `hosts` plugins in that block.
+`OCP::Corefile::imported_hosts_count` counts the `hosts` plugins at the top
+level of each snippet that an `import` inside the block matches, and
+`doubled_hosts_block` adds them to the block's own. A `hosts` plugin in a
+snippet plus the block's own, or one in each of two snippets, reports the
+block. The writer (`configure_registry_dns`) refuses and dies, and the probe
+(`registry_dns_drift`) reports a `spec` entry with a `manual_step` that
+`ocp apply` does not close. The `manual_step` adds that the second plugin may
+be in the snippets the block imports from `kube-system/coredns-custom`.
+
+Their content never answers a name. A `registry.local` record in an override
+snippet is never the answer: `address_of` does not see it. The writer still
+writes only into the root block's own `hosts` plugin. The snippets are read
+only where the Corefile has a top-level `import` from `/etc/coredns/custom`
+(`OCP::Drift::corefile_imports_custom`, unchanged). Stock k3s has one, and
+RKE2's chart has none.
+
+**The deviation from the decided build.** The card's plan was to expand the
+import inside the root block into the parsed Corefile
+(`OCP::Corefile::_build__expanded`). The state lane did not do that, and the
+main agent accepted it. Expanded lines would sit inside the root block's line
+range, where everything that reads `lines` would see them:
+`record_index`, `address_of`, `bind_addresses` and `without_added_hosts`.
+A record in an override would then become an answer, the opposite of
+"never answers". Every one of those readers would need a flag to skip it.
+A separate count keeps "count only" in one method. `lines`, `depth`,
+`blocks` and `_build__expanded` are unchanged.
+
+`t/338-registry-dns-one-reading.t` claimed that the import inside the root
+block is not expanded. It now claims that the import is read for the `hosts`
+count only and never into the lines that answer. Two subtests drive the writer
+and the probe end to end: a `hosts` plugin in an override is counted, and a
+record in an override never answers. The card records that `make test` passed
+on the suites around it and that four mutations each fail t/338. Nothing was
+run against a live cluster.
+
+One gap stays open. `corefile_imports_custom` looks only at top-level imports.
+A Corefile that imports `*.override` inside a block but has no top-level
+`*.server` import reads no `coredns-custom` at all, so a `hosts` plugin in its
+overrides is still not seen. Stock k3s has both imports, so the stock case is
+covered. The card notes the gap as found and out of scope.
+
+The decision did not move. OCP still writes the record in one place, and the
+snippets are still the operator's: OCP reads them and does not write them.
+What changed is what OCP reads, and the reason it reads it. Recorded under
+k439.
