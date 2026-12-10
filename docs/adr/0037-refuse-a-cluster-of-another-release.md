@@ -195,6 +195,8 @@ The worker writes the data and the release manager writes the bullet.
   `deploy-image` and `node rm` against a newer cluster (an older image
   downgrades the controller today), and the cluster lock for `ocp node add`
   (k487 finding F5).
+  2026-12-10: closed by k494 (node add/rm take the lock) and k495
+  (deploy-robocop, deploy-image, node rm refuse a newer cluster).
 - Open for the maintainer and the release manager (Q8, F6):
   `OCP::Robocop::Manifest` treats `0.001` as the dev placeholder, while
   `dist.ini` uses `version_finder :MainModule`, so the checkout carries the

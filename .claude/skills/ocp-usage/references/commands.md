@@ -193,9 +193,11 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   `OCP::Cmd::Robocop::Bundle`; `ocp robocop` alone dies, subcommand required)
   — only with `robocop.run: external`, else refuses and writes nothing. Takes
   the cluster lock (Lease `ocp-system/ocp-run`, which `apply`, `update`,
-  `destroy`, `node add` and `node rm` take too; `node add` holds it until the
-  node is Ready, released right after the OCPNode write with `--nowait`;
-  `node rm` takes it once the OCPNode is found), refuses a cluster of another release, applies
+  `destroy`, `node add`, `node rm`, `deploy-robocop` and `deploy-image` take
+  too; `node add` holds it until the node is Ready, released right after the
+  OCPNode write with `--nowait`; `node rm` takes it once the OCPNode is found;
+  `deploy-robocop` once `ocp-system` exists, `deploy-image` once the Deployment
+  is found), refuses a cluster of another release, applies
   `share/robocop/external/rbac.yaml`, creates Secret `robocop-external-token`
   only if absent and the liveness Lease `ocp-system/robocop-external`, then
   writes the JSON bundle (format: `OCP::Robocop::Controller::read_bundle` POD)
@@ -206,7 +208,8 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   `ROBOCOP_BUNDLE=PATH robocop controller`.
 - `ocp deploy-robocop` — robocop + CRDs standalone; refuses unless robocop
   runs in the cluster (external, off, no block: nothing deployed, names the line
-  to write). An OCPNode/OCPNodeProvider
+  to write). Takes the cluster lock (k495) and refuses a cluster a newer
+  release stamped, nothing written. An OCPNode/OCPNodeProvider
   CRD in the cluster that declares fields this ocp's does not (one a newer ocp
   installed) is left as it is, with the `[skip]` line `ocp apply` gives it
   (`OCP::Cmd::Apply::CR::skip_newer_crd`, k311; `OCP::Drift::crd_schema_diff`
@@ -221,6 +224,8 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   sets the image together with `OCP_DISTRIBUTION`/`OCP_POD_CIDR` from
   ocp.yaml (k187), then a `restartedAt` annotation patch unless
   `--no-restart`. No Deployment → dies, pointing at `ocp deploy-robocop`.
+  Takes the cluster lock (k495) before the first patch, held through `--wait`,
+  and refuses a cluster a newer release stamped, nothing patched.
   An override, not a setting (k227): the next `ocp apply`/`deploy-robocop`
   writes `robocop.image` (else the CLI's own version) back, and the command
   prints `[WARN] ad-hoc override` when the image differs from that.
@@ -273,6 +278,8 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   (`OCP::Node::_pin_unpinned`). A node that could not be taken off its
   machine is not removed (k175): STDERR, exit 1, the OCPNode stays `Failed`,
   a re-run retries. A lease robocop holds refuses with the holder named.
+  Refuses a cluster a newer release stamped (k495), `--keep-machine` or not:
+  nothing is torn down.
   When the machine cleanup itself failed, the error ends with the way out:
   `--keep-machine` (k229), the same teardown minus the server delete or
   uninstall — no provider built, no cluster key, no PIN2, no host-key check,

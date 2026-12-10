@@ -139,7 +139,7 @@ What each part is doing, so you can adjust it with confidence:
 | `-v ~/.ssh:...:ro` | Read-only, so commands can reach an `ssh`/`local` provider host. Not needed for a pure Hetzner cluster. |
 | `--net=host` (Linux) | Lets the container reach your host's own localhost — needed for `--provider local`. On macOS and Windows, `host.docker.internal` handles this without the flag. |
 | `-e TZ` / `-e LANG` | So the cluster gets your timezone and locale rather than the container's. |
-| `-e OCP_LOCK_HOLDER` | The name `ocp apply`, `update`, `destroy`, `robocop bundle`, `node add` and `node rm` put on the cluster-wide lock, so a second operator is told who is working. Without it the lock names the container (`ocp@<container id>`). |
+| `-e OCP_LOCK_HOLDER` | The name `ocp apply`, `update`, `destroy`, `robocop bundle`, `node add`, `node rm`, `deploy-robocop` and `deploy-image` put on the cluster-wide lock, so a second operator is told who is working. Without it the lock names the container (`ocp@<container id>`). |
 | `--rm -it` | Throw the container away afterwards; keep an interactive terminal for the PIN prompts. |
 
 Check that it works:

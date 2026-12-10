@@ -131,7 +131,7 @@ ocp robocop bundle --force                  # replace the file
 - It works only with `run: external`. With anything else it refuses and writes
   nothing.
 - It takes the cluster lock (the one `ocp apply`, `update`, `destroy`,
-  `node add` and `node rm` take too) and refuses a cluster of another OCP
+  `node add`, `node rm`, `deploy-robocop` and `deploy-image` take too) and refuses a cluster of another OCP
   release, as `ocp apply` does.
 - It applies `share/robocop/external/rbac.yaml`: a ServiceAccount
   `robocop-external` in `ocp-system` with its ClusterRole, Role and bindings.
