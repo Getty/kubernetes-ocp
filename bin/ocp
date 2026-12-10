@@ -55,6 +55,7 @@ __END__
     # Controller
     ocp deploy-robocop                    # deploy robocop and its CRDs
     ocp inject-key                        # hand robocop its key (security_level inject)
+    ocp robocop bundle                    # what an external robocop needs (run: external)
 
 =head1 DESCRIPTION
 

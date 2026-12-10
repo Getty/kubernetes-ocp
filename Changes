@@ -24,6 +24,12 @@ Revision history for OCP
       object. A bundle readable by group or others is warned about.
     - `ocp keys secure` with `run: external` rolls no Secret and prints a
       [WARN] to issue the bundle again and restart robocop.
+    - New `ocp robocop bundle`: for `robocop: { run: external }` it sets up
+      the ServiceAccount, RBAC and liveness Lease and writes one JSON bundle
+      (kubeconfig, join token and URL, robo SSH key, Hetzner token) to
+      `.ocp/robocop-bundle.json` (mode 0600; `--output PATH` or `--output
+      -`), never overwritten without `--force`. Start robocop with
+      `ROBOCOP_BUNDLE`.
     - `ocp status` and `ocp version` say how the cluster's recorded OCP
       release compares to this ocp (older: `ocp update`, newer: the image to
       use); `ocp status --json` adds `relation` (same, older, newer,

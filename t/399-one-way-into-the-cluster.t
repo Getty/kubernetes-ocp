@@ -112,7 +112,9 @@ sub project {
         control_planes => { provider => 'ssh', host => 'cp.k399.invalid' },
         # deploy-robocop installs robocop only where ocp.yaml says it runs
         # in the cluster (k482); without it the command stops before the API.
-        ($o{robocop} ? (robocop => JSON::PP::true) : ()),
+        # robocop bundle runs only where it says external (robocop => 'external').
+        ($o{robocop} ? (robocop => $o{robocop} eq 'external' ? { run => 'external' }
+                                                             : JSON::PP::true) : ()),
     });
     return $dir;
 }
@@ -314,6 +316,8 @@ my @closed_port = (
     [ 'provider rm',     'p-k399' ],
     [ 'deploy-image',    '--image', 'ghcr.io/k399/robocop:1' ],
     [ 'deploy-robocop' ],
+    # k482: refuses before the API unless ocp.yaml says run: external.
+    [ 'robocop bundle' ],
     [ 'kubeconfig',      '--readonly' ],
     # k480: the release is read from the cluster object, not .ocp/status.yaml.
     [ 'version' ],
@@ -322,7 +326,8 @@ my @closed_port = (
 for my $row (@closed_port) {
     my ($words, @args) = @$row;
     subtest "ocp $words, the API does not answer" => sub {
-        my ($status, $out, $err) = run_ocp(project($words eq 'deploy-robocop' ? (robocop => 1) : ()),
+        my ($status, $out, $err) = run_ocp(project($words eq 'deploy-robocop' ? (robocop => 1)
+                                  : $words eq 'robocop bundle' ? (robocop => 'external') : ()),
             split(/ /, $words), @args);
         like $err, qr{\AError: $unreachable\n\z}, 'STDERR: the one line naming the server';
         like $err, qr{\Q$server\E}, 'the server of the kubeconfig';
