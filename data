@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-10T20:23:05Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T20:23:14Z
+created: 2026-12-09T22:33:33Z
+id: 493
+priority: low
+started: 2026-12-10T19:53:16Z
+status: done
+tags:
+- choices
+- keys
+title: 'ocp keys: machines_spec_paths misses private_ip under address: private'
+updated: 2026-12-10T20:23:14Z
+---
+
+Found during k480 step 5c (read from the code, not reproduced). OCP::Role::Cmd::Machines machines_spec_paths declares only host, public_ip and name for control planes. Under address: private, OCP::Config::cluster_status reads private_ip, so ocp keys secure / ocp keys operator add|rm on such a project would die after PIN1 instead of at the up-front shape check. Present since k453. Done: the up-front check covers private_ip and address, with a test that dies before PIN1.
+
+2026-12-10 19:54 Cause confirmed in code: cluster_status -> _first_cp_address reads private_ip under address: private (k453); uses_private_address takes a non-choice address for public silently. Fix: machines_spec_paths declares control_planes[*].private_ip and .address. Regression cases added to t/346 @SHAPES.
+
+2026-12-10 20:04 Also found (not in scope, for the dispatcher): OCP::Role::Cmd::Machines::_machines files every control plane under host // public_ip even under address: private, so the keys commands would SSH to the public address. Behaviour question (which address to reach the machine at), not validation.
+
+2026-12-10 20:04 Done. machines_spec_paths now declares control_planes[1].address always and control_planes[1].private_ip when the first control plane is address: private -- exactly what cluster_status reads (first attempt declared [*].private_ip; t/306 test 3 holds that an unread private_ip blocks nothing, so narrowed to keep that claim). Regression: 3 cases in t/346 @SHAPES (private_ip list under private, address list, address typo); all three fail on HEAD (checked in a detached worktree), pass now. make test TESTS='t/346 t/306 t/400 t/401 t/216 t/485 t/396': Files=7, Tests=84, PASS. Full suite not run (reviewer).
+
+2026-12-10 20:23 Committed in 9b43e86
