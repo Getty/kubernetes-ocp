@@ -56,7 +56,9 @@ Read when: you need the full PIN1/PIN2 key model and which commands prompt.
 - **PIN2 prompts**: `ocp apply`, `ocp ssh`, `ocp update`, `ocp node add`,
   `ocp inject-key`, `ocp deploy-robocop`, `ocp keys secure`, `ocp keys
   operator add|rm` (`ocp keys add-pin2` asks for a new PIN2 twice, not the
-  existing one), `ocp node rm` of an ssh node (not with `--keep-machine`),
+  existing one; `ocp deploy-robocop` and `ocp robocop bundle` need the admin
+  key only when `secrets.yaml` holds no `join_token` and it is read over SSH,
+  k501), `ocp node rm` of an ssh node (not with `--keep-machine`),
   and `ocp destroy` when the node list contains an ssh machine. PIN1
   prompts whenever only `age.key.enc` exists. Read-only paths
   (`ocp status`, drift detection, `--dry-run`) never prompt. They use the

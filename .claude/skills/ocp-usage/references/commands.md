@@ -200,7 +200,9 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   is found), refuses a cluster of another release, applies
   `share/robocop/external/rbac.yaml`, creates Secret `robocop-external-token`
   only if absent and the liveness Lease `ocp-system/robocop-external`, then
-  writes the JSON bundle (format: `OCP::Robocop::Controller::read_bundle` POD)
+  writes the JSON bundle (format: `OCP::Robocop::Controller::read_bundle` POD;
+  the join token comes from `secrets.yaml`, else over SSH from the first control
+  plane, k501)
   to `.ocp/robocop-bundle.json`, mode 0600. `--output -` = STDOUT (refused at a
   terminal), `--force` overwrites. Needs the project key's age identity (it
   holds the robo key). Everything but the payload on STDERR. Revoke: delete the

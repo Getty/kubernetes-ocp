@@ -180,6 +180,7 @@ and the lease of a live install would be taken.
   `robocop-credentials` used to hold a second copy, and that copy is gone.
   Losing police1 means no further control plane can join and no restore is
   possible. k501 (open) stores the token in `secrets.yaml`.
+  2026-12-10: k501 stores it in `secrets.yaml`.
 - **An external robocop is outside OCP's reach.** After `ocp update` it
   refuses the cluster and has to be restarted with the new image and a new
   bundle. `ocp keys secure` cannot reach it either: it rolls no Secret and

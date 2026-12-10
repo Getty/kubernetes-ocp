@@ -49,8 +49,8 @@ Which commands prompt for what:
 | `ocp status`, anything `--dry-run` | nothing — no SSH connection is opened |
 | `ocp apply`, `ocp ssh`, `ocp update`, `ocp node add` | PIN2 (the admin key) |
 | `ocp destroy` | PIN2 when an `ssh`/`local` node is involved |
-| `ocp deploy-robocop` | PIN1 (credentials come out of the encrypted files) |
-| `ocp robocop bundle` | PIN1 (the robo key and the Hetzner token come out of the encrypted files), run with the project key; it reads the join token over SSH from the first control plane with the same key as `ocp deploy-robocop`; with `secret_approved` also the PIN2 approval |
+| `ocp deploy-robocop` | PIN1 (credentials come out of the encrypted files); PIN2 only when `secrets.yaml` holds no join token, because it is then read over SSH from the first control plane with the admin key; with `secret_approved` also the PIN2 approval |
+| `ocp robocop bundle` | PIN1 (the robo key, the join token and the Hetzner token come out of the encrypted files), run with the project key; PIN2 only when `secrets.yaml` holds no join token (read over SSH from the first control plane, as for `ocp deploy-robocop`); with `secret_approved` also the PIN2 approval |
 | `ocp keys secure` | sets PIN1 and PIN2 (each twice); PIN2 once when it continues, or for `--drop-bootstrap` on a secure project |
 | `ocp keys add-pin2` | PIN1 if `age.key` is not already unlocked, then a new PIN2 (twice); nothing when every admin key already has its PIN2 layer |
 | `ocp keys operator add` / `rm` | PIN1, and PIN2 when there are machines to reach |
@@ -249,13 +249,37 @@ reason and the old file stays as it was. Until that apply, `ocp kubeconfig`
 prints a `[WARN]` on STDERR. A kubeconfig you already merged with `ocp
 kubeconfig -e` keeps the old settings until you export it again.
 
-## The join token with robocop off
+## The join token
 
-With robocop off, the join token of the cluster lives only on the first
-control plane, in its `config.yaml`. The CLI reads it over SSH when a node
-joins. It is not in `secrets.yaml`: k501 plans to store it there. Until then,
-anyone with root on the first control plane has it, and no encrypted project
-file holds a copy.
+`secrets.yaml` holds the cluster's join token as `join_token` (k501). It is
+the `node-token` file of the first control plane, in the form
+`K10<CA hash>::server:<secret>`, encrypted like every other value in the file.
+It does not matter whether robocop runs. The token is never printed.
+
+- `ocp apply` stores it at bootstrap: `[ok] Join token saved (encrypted to
+  secrets.yaml)`.
+- On an existing cluster, `ocp apply` stores a missing token and replaces one
+  that differs from the control plane's. It does this only with a key the run
+  already holds, so it never asks for a PIN2 just for this. Without such a
+  key a missing token stays missing and a `[WARN]` says so.
+- Joins read it from `secrets.yaml` first and from the control plane over SSH
+  only when it is not there. With a stored token, the robocop credentials
+  Secret and the bundle need no SSH and no PIN2 for the token.
+
+What it grants: whoever can read the token can join a machine to the cluster,
+as a node or as a control plane. That is every holder of the project key and
+every operator, because an operator is a recipient of `secrets.yaml`. The
+token is also in the Secret `robocop-credentials` when robocop runs in the
+cluster, and in the bundle in clear text.
+
+Why it is stored: the project files alone can then join another control plane
+after the first one is gone, and restore the cluster onto new machines.
+
+Rotation: `ocp keys recipients rm` and `ocp keys operator rm` name
+`join_token` among the secrets to rotate, because a removed recipient could
+read it. `ocp apply` stores the control plane's token when it differs from
+the stored one. The other commands that join machines read the token but do
+not store it yet (k503 plans that).
 
 ## The robocop bundle
 

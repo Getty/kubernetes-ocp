@@ -66,7 +66,8 @@ project key itself cannot be removed.
 That is not the end of it, and the command says so on STDERR: whatever the
 removed recipient could decrypt until now -- every committed version, git
 history included -- stays readable for it. The hint names what to rotate:
-the entries of F<secrets.yaml> (the Hetzner API token) and the cluster admin
+the entries of F<secrets.yaml> (the Hetzner API token, and C<join_token>, which
+lets any machine join the cluster) and the cluster admin
 credentials in F<kubeconfig.yaml>. The private SSH keys in F<keys.yaml> were
 never readable for another recipient (their own age layer is the project
 key's).

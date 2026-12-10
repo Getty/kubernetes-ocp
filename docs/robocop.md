@@ -54,9 +54,10 @@ to a robocop pod in the cluster, and an external robocop has none. Use
 the CLI. Same state machine, different driver. Nothing runs in the cluster
 when your laptop is closed.
 
-The join token for new nodes then lives only on the first control plane, in
-its `config.yaml`. The CLI reads it over SSH when it needs it. It is not in
-`secrets.yaml` yet (k501 plans that).
+The join token for new nodes is in `secrets.yaml` (`join_token`, k501), and
+the CLI reads it from there. Only a project whose `secrets.yaml` has none yet
+reads it over SSH from the first control plane. `ocp apply` stores it. See
+[the join token](security.md#the-join-token).
 
 ### A cluster from an older OCP
 
@@ -222,8 +223,10 @@ and the next `ocp apply` sets the image back to the one above (and prints
 ## How credentials reach it
 
 To join workers, robocop needs the cluster's join token and the private
-automation (robo) SSH key. `robocop.security_level` decides how that material
-gets to it:
+automation (robo) SSH key. The join token comes from `secrets.yaml`, or off
+the first control plane over SSH when `secrets.yaml` has none. With a stored
+token, `ocp deploy-robocop` and `ocp robocop bundle` need no SSH and no PIN2
+for it. `robocop.security_level` decides how the material gets to robocop:
 
 ```yaml
 robocop:
