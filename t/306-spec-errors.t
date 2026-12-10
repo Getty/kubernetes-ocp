@@ -87,7 +87,7 @@ my @POOL_KEYS = qw( name provider nodes host server_type location image labels t
 
 # The sections and keys that are one path each (k400).
 my @SECTIONS = qw( kubernetes network network.pod_cidr network.lb_pool network.l2 cilium registry ssl
-                   system ssh robocop robocop.security_level robocop.image lbipam nocert );
+                   system ssh robocop robocop.security_level robocop.image robocop.run lbipam nocert );
 
 # Every path spec_errors answers for, each entry by *.
 my @ALL = ('name', 'control_planes', 'control_planes[*]', (map { "control_planes[*].$_" } @CP_KEYS),
@@ -221,7 +221,7 @@ my @CORPUS = (
     [ 'system and ssh strings' => { system => { timezone => [ 'a' ], time_zone => 'x' }, ssh => 'x' } ],
     [ 'robocop a string'      => { robocop => 'no' } ],
     [ 'robocop keys'          => { robocop => { enabled => 'yes', enable => 1, security_level => 'foo',
-          image => [ 'a' ] } } ],
+          image => [ 'a' ], run => 'elsewhere' } } ],
     [ 'all of it at once'     => {
           name => [ 'a' ],
           control_planes => [ { provider => 'foo', host => [ 'a' ], count => 1 }, 'x' ],
@@ -438,8 +438,8 @@ subtest 'a path is the lines about its key, and no more' => sub {
         'network.lb_pool';
     is_deeply [ $c->spec_errors('network.l2') ], [ 'network.l2: must be a mapping' ], 'network.l2';
     is_deeply [ $c->spec_errors('robocop') ],
-        [ 'robocop.enable: unknown key (must be ' . OCP::Choices::or_list(qw( enabled security_level image )) . ')' ],
-        'robocop: not its security_level or image';
+        [ 'robocop.enable: unknown key (must be ' . OCP::Choices::or_list(qw( enabled security_level image run )) . ')' ],
+        'robocop: not its security_level, image or run';
     is_deeply [ $c->spec_errors('robocop.security_level') ],
         [ "robocop.security_level: invalid value 'x' (must be "
           . OCP::Choices::or_list(@OCP::Config::ROBOCOP_SECURITY_LEVELS) . ')' ], 'robocop.security_level';
@@ -462,6 +462,8 @@ subtest 'examples: the lines about the key, as validate() says them' => sub {
         [ 'workers[1].taints' => { control_planes => $local, workers => [ $ssh->(taints => 'foo') ] },
                                                                                     qr/\Aworker pool 'w': taints / ],
         [ 'robocop.image'     => { robocop => { image => [ 'a' ] } },               qr/\Arobocop\.image: / ],
+        [ 'robocop.run'       => { robocop => { run => 'external', security_level => 'inject' } },
+                                                                                    qr/\Arobocop\.run: / ],
     ) {
         my ($path, $spec, $about) = @$ex;
         my $c = config_for($spec);
@@ -566,10 +568,10 @@ subtest "validate()'s order and once, however the paths are asked" => sub {
     # k400: every section, asked backwards, in validate()'s order.
     my $all = config_for({ name => [ 'a' ], kubernetes => 'x', network => 'x', cilium => 'x', gpu => 'x',
                            registry => 'x', ssl => 'x', system => 'x', ssh => 'x', nocert => 'x', lbipam => 'x',
-                           robocop => { enabled => 'x', security_level => 'x', image => 'x' },
+                           robocop => { enabled => 'x', security_level => 'x', image => 'x', run => 'x' },
                            control_planes => [ 'x' ], workers => [ $ssh->(labels => 'x', taints => 'y') ] });
     my @every = $all->validate;
-    is scalar(@every), 17, 'validate() has a line in each';
+    is scalar(@every), 18, 'validate() has a line in each';
     is_deeply [ $all->spec_errors(reverse @ALL) ], \@every, 'asked backwards: in its order';
 };
 

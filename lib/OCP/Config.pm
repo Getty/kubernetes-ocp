@@ -465,7 +465,15 @@ sub robocop_enabled {
 }
 
 # The keys of the mapping form, as the robocop: line and an unknown key name them.
-our @ROBOCOP_KEYS = qw( enabled security_level image );
+our @ROBOCOP_KEYS = qw( enabled security_level image run );
+
+# Where robocop runs, read from `robocop.run` (k482): `cluster` -- ocp apply
+# installs it as a Deployment, as robocop: true always did -- or `external`
+# -- ocp installs nothing and the operator starts the image elsewhere. A
+# mapping key rather than a string as robocop: itself, so robocop: keeps the
+# three shapes k315 left it (true, false, a mapping) and robocop: no stays
+# refused.
+our @ROBOCOP_RUNS = qw( cluster external );
 
 # What is wrong with robocop: as a switch, one line each, or nothing (k305,
 # k315): validate() lists the lines and robocop_enabled refuses on them, so
@@ -476,6 +484,7 @@ sub _robocop_errors {
     return () if !defined $val || _is_switch($val);
     return 'robocop: must be true, false or a mapping (' . join(', ', @ROBOCOP_KEYS) . '), not '
         . _shown_value($val) . _boolean_hint('robocop', $val)
+        . (_is_choice($val, @ROBOCOP_RUNS) ? "; write robocop: { run: $val }" : '')
         unless ref $val eq 'HASH';
 
     return (
@@ -638,6 +647,27 @@ sub _raw_robocop_security_level {
     return ref $val eq 'HASH' ? $val->{security_level} : undef;
 }
 
+# What is wrong with robocop.run, one line each, or nothing (k482): a value
+# that is neither of @ROBOCOP_RUNS, and run: external with security_level:
+# inject -- inject hands the key to a robocop pod over a port-forward, and an
+# external robocop has no pod. Absent or null is no line: the default is the
+# accessor's. validate() lists these at robocop.run; the accessor refuses on
+# them, so the two cannot disagree.
+sub _robocop_run_errors {
+    my ($self) = @_;
+    my $val = $self->spec->{robocop};
+    return () unless ref $val eq 'HASH' && defined $val->{run};
+
+    my $run = $val->{run};
+    return 'robocop.run: must be ' . OCP::Choices::or_list(@ROBOCOP_RUNS) . ', not ' . _shown_value($run)
+        unless _is_choice($run, @ROBOCOP_RUNS);
+    return 'robocop.run: external takes no security_level: inject -- inject hands the key to a robocop pod '
+        . 'in the cluster, and an external robocop has none; write security_level: secret or secret_approved, '
+        . 'or run: cluster'
+        if $run eq 'external' && _is_choice($val->{security_level}, 'inject');
+    return ();
+}
+
 # robocop.image (k227): the image the robocop Deployment runs, in the mapping
 # form of the robocop key. Undef when not set -- OCP::Robocop::Manifest then
 # names the CLI's own version. `ocp apply` writes the Deployment on every run,
@@ -667,9 +697,9 @@ sub _image_ref_error {
 
 # Every line under robocop:, each at its path (k400): robocop as a list, a
 # string, a robocop.enabled that is neither true nor false, or a key of the
-# mapping that is none of its three, each read as true and turned robocop on
-# (k305, k315) -- the lines robocop_enabled refuses on; security_level and
-# image at their own paths.
+# mapping that is none of @ROBOCOP_KEYS, each read as true and turned robocop
+# on (k305, k315) -- the lines robocop_enabled refuses on; security_level,
+# image and run at their own paths.
 sub _robocop_lines {
     my ($self) = @_;
     my $robocop = $self->spec->{robocop};
@@ -688,6 +718,9 @@ sub _robocop_lines {
         my $ie = _image_ref_error($robocop->{image});
         push @lines, _tagged('robocop.image' => "robocop.image: $ie") if $ie;
     }
+
+    # robocop.run (k482), same reason again.
+    push @lines, _tagged('robocop.run' => $self->_robocop_run_errors);
 
     return @lines;
 }
@@ -1647,6 +1680,8 @@ said once):
                                  enabled, a key OCP does not know
     robocop.security_level       a level OCP does not know
     robocop.image                no image reference
+    robocop.run                  neither cluster nor external, or external
+                                 with security_level: inject
     workers                      workers that is no list
     workers[I]                   a pool that is no mapping
     workers[I].name              a pool name that is no string
@@ -1684,7 +1719,7 @@ my @CP_PATH_KEYS   = ('provider', (map { $_->[0] } @ONE_NAME_KEYS, @CP_ADDRESS_K
 my @POOL_PATH_KEYS = (qw( name provider nodes ), (map { $_->[0] } @ONE_NAME_KEYS), qw( labels taints ));
 my @SECTION_PATHS  = qw( name kubernetes control_planes network network.pod_cidr network.lb_pool network.l2
                          cilium gateway gpu registry ssl system ssh lbipam nocert robocop robocop.security_level
-                         robocop.image workers );
+                         robocop.image robocop.run workers );
 
 sub spec_errors {
     my ($self, @paths) = @_;

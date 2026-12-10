@@ -85,7 +85,7 @@ my @AT = (
     [ 'robocop'                   => sub { +{ control_planes => $cp->(), robocop => $_[0] } } ],
     (map { my $k = $_;
         [ "robocop.$k"            => sub { +{ control_planes => $cp->(), robocop => { $k => $_[0] } } } ],
-     } qw( enabled security_level image enable )),    # enable: no key of robocop's (k315)
+     } qw( enabled security_level image run enable )),    # enable: no key of robocop's (k315)
     # the other switches (k320)
     (map { my $k = $_;
         [ $k                      => sub { +{ control_planes => $cp->(), $k => $_[0] } } ],

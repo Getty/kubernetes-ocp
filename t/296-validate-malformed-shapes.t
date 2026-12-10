@@ -55,7 +55,7 @@ use OCPTest::Shapes qw( shapes at );
 #      else: a string -- no, off, "false" -- is one Perl calls true, and turned
 #      robocop on. A string that spells a boolean gets a hint naming it, as
 #      gpu: false does;
-#   9. a key under robocop: other than enabled, security_level and image is a
+#   9. a key under robocop: other than enabled, security_level, image and run is a
 #      line, as under network: and cilium: -- robocop: { enable: false } was a
 #      mapping without enabled, so on;
 #  10. robocop_enabled, which every reader of the switch asks (ocp apply, ocp
@@ -379,7 +379,7 @@ subtest 'a name that is no string' => sub {
 
 subtest 'a robocop that is no switch' => sub {
     is_deeply [ errors_for({ control_planes => $local, robocop => [ 'a' ] }) ],
-        [ 'robocop: must be true, false or a mapping (enabled, security_level, image), not a list' ],
+        [ 'robocop: must be true, false or a mapping (enabled, security_level, image, run), not a list' ],
         'a list';
     is_deeply [ errors_for({ control_planes => $local, robocop => { enabled => [ 'a' ] } }) ],
         [ 'robocop.enabled: must be true or false, not a list' ], 'enabled: a list';
@@ -507,7 +507,7 @@ sub config_from_text {
     return OCP::Config->new(file => $f->stringify, ocp => $ocp);
 }
 
-my $ROBOCOP_IS = 'robocop: must be true, false or a mapping (enabled, security_level, image), not ';
+my $ROBOCOP_IS = 'robocop: must be true, false or a mapping (enabled, security_level, image, run), not ';
 
 subtest 'a robocop that is a string is no switch' => sub {
     for my $case ([ 'no', 'false' ], [ 'off', 'false' ], [ '"false"', 'false' ], [ 'FALSE', 'false' ],
@@ -544,14 +544,14 @@ subtest 'a robocop.enabled that is a string is no switch' => sub {
 
 # --- 9. robocop's keys ----------------------------------------------------------
 
-subtest 'a key under robocop: that is none of its three' => sub {
+subtest 'a key under robocop: that is none of its four' => sub {
     is_deeply [ config_from_text("robocop:\n  enable: false\n")->validate ],
-        [ 'robocop.enable: unknown key (must be enabled, security_level, or image)' ],
+        [ 'robocop.enable: unknown key (must be enabled, security_level, image, or run)' ],
         'enable: false -- a typo of enabled, and a mapping without enabled is on';
     is_deeply [ errors_for({ control_planes => $local,
                              robocop => { enabled => JSON::PP::true, level => 'inject', Image => 'x' } }) ],
-        [ 'robocop.Image: unknown key (must be enabled, security_level, or image)',
-          'robocop.level: unknown key (must be enabled, security_level, or image)' ],
+        [ 'robocop.Image: unknown key (must be enabled, security_level, image, or run)',
+          'robocop.level: unknown key (must be enabled, security_level, image, or run)' ],
         'one line each, sorted';
     is_deeply [ errors_for({ control_planes => $local, robocop => {
                     enabled => JSON::PP::true, security_level => 'inject', image => 'raudssus/ocp:1.2.3' } }) ],
