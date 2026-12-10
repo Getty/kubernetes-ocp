@@ -1,0 +1,59 @@
+---
+claimed_at: 2026-12-10T07:01:31Z
+claimed_by: kubernetes-ocp
+class: standard
+created: 2026-12-09T17:04:45Z
+depends_on:
+- 480
+id: 482
+priority: high
+status: in-progress
+tags:
+- robocop
+- apply
+- choices
+- docs
+title: 'robocop only on request: default off, run in the cluster or anywhere else'
+updated: 2026-12-10T07:01:31Z
+---
+
+robocop only on request: off by default, runs in the cluster or anywhere else.
+
+DECISIONS (maintainer, 2026-12-09/10)
+- robocop is off unless ocp.yaml has a robocop: block. A Hetzner provider no longer turns it on.
+- robocop: true or { run: cluster } runs it in the cluster as before; { run: external } runs it on a host the operator picks, from a bundle.
+- Legacy: no block, but the Deployment of an older OCP exists -> kept and maintained as run: cluster, [WARN] on STDERR every apply, nothing removed.
+- robocop: false / enabled: false / run: external while the in-cluster robocop exists -> ocp apply removes the Deployment, Secret robocop-credentials and the provider token Secret, one STDOUT line each; dry run says "would remove".
+- run: external together with security_level: inject is refused.
+- The provider token Secret is written only when robocop runs in the cluster; otherwise the CLI uses the local secrets.yaml token, for hetzner-default only (never for a provider from ocp provider add, k181).
+- External identity: holder robocop-external@HOST; liveness Lease ocp-system/robocop-external, renewed every 15 s (60 s duration). The CLI takes over that holder's node leases only when the Lease is stale or absent; a read error means "alive". robocop starts no reconcile unless the Lease was renewed in the last 30 s.
+- The external Role has no create on leases (Kubernetes cannot limit create to a name, the SA could create the ocp-run lock); ocp robocop bundle creates the Lease with the admin kubeconfig.
+- Bundle format v1 (frozen): JSON, kind ocp-robocop-bundle, version 1, cluster, ocpRelease, image, namespace, kubeconfig (SA robocop-external, with the cluster CA), serverUrl, rke2Token, roboSshKey, providers.NAME.token. Unknown kind/version or a missing key is refused naming the key; extra keys ignored; group/world-readable file warns.
+- An external robocop refuses a cluster of another OCP release and reads distribution/podCidr from the cluster object.
+- ocp robocop bundle writes .ocp/robocop-bundle.json (0600, never overwritten without --force; --output PATH or --output -). No --provider flag, no --rotate (delete Secret robocop-external-token and run again).
+- ocp init --hetzner asks where robocop runs (none default / cluster / external); --robocop none|cluster|external.
+
+DONE ON MAIN
+- Wave A 1bba6a7 6dad1f2 d396328: robocop.run validation; Provider->from_cr token fallback on a 404 Secret; OCPCluster spec.distribution/podCidr; share/robocop/external/rbac.yaml.
+- Wave B 0f31c7b 541f33d cc18ec7: default off, robocop_run/robocop_in_cluster/robocop_external; spec_for writes distribution/podCidr; external lease rule in OCP::Node.
+- Wave C 849ef9c 1582ab1 b41e2a4 59692a3: apply/node add/node rm/deploy-robocop per mode incl. legacy [WARN] and removal; destroy local token; robocop bundle mode; keys secure [WARN] for external. Changes bullets written (Breaking: default off).
+
+IN THE WORKING TREE, NOT COMMITTED (wave D)
+lib/OCP/Cmd/Robocop.pm, lib/OCP/Cmd/Robocop/Bundle.pm (new), lib/OCP/Cmd/Init.pm, bin/ocp (SYNOPSIS), share/robocop/external/rbac.yaml (no create on leases), t/55, t/482-robocop-bundle-cmd.t, t/482-init-robocop.t, t/482-apply-dry-run-robocop.t. Targeted tests green (25 files / 728). Full make test: 381/382, t/399 red because ocp robocop bundle is not in its closed-port table -- fix in progress. Then full suite, commit, push.
+
+LEFT
+1. Wave D commit (above). Changes bullets: ocp robocop bundle; init --robocop.
+2. Wave E docs: docs/configuration.md (robocop keys incl. run), docs/robocop.md (external mode, bundle, join token note), README, skills ocp-usage/ocp-core; ADR 0001 amendment + new ADR 0038 (robocop placement and the external identity).
+   The docs must say: with robocop off the join token lives only on police1 (see k501); an external robocop must be restarted with a new image and bundle after ocp update.
+3. Follow-ups already on the board: k499 (trim external RBAC), k497 (in-cluster RBAC).
+4. Small state-lane follow-up, no card yet: Node/Add.pm duplicates OCP::Node's private lease-time parse; make it one shared helper.
+
+DONE WHEN: items 1-2 on main and one real external-mode run in the lab (k479): bundle cut, robocop started outside, a worker joined through it, liveness Lease taken over after robocop stopped.
+
+Full history of this card: board backup 2026-12-10 (maintainer home), and git log on main.
+
+2026-12-10 06:45 Wave D committed and pushed: rbac 09e8225, robocop bundle 21eeb90, init 3400156
+
+2026-12-10 06:57 Wave E ADRs (ocp-adr-auditor, uncommitted): docs/adr/0001 gains Amendment 2026-12-10 (inline markers on five sentences; split and opt-in stand). New docs/adr/0038-robocop-runs-where-ocp-yaml-says.md (placement, legacy WARN, removal, token Secret gate, external identity + liveness Lease, no create on leases, bundle v1, release refusal; consequence: join token only on police1 with robocop off, k501). docs/adr/README.md: index row 0038, provenance paragraph, 0001 note line fixed. Not confirmed from card or git: which day (12-09 vs 12-10) each decision was made; the WHY of removal, frozen v1 and external mode itself (ADR marks these as derived from code, not maintainer reason); release check is 'Q7 on k482' in code but listed as maintainer decision on card. docs/robocop.md See also still links 0021 (superseded by 0029) and lacks 0038/0003/0029.
+
+2026-12-10 07:01 wave E committed d25a383 296d17c; code, docs and ADRs are complete on main. Card stays in-progress until the lab run (k479) of external mode.
