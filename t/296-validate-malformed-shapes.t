@@ -589,7 +589,9 @@ subtest 'robocop_enabled reads the switch the way validate() does' => sub {
     }
 
     my $c = config_for({ control_planes => { provider => 'hetzner', location => 'fsn1', server_type => 'cx32' } });
-    is $c->robocop_enabled, 1, 'absent: on with a hetzner provider, as before';
+    # k482 replaces the claim 'absent: on with a hetzner provider': robocop
+    # runs only where ocp.yaml asks for it.
+    is $c->robocop_enabled, 0, 'absent: off, even with a hetzner provider (k482)';
 };
 
 # --- 11. a boolean node_ip --------------------------------------------------------

@@ -164,7 +164,7 @@ my $tmpdir = tempdir(CLEANUP => 1);
 
     ok($c->no_cert, 'nocert flag');
     ok($c->lbipam, 'lbipam opt-in flag');
-    ok(!$c->robocop_enabled, 'robocop off without hetzner provider');
+    ok(!$c->robocop_enabled, 'robocop off without a robocop: block');
 }
 
 #

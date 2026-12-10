@@ -75,7 +75,8 @@ sub apply_in {
 my $CAX = "control_planes:\n  provider: hetzner\n  location: fsn1\n  server_type: cax21\n";
 
 subtest 'ocp apply, every control plane ARM: the arch [WARN] on STDERR, counted' => sub {
-    my $r = apply_in(project($CAX));
+    # robocop: true written out: a hetzner provider no longer turns it on (k482).
+    my $r = apply_in(project("robocop: true\n$CAX"));
     is $r->{died}, "k415: stop\n", 'ran up to the stub';
     like $r->{err}, qr/^\[WARN\] robocop image is amd64 only, but every control plane is an ARM server/m,
         'the line, on STDERR';

@@ -439,7 +439,13 @@ sub no_cert { my ($self) = @_; return $self->_switch('nocert', $self->spec) }
 #   mapping        → its `enabled` key when set, else on: writing a robocop
 #                    mapping at all is an explicit opt-in (as gpu: is), and
 #                    enabled:false is how you keep the mapping but turn it off
-#   absent         → the hetzner auto-on rule
+#   absent         → off. A hetzner provider no longer turns it on (k482,
+#                    reversing ADR 0001's auto-on): robocop runs only where
+#                    ocp.yaml asks for it.
+#
+# On means on in either place robocop_run names -- in the cluster or
+# external. A caller that cares where asks robocop_in_cluster or
+# robocop_external.
 #
 # Anything else is refused in validate()'s words (k315): read on, robocop: no
 # was a string Perl calls true, and robocop: { enable: false } a mapping
@@ -449,20 +455,56 @@ sub no_cert { my ($self) = @_; return $self->_switch('nocert', $self->spec) }
 # may read the one ocp.yaml another way than validate() does -- not even in
 # the safe direction, where robocop: yes would mean off.
 sub robocop_enabled {
-    my $self = shift;
+    my ($self) = @_;
+    return defined $self->robocop_run ? 1 : 0;
+}
+
+=method robocop_run
+
+Where robocop runs (k482): C<cluster> -- C<ocp apply> installs it as a
+Deployment in C<ocp-system> -- or C<external> -- ocp installs nothing and the
+operator starts the image elsewhere. Undef when robocop is off: C<robocop:>
+absent, C<false>, or a mapping with C<enabled: false>.
+
+C<robocop: true>, C<< robocop: { enabled: true } >> and a mapping without
+C<run> mean C<cluster>, as they always did; C<< robocop: { run: external } >>
+means C<external>. A hetzner provider turns nothing on.
+
+Refuses, in validate()'s words, everything validate() lists at C<robocop> and
+C<robocop.run> -- robocop: as a string, an unknown key, an C<enabled> that is
+neither true nor false, a C<run> that is neither C<cluster> nor C<external>,
+C<run: external> with C<security_level: inject> -- even when robocop is off,
+so no reader takes the one ocp.yaml another way than validate() does.
+
+=method robocop_in_cluster
+
+1 when L</robocop_run> is C<cluster>, else 0. Refuses as it does.
+
+=method robocop_external
+
+1 when L</robocop_run> is C<external>, else 0. Refuses as it does.
+
+=method robocop_enabled
+
+1 when robocop runs at all -- L</robocop_in_cluster> or L</robocop_external>
+-- else 0. Refuses as L</robocop_run> does.
+
+=cut
+
+sub robocop_run {
+    my ($self) = @_;
     my $val = $self->spec->{robocop};
 
-    _refuse(_robocop_errors($val));
+    _refuse(_robocop_errors($val), $self->_robocop_run_errors);
 
-    if (ref $val eq 'HASH') {
-        return $val->{enabled} ? 1 : 0 if defined $val->{enabled};
-        return 1;
-    }
-    return $val ? 1 : 0 if defined $val;
-
-    return 1 if $self->_any_hetzner_provider;
-    return 0;
+    my $on = ref $val eq 'HASH' ? (defined $val->{enabled} ? $val->{enabled} : 1)
+           :                      $val;
+    return undef unless $on;
+    return ref $val eq 'HASH' && defined $val->{run} ? $val->{run} : 'cluster';
 }
+
+sub robocop_in_cluster { (shift->robocop_run // '') eq 'cluster'  ? 1 : 0 }
+sub robocop_external   { (shift->robocop_run // '') eq 'external' ? 1 : 0 }
 
 # The keys of the mapping form, as the robocop: line and an unknown key name them.
 our @ROBOCOP_KEYS = qw( enabled security_level image run );
@@ -558,17 +600,19 @@ sub _switch_error {
 
 =method robocop_arch_warning
 
-Returns a C<[WARN]> line when robocop is enabled but no control plane can run
-its image, undef otherwise. The robocop image is amd64 only; when every
-control plane is a Hetzner CAX (ARM) server the pod stays Pending and no
-worker joins through robocop. A warning, never a refusal: a mixed cluster, an
-amd64 control plane or C<robocop: false> say nothing.
+Returns a C<[WARN]> line when robocop runs in the cluster
+(L</robocop_in_cluster>) but no control plane can run its image, undef
+otherwise. The robocop image is amd64 only; when every control plane is a
+Hetzner CAX (ARM) server the pod stays Pending and no worker joins through
+robocop. A warning, never a refusal: a mixed cluster, an amd64 control plane,
+C<robocop: false> or an external robocop (C<run: external>, whose host is
+the operator's choice) say nothing.
 
 =cut
 
 sub robocop_arch_warning {
     my ($self) = @_;
-    return unless $self->robocop_enabled;
+    return unless $self->robocop_in_cluster;
 
     my @cps = @{ $self->control_planes };
     return unless @cps;
@@ -664,7 +708,7 @@ sub _robocop_run_errors {
     return 'robocop.run: external takes no security_level: inject -- inject hands the key to a robocop pod '
         . 'in the cluster, and an external robocop has none; write security_level: secret or secret_approved, '
         . 'or run: cluster'
-        if $run eq 'external' && _is_choice($val->{security_level}, 'inject');
+        if $run eq 'external' && defined $val->{security_level} && _is_choice($val->{security_level}, 'inject');
     return ();
 }
 
@@ -723,17 +767,6 @@ sub _robocop_lines {
     push @lines, _tagged('robocop.run' => $self->_robocop_run_errors);
 
     return @lines;
-}
-
-sub _any_hetzner_provider {
-    my $self = shift;
-    for my $cp (@{$self->control_planes}) {
-        return 1 if ($cp->{provider} // '') eq 'hetzner';
-    }
-    for my $pool (@{$self->workers}) {
-        return 1 if ($pool->{provider} // '') eq 'hetzner';
-    }
-    return 0;
 }
 
 # Opt-in flags (default: disabled, set to true to enable)
