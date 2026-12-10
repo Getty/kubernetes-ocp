@@ -1,0 +1,35 @@
+---
+class: standard
+completed: 2026-12-10T08:18:01Z
+created: 2026-12-10T00:41:58Z
+id: 495
+priority: medium
+started: 2026-12-10T03:13:58Z
+status: done
+tags:
+- versions
+- robocop
+title: 'deploy-robocop, deploy-image, node rm: refuse a newer cluster; the deploy
+  commands take the lock'
+updated: 2026-12-10T08:18:20Z
+---
+
+deploy-robocop, deploy-image, node rm: refuse a cluster from a newer OCP release, and take the cluster lock (k487 + k481 follow-up).
+
+PROBLEM: an older image running ocp deploy-robocop over a cluster a newer release stamped downgrades the controller; deploy-image and node rm have the same gap. deploy-robocop and deploy-image also write without the cluster lock.
+
+STATE AFTER k482: deploy-robocop already refuses unless ocp.yaml says robocop runs in the cluster; the release check comes after that refusal. ocp robocop bundle already refuses a cluster of another release.
+
+PLAN
+1. The k487 comparison (OCP::Versions release_relation, OCP::ClusterObject recorded_release) in all three commands: newer or invalid stamp refused, naming the image to use (same refusal text as apply).
+2. deploy-robocop and deploy-image take the cluster lock (role OCP::Role::Cmd::ClusterLock). node rm's lock is k494.
+
+DONE WHEN: t/ per command: newer refused, older/same accepted, absent stamp accepted with the existing line; lock refusal for the two deploy commands.
+
+2026-12-10 07:45 Implementation: OCP::Cmd::Apply::CR::refuse_newer_release (newer/invalid refused with OCP::Versions' refusals, older/same/absent/unstamped pass; refuse_other_release now builds on it). deploy-robocop: ensure ocp-system -> lock -> release, before PIN1 (Bundle's order). deploy-image: after the Deployment read, lock -> release, before the first patch. node rm: release under its k494 lock, --keep-machine too. Destroy no-lock WARN names the lock generically; t/481-destroy-cluster-lock.t expectation updated. Tests next.
+
+2026-12-10 07:59 Done. Helper OCP::Cmd::Apply::CR::refuse_newer_release (newer/invalid refused with OCP::Versions' refusals naming the image; older/same/unstamped/absent pass; read failure dies with cause). deploy-robocop: after the robocop-mode refusal, ensure ocp-system -> lock 'deploy-robocop' -> release, before PIN1 (Bundle's order; the namespace ensure is the only write before a refusal: with no ocp-system there is no object to refuse). deploy-image: Deployment read -> lock 'deploy-image' -> release -> patches, wait under the lock. node rm: release under its k494 lock, --keep-machine too. Destroy no-lock WARN now 'no other ocp command that takes the cluster lock is held off'; t/481-destroy-cluster-lock.t pins it, updated. POD: three commands, ClusterLock, role, Node::Add, Destroy lists. Tests: t/495-deploy-robocop-release.t, t/495-deploy-image-release.t, t/495-node-rm-release.t; fixtures t/54 (fake lock; namespace claim allows the OCPCluster read in ocp-system), t/18c (get signature), FakeClusterLock covers both deploy commands. Mutation-checked (6 mutations, all caught). make test on 99 targeted files: PASS (1288 tests). Also found: README.md OCP_LOCK_HOLDER row, docs/robocop.md and .claude/skills/ocp-usage/references/commands.md still list the lock commands without deploy-robocop/deploy-image (doc-writer).
+
+2026-12-10 08:17 Committed 3a59d60 (code, tests, Changes) and 4075ac9 (prose). Not pushed.
+
+2026-12-10 pushed to origin main by the main agent (3a59d60, 4075ac9), maintainer's standing go-ahead.
