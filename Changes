@@ -14,9 +14,13 @@ Revision history for OCP
       install clears the Cilium leftovers, and the field is removed once the
       node is Ready. On a cluster whose OCPNode CRD predates the field the
       switch is refused before anything is written (run `ocp apply` first).
-    - Fixed: a node reconcile no longer mistakes an error raised on source
-      line 409 for a lost lease race, which could make `ocp node add` wait up
-      to 15 minutes.
+    - Fixed: every "not found" and "conflict" decision, in the node lease
+      and in apply, destroy, status, drift, ssh, node rm, robocop bundle,
+      robocop and the read-only kubeconfig revoke, now reads the error's
+      status code, or for a plain message its text with Perl source
+      locations removed. An error raised on source line 404 or 409 no
+      longer passes as "absent" or as a conflict to retry (which could make
+      `ocp node add` wait up to 15 minutes).
     - registry.local DNS: a hosts plugin in a k3s coredns-custom *.override
       snippet, next to the root block's own, is now reported as the doubled
       hosts plugin CoreDNS rejects; `ocp apply` refuses to write and

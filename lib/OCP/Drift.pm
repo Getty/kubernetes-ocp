@@ -517,7 +517,7 @@ sub cluster_crd {
     my ($self, $api, $name) = @_;
     my $crd = eval { $api->get('CustomResourceDefinition', name => $name) };
     if (my $err = $@) {
-        return undef if "$err" =~ /\b404\b/;
+        return undef if OCP::ErrorLine::api_status_is($err, 404);
         die $err;
     }
     return $crd ? $api->k8s->object_to_struct($crd) : undef;
@@ -1289,7 +1289,7 @@ sub nvidia_gpu_nodes {
         my $selector = "$label=true";
         my $list = eval { $api->list('Node', labelSelector => $selector) };
         if (my $err = $@) {
-            next if "$err" =~ /\b404\b/;
+            next if OCP::ErrorLine::api_status_is($err, 404);
             # In read_or_absent's words since k437: an API error as the
             # line naming the server, no location, no raw body.
             die "could not read Nodes labelled $selector: ".OCP::ErrorLine::cause_line($err)."\n";
@@ -2403,7 +2403,7 @@ OCPNode list leaves the workers out, with the cause carped once.
 sub _unknown_drift {
     my ($self, $err, %e) = @_;
     return unless $err;
-    return if "$err" =~ /\b404\b/;
+    return if OCP::ErrorLine::api_status_is($err, 404);
 
     my $reason = _failed_line($err);
     _say_failed("OCP::Drift::$e{in}: $e{op} $e{object} failed: ", $err);

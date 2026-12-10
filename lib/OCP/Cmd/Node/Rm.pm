@@ -122,7 +122,7 @@ sub execute {
         die "Could not read OCPNode '$name' from the cluster API: "
           . OCP::ErrorLine::cause_line($err, empty => 'no answer') . "\n"
           . "Nothing was removed.\n"
-            unless "$err" =~ /\b404\b/;
+            unless OCP::ErrorLine::api_status_is($err, 404);
     }
     unless ($cr_obj) {
         my @names = $self->_node_names($api, $ns, \my $unread);

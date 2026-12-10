@@ -8,6 +8,7 @@ use OCP;
 use OCP::Choices;
 use OCP::ClusterKey;
 use OCP::Config;
+use OCP::ErrorLine ();
 use OCP::Kubernetes;
 use OCP::Node;
 use OCP::Secrets;
@@ -391,7 +392,7 @@ sub _get_or_undef {
     my ($self, $api, $kind, %args) = @_;
     my $obj = eval { $api->get($kind, %args) };
     if (my $err = $@) {
-        die $err unless $err =~ /\b404\b/;
+        die $err unless OCP::ErrorLine::api_status_is($err, 404);
         return undef;
     }
     return $obj && $kind eq 'OCPNode' ? $api->k8s->object_to_struct($obj) : $obj;

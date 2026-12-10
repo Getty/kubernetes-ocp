@@ -14,6 +14,7 @@ use Rex::Rancher::Distribution;
 use OCP::Choices;
 use OCP::K8s;
 use OCP::KnownHosts;
+use OCP::ErrorLine ();
 use OCP::NodeMeta;
 # ssh_class and rex_class default to these by name. Nothing else in the
 # reconcile path loads them, so without these two lines _install_kubernetes
@@ -403,13 +404,12 @@ sub _get_cr {
 # die appends (" at lib/OCP/Node.pm line 409."). That location used to count:
 # a fake API without update() died "... line 409.", read as the lease's 409,
 # and the CLI waited the whole ready budget out on a lease it could never
-# take (k422).
+# take (k422). The rule lives in OCP::ErrorLine::api_status_is, shared with
+# every other module that tells a status from an error (k507); this method
+# is the override point for OCP::Node.
 sub _api_status_is {
     my ($self, $err, $code) = @_;
-    return ($err->code // 0) == $code ? 1 : 0
-        if Scalar::Util::blessed($err) && $err->can('code');
-    (my $text = "$err") =~ s/ at \S+ line \d+\.?\s*\z//;
-    return $text =~ /\b$code\b/ ? 1 : 0;
+    return OCP::ErrorLine::api_status_is($err, $code);
 }
 
 # update() takes a blessed IO::K8s object and calls ->metadata on it; handing
@@ -490,7 +490,7 @@ sub _lease_holder_gone {
         $self->k8s->get('Pod', $pod, namespace => $self->namespace);
     };
     if (my $err = $@) {
-        return $err =~ /\b404\b/ ? 1 : 0;
+        return $self->_api_status_is($err, 404);
     }
     return 0 unless $obj;
     my $h = $self->_struct($obj);
@@ -1940,7 +1940,7 @@ sub _delete_object {
     return 1 if eval { $self->k8s->delete($kind, $name, @args); 1 };
 
     my $err = $@;
-    return 1 if $err =~ /\b404\b/;
+    return 1 if $self->_api_status_is($err, 404);
 
     warn "[node] delete of $kind/$name failed: $err";
     return 0;
@@ -1968,7 +1968,7 @@ sub _release_finalizer {
     return 1 if $ok;
 
     my $err = $@;
-    return 1 if $err =~ /\b404\b/;
+    return 1 if $self->_api_status_is($err, 404);
     warn '[node] could not remove the teardown finalizer from OCPNode/'
        . $self->name . ": $err";
     return 0;
@@ -1991,7 +1991,7 @@ sub _cordon {
     };
 
     my $err = $@;
-    return 0 if $err =~ /\b404\b/;
+    return 0 if $self->_api_status_is($err, 404);
     die "cordon of Node/$k8s_name failed: $err";
 }
 
@@ -2148,7 +2148,7 @@ sub _converge_node_meta {
         return 1 if $ok;
 
         my $err = $@;
-        if ($err =~ /\b409\b/ && $attempt < 3) {
+        if ($self->_api_status_is($err, 409) && $attempt < 3) {
             my $fresh = eval { $self->k8s->get('Node', name => $name) } or last;
             $node_hash = ref($fresh) eq 'HASH' ? $fresh : $self->k8s->k8s->object_to_struct($fresh);
             next;

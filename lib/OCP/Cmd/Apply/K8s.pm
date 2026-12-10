@@ -198,7 +198,7 @@ sub poll_deployment_ready {
     for my $i (1..$polls) {
         my $deploy = eval { $api->get('Deployment', $name, namespace => $namespace) };
         $read_err = $@;
-        $read_err = undef if $read_err && "$read_err" =~ /\b404\b/;
+        $read_err = undef if $read_err && OCP::ErrorLine::api_status_is($read_err, 404);
         if ($deploy && $deploy->status && ($deploy->status->availableReplicas // 0) > 0) {
             return 1;
         }
@@ -222,7 +222,7 @@ sub resource_exists {
     my ($self, $api, $kind, $name, %opts) = @_;
     my $obj = eval { $api->get($kind, $name, %opts) };
     if (my $err = $@) {
-        return 0 if $err =~ /\b404\b/;
+        return 0 if OCP::ErrorLine::api_status_is($err, 404);
         # In one line, without a Perl source location (k435); an API error
         # as status and destroy say it (k437).
         my $reason = OCP::ErrorLine::cause_line($err);
@@ -253,7 +253,7 @@ sub read_or_why {
     my ($what, $read) = @_;
     my $object = eval { $read->() };
     my $err = $@ or return ($object, undef);
-    return (undef, "$err" =~ /\b404\b/ ? "$what not found"
+    return (undef, OCP::ErrorLine::api_status_is($err, 404) ? "$what not found"
         : "could not read $what: ".OCP::ErrorLine::cause_line($err));
 }
 
@@ -266,7 +266,7 @@ sub read_or_absent {
     my ($what, $read) = @_;
     my $object = eval { $read->() };
     my $err = $@ or return $object;
-    return undef if "$err" =~ /\b404\b/;
+    return undef if OCP::ErrorLine::api_status_is($err, 404);
     die "could not read $what: ".OCP::ErrorLine::cause_line($err)."\n";
 }
 

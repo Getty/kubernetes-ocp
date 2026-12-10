@@ -404,6 +404,46 @@ of it.  C<%opt> goes to L</one_line> (C<mask>, C<empty>).
 
 =cut
 
+# k507: whether a failure is the API's answer $code -- the one place OCP
+# decides a 404 (absent), a 409 (conflict) from an error. k422 found
+# OCP::Node reading /\b409\b/ off the text, which matched the Perl source
+# location a die appends: a fake API without update() died "... at
+# lib/OCP/Node.pm line 409.", read as a lost lease race, and node add waited
+# 900 s on a lease it could never take. Every call site matched that way.
+#
+# An error object with a numeric code (Kubernetes::REST::APIError, a test's
+# fake) is its code, and only its code: a 500 whose message quotes "404" is
+# no 404. Anything else -- a plain die, a wrapper's text -- is its text with
+# every source location taken out as one_line takes them (a wrapping die
+# carries two, a read from STDIN adds ", <STDIN> line N.", a string eval
+# says "(eval N)" for the file), then the code as
+# a word. An object whose code is no number (WWW::Hetzner's 'not_found') is
+# read as text too.
+sub api_status_is {
+    my ($err, $code) = @_;
+    return 0 unless defined $err;
+    if (Scalar::Util::blessed($err) && $err->can('code')) {
+        my $got = $err->code;
+        return $got == $code ? 1 : 0 if defined $got && $got =~ /\A\d+\z/;
+    }
+    (my $text = "$err") =~ s/ at (?:\(eval \d+\)|\S+) line \d+(?:, <[^>]*> (?:line|chunk) \d+)?\.?//g;
+    return $text =~ /\b\Q$code\E\b/ ? 1 : 0;
+}
+
+=func api_status_is
+
+    return undef if OCP::ErrorLine::api_status_is($@, 404);   # absent
+    redo         if OCP::ErrorLine::api_status_is($@, 409);   # conflict
+
+True (C<1>) when C<$err> is the cluster API's answer C<$code>, else C<0>.
+An error object with a numeric C<code> (a L<Kubernetes::REST::APIError>) is
+read by that code alone.  Anything else is read as text, with every Perl
+source location (C< at FILE line N.>, and C<, E<lt>STDINE<gt> line N.> after
+it) taken out first, so a C<die> on source line 404 or 409 is never read as
+that status.  Every status decision on an error in OCP goes through this.
+
+=cut
+
 1;
 
 __END__

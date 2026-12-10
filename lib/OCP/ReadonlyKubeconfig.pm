@@ -9,6 +9,7 @@ use Scalar::Util qw( blessed );
 
 use OCP;
 use OCP::Cmd::Apply::K8s;
+use OCP::ErrorLine ();
 use OCP::Kubeconfig;
 
 # Everything lives in this namespace, next to robocop.
@@ -149,7 +150,7 @@ sub revoke {
       next;
     }
     my $err = $@;
-    next if $err =~ /\b404\b|not found/i;
+    next if OCP::ErrorLine::api_status_is( $err, 404 ) || $err =~ /not found/i;
     croak 'Cannot delete '.$kind.'/'.$n.': '.$err;
   }
   return @deleted;

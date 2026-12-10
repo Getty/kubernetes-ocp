@@ -755,7 +755,7 @@ sub _amd_gpu_slices {
     my ($self, $api) = @_;
     my $list = eval { $api->list('ResourceSlice') };
     if (my $err = $@) {
-        return { state => 'not-served', devices => {} } if $err =~ /\b404\b/;
+        return { state => 'not-served', devices => {} } if OCP::ErrorLine::api_status_is($err, 404);
         $self->_amd_gpu_read_failed('ResourceSlices', $err);
         return { state => 'unknown', devices => undef };
     }
@@ -807,7 +807,7 @@ sub _amd_gpu_daemonset_status {
         $api->get('DaemonSet', name => $ds->{name}, namespace => $ds->{namespace});
     };
     if (my $err = $@) {
-        return { state => 'not-deployed', ready => undef, desired => undef } if $err =~ /\b404\b/;
+        return { state => 'not-deployed', ready => undef, desired => undef } if OCP::ErrorLine::api_status_is($err, 404);
         $self->_amd_gpu_read_failed('DaemonSet '.$ds->{namespace}.'/'.$ds->{name}, $err);
         return { state => 'unknown', ready => undef, desired => undef };
     }

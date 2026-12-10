@@ -1405,7 +1405,7 @@ sub sync_worker_meta {
                 last;
             }
             $err = $@ || "patch returned nothing\n";
-            last unless $err =~ /\b409\b/ && $attempt < 3;
+            last unless OCP::ErrorLine::api_status_is($err, 409) && $attempt < 3;
             # The re-read after the conflict: a 404 is an OCPNode deleted in
             # the meantime, nothing left to patch (a missing one is k26's
             # business); any other failure is what the patch failed with, not
@@ -1722,7 +1722,7 @@ sub remove_robocop {
             print "  [ok] Removed $label: $why\n";
             next;
         }
-        next if "$@" =~ /\b404\b/;    # not there: nothing to say
+        next if OCP::ErrorLine::api_status_is($@, 404);    # not there: nothing to say
         print STDERR "  [!!] Could not remove $label: ".OCP::ErrorLine::cause_line($@)."\n";
         push @{ $self->{_failed_components} }, "remove $label" if ref $self;
     }

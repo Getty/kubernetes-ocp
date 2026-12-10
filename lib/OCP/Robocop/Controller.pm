@@ -1082,7 +1082,7 @@ sub _reconcile_child {
     my $obj = eval { $self->kube->get('OCPNode', name => $name, namespace => $ns) };
     if (my $err = $@) {
         chomp $err;
-        $err =~ /\b404\b/
+        OCP::ErrorLine::api_status_is($err, 404)
             ? $self->log("$name: gone, nothing to reconcile")
             : $self->log_error("ERROR re-reading $name before reconcile, retried later: $err");
         return;

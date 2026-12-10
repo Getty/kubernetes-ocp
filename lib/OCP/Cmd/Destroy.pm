@@ -941,7 +941,7 @@ sub _stop_robocop {
         return 1;
     }
     my $err = $@ // q();
-    return if $err =~ /\b404\b/;
+    return if OCP::ErrorLine::api_status_is($err, 404);
     # One line, as every API error is said (k396).
     my $why = OCP::ErrorLine::cause_line($err);
     print STDERR "  Warning: could not stop robocop ($why);"

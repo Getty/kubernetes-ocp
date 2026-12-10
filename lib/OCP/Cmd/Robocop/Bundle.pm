@@ -286,7 +286,7 @@ sub _ensure_liveness_lease {
     unless ($ok) {
         my $err = $@;
         die "could not create $label in $ns: ".OCP::ErrorLine::cause_line($err)."\n"
-            unless "$err" =~ /\b409\b/;    # created in between: there now
+            unless OCP::ErrorLine::api_status_is($err, 409);    # created in between: there now
     }
     print STDERR "  [ok] created $label\n";
     return;
