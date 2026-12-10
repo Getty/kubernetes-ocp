@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-10T20:05:16Z
+id: 510
+priority: low
+status: backlog
+tags:
+- keys
+- choices
+title: 'ocp keys: _machines SSHes to host//public_ip even under address: private'
+updated: 2026-12-10T20:05:16Z
+---
+
+Found by the k493 worker (2026-12-10). OCP::Role::Cmd::Machines _machines records every control plane under host, else public_ip, even when the entry has address: private. So ocp keys secure --drop-bootstrap and ocp keys operator add|rm would SSH to the public address of a cluster that is meant to be reached privately (cluster_status already reads private_ip there). Decide which address the key commands use under address: private, then align _machines with cluster_status. Done: the choice is written down, _machines follows it, t/ pins it.
