@@ -1,0 +1,21 @@
+---
+class: standard
+created: 2026-12-10T00:42:08Z
+id: 496
+priority: low
+status: backlog
+tags:
+- release
+- versions
+title: 'Dev builds: OCP::Robocop::Manifest treats 0.001 as a dev placeholder, dist.ini
+  carries the next release'
+updated: 2026-12-10T06:25:14Z
+---
+
+Dev builds: which release number does a checkout carry?
+
+Found in the k487 design pass: OCP::Robocop::Manifest treats VERSION 0.001 as a dev placeholder, but dist.ini uses version_finder = :MainModule, so a checkout carries the next release number. Which one holds decides what a dev build stamps into the cluster object and which robocop image it deploys.
+
+MATTERS MORE SINCE k482: the robocop bundle carries ocpRelease and an external robocop refuses a cluster of another release, so the rule decides whether a dev CLI and a dev robocop accept each other.
+
+Needs a maintainer / release-manager decision. Backlog.
