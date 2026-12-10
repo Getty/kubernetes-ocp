@@ -542,10 +542,83 @@ subtest 'k348 imports: the files a top-level import reads' => sub {
     is_deeply [ map { $_->{file} } @{ $cf->blocks } ],
         [ undef, '/etc/coredns/custom/a.server', '/etc/coredns/custom/b.server' ],
         'each block says which file it came from';
-    ok !(grep { /log/ } @{ $cf->lines }), 'the import inside the root block is not expanded';
+    # k439 replaces the claim "the import inside the root block is not
+    # expanded": it is read for the hosts count (imported_hosts_count), and
+    # its content never answers registry.local -- lines leaves it out.
+    ok !(grep { /log/ } @{ $cf->lines }),
+        'k439: the import inside the root block is read for the hosts count only, never into the lines that answer';
     is $cf->address_of('registry.local'), $OLD, 'the imported block answers with its record';
     is $own->address_of('registry.local'), undef, 'which the text alone does not have';
     is $cf->without_added_hosts('registry.local'), $text, 'without_added_hosts reads the text alone';
+};
+
+# k439 (ADR 0022): the stock k3s root block imports the *.override keys of
+# coredns-custom, plugin lines CoreDNS runs inside that block. They are read
+# to count hosts plugins -- a second one there is a Corefile CoreDNS rejects
+# -- and never to answer registry.local.
+my $OVERRIDE_IMPORT = "    import /etc/coredns/custom/*.override\n";
+
+sub with_override_import {
+    my ($corefile) = @_;
+    (my $out = $corefile) =~ s/^(    errors\n)/$1$OVERRIDE_IMPORT/m;
+    return $out . $IMPORT;
+}
+
+my $OVERRIDE_HOSTS = "hosts {\n    $OLD registry.local\n    fallthrough\n}\n";
+
+subtest 'k439: a hosts plugin in an override snippet the root block imports is counted' => sub {
+    my $text  = with_override_import(with_host($ROOT, $CP));
+    my %files = ('/etc/coredns/custom/registry.override' => $OVERRIDE_HOSTS);
+
+    my $own = OCP::Corefile->new(text => $text);
+    is $own->doubled_hosts_block, undef, 'control: without the snippet, one hosts plugin';
+
+    my $cf = OCP::Corefile->new(text => $text, imports => \%files);
+    is $cf->imported_hosts_count($cf->root_block), 1, 'the snippet\'s hosts plugin is counted';
+    my $twice = $cf->doubled_hosts_block;
+    ok $twice && $twice->{root} && !defined $twice->{file},
+        'doubled_hosts_block reports the root block: the distribution\'s hosts plus the snippet\'s';
+
+    my $other = OCP::Corefile->new(text => $text,
+        imports => { '/etc/coredns/custom/registry.override' => "    log\n" });
+    is $other->doubled_hosts_block, undef, 'a snippet without a hosts plugin adds none';
+
+    my $nested = OCP::Corefile->new(text => $text,
+        imports => { '/etc/coredns/custom/registry.override' => "forward . 1.1.1.1 {\n    hosts\n}\n" });
+    is $nested->imported_hosts_count($nested->root_block), 0,
+        'a hosts line inside another plugin\'s config block is no hosts plugin, as in hosts_lines';
+
+    my $elsewhere = OCP::Corefile->new(text => $text,
+        imports => { '/etc/coredns/custom/registry.server' => $OVERRIDE_HOSTS });
+    is $elsewhere->imported_hosts_count($elsewhere->root_block), 0,
+        'a file the import inside the block does not name is not counted';
+
+    my %cm = ('coredns-custom' => { 'registry.override' => $OVERRIDE_HOSTS });
+    my $w = writer($text, %cm);
+    is writer_verdict($w), 'not closed by ocp apply', 'the writer refuses it';
+    like $w->{died}, $TWO_HOSTS, 'naming the doubled hosts plugin';
+
+    my $p = probe($text, %cm);
+    is probe_verdict($p), 'not closed by ocp apply', 'and so does the probe';
+    like $p->{message}, $TWO_HOSTS, 'naming it too';
+    like $p->{manual_step}, qr{snippets it imports from ConfigMap kube-system/coredns-custom},
+        'and pointing at coredns-custom, where the second one lives';
+};
+
+subtest 'k439: a registry.local record in an override snippet never answers' => sub {
+    (my $no_hosts = $ROOT) =~ s/^    hosts .*?^    \}\n//ms;
+    my $text  = with_override_import($no_hosts);
+    my %files = ('/etc/coredns/custom/registry.override' => $OVERRIDE_HOSTS);
+
+    my $cf = OCP::Corefile->new(text => $text, imports => \%files);
+    is $cf->doubled_hosts_block, undef, 'one hosts plugin in all: the snippet\'s';
+    ok $cf->block_for('registry.local')->{root}, 'the root block answers for the name';
+    is $cf->address_of('registry.local'), undef, 'but not with the snippet\'s record';
+    ok !(grep { /\Q$OLD\E/ } @{ $cf->lines }), 'which is not in the lines at all';
+
+    my $written = OCP::Corefile->new(text => with_host($text, $CP), imports => \%files);
+    is $written->address_of('registry.local'), $CP, 'the root block\'s own record is the answer';
+    ok $written->doubled_hosts_block, 'and its hosts plugin next to the snippet\'s is one too many';
 };
 
 subtest 'k348 hosts_lines and without_added_hosts' => sub {

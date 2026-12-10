@@ -1625,10 +1625,10 @@ sub registry_dns_drift {
     # it writes the record into and nothing else (k348); where it does not
     # write, the Corefile stays as it is.
     if (my $now = $answers->doubled_hosts_block) {
-        my $left = $ours
+        my $after = $ours
             ? OCP::Corefile->new(text => $answers->without_added_hosts($REGISTRY_HOSTNAME), imports => $files)
-                ->doubled_hosts_block
-            : $now;
+            : $answers;
+        my $left = $after->doubled_hosts_block;
         my ($where, $tail) = corefile_hosts_twice($left // $now, $ours);
         my $refused = "$REGISTRY_HOSTNAME does not resolve from the CoreDNS Corefile (expected $expected):"
             . " CoreDNS rejects it, as its $where runs the hosts plugin more than once";
@@ -1636,6 +1636,10 @@ sub registry_dns_drift {
 
         if ($left) {
             my $in = defined $left->{file} ? $where : "$where of the Corefile in ConfigMap kube-system/$cm_name";
+            # A hosts plugin an override snippet inside the block imports
+            # counts as well (k439): it lives in coredns-custom
+            $in .= " and the snippets it imports from ConfigMap kube-system/$COREDNS_CUSTOM_CONFIGMAP"
+                if $after->imported_hosts_count($left);
             return {
                 %entry,
                 kind        => 'spec',

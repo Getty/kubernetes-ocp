@@ -212,15 +212,42 @@ sub hosts_lines {
   return grep { $depth->[$_] == 1 && $lines->[$_] =~ /^\s*hosts\b/ } $block->{from} + 1 .. $block->{to} - 1;
 }
 
+# How many hosts plugins the imports inside $block read in: k3s' root block
+# imports /etc/coredns/custom/*.override, plugin lines CoreDNS runs in that
+# block, a hosts plugin among them as well (k439). Read for this count and
+# nothing else (ADR 0022): lines, and with it every record and the address a
+# name gets, leaves them out, so a record in an override never answers.
+sub imported_hosts_count {
+  my ( $self, $block ) = @_;
+  my ( $lines, $depth, $imports ) = ( $self->lines, $self->depth, $self->imports );
+
+  my $count = 0;
+  for my $i ( $block->{from} + 1 .. $block->{to} - 1 ) {
+    next unless $depth->[$i] == 1;
+    my ( $pattern ) = $lines->[$i] =~ /^\s*import\s+(\S+)/ or next;
+    for my $path ( grep { $self->_glob_matches( $pattern, $_ ) } keys %$imports ) {
+      my $level = 0;
+      for my $line ( split /\n/, $imports->{$path} // '', -1 ) {
+        $count++ if $level == 0 && $line =~ /^\s*hosts\b/;
+        $level += $self->_braces($line);
+      }
+    }
+  }
+
+  return $count;
+}
+
 # The first server block that runs the hosts plugin more than once, or undef.
 # Any block, whatever its zone, port or file: CoreDNS sets up every block it
 # reads and rejects the whole Corefile over one of them, so a doubled hosts
 # plugin in a block that answers nothing the cluster asks breaks the name all
-# the same (k393).
+# the same (k393). The hosts plugins an import inside the block reads count
+# too (k439).
 sub doubled_hosts_block {
   my ( $self ) = @_;
   for my $block ( @{ $self->blocks } ) {
-    return $block if ( () = $self->hosts_lines($block) ) > 1;
+    my $hosts = () = $self->hosts_lines($block);
+    return $block if $hosts + $self->imported_hosts_count($block) > 1;
   }
   return;
 }
@@ -355,8 +382,10 @@ The Corefile. Required.
 
 The files a top-level C<import> reads, as C<{ path =E<gt> text }>; none by
 default. An import's pattern reads the paths it matches (C<*> and C<?> within
-one path segment), in name order. An import inside a server block is not
-read.
+one path segment), in name order. An import inside a server block (k3s' root
+block imports C</etc/coredns/custom/*.override>) is read for
+L</imported_hosts_count> only: its content is not in L</lines> and never
+answers a name.
 
 =attr lines
 
@@ -441,7 +470,18 @@ Corefile CoreDNS rejects.
 
 The first server block in L</blocks> that runs the hosts plugin more than
 once, or undef. Every block counts, on any port and imported or not: CoreDNS
-rejects the whole Corefile over any one of them.
+rejects the whole Corefile over any one of them. A block's hosts plugins are
+its own L</hosts_lines> and the ones an import inside it reads
+(L</imported_hosts_count>).
+
+=method imported_hosts_count
+
+  my $n = $corefile->imported_hosts_count( $corefile->root_block );
+
+How many hosts plugins the C<import> lines inside the block read from
+L</imports> (k3s' C<*.override> snippets). These files are read for this
+count only: their lines are not in L</lines>, so a record in one never
+answers a name (L</address_of>).
 
 =method listener
 

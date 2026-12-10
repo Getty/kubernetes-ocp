@@ -1,6 +1,11 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - registry.local DNS: a hosts plugin in a k3s coredns-custom *.override
+      snippet, next to the root block's own, is now reported as the doubled
+      hosts plugin CoreDNS rejects; `ocp apply` refuses to write and
+      `ocp status` names coredns-custom. A record in such a snippet never
+      counts as the registry.local answer.
     - secrets.yaml holds the cluster's RKE2/K3s join token (join_token), so
       the project files alone can join a control plane after the first one
       is lost. `ocp apply` stores it at bootstrap, and on an existing
