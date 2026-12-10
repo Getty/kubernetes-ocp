@@ -4,6 +4,8 @@ use warnings;
 use Test::More;
 
 use lib 'lib';
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # node add / node rm take the cluster lock (k494)
 
 use OCP::Cmd::Node::Add;
 use OCP::SSH;

@@ -24,6 +24,8 @@ use OCP::Provider;
 use OCP::SSH;
 
 with 'OCP::Role::Cmd';
+# It writes the OCPNode and, for a control plane, the cluster object (k494).
+with 'OCP::Role::Cmd::ClusterLock';
 
 option name => (
     is     => 'rw',
@@ -621,6 +623,15 @@ sub execute {
 
     $self->_validate_flags($provider_type, $provider_name);
 
+    # The cluster lock (k481, k494), held to the end of the command -- the wait
+    # for Ready, the control-plane record and the GPU stack are all under it.
+    # Here: every step above only reads, and the provider just read proves
+    # ocp-system, where the Lease lives, is there; every step below writes or
+    # asks for a PIN, which a run refused here is never asked. robocop takes
+    # no ocp-run lock (its node lease is an annotation on the OCPNode), so
+    # holding this one while it drives the node blocks nothing of its.
+    $self->_take_cluster_lock($api, 'node add');
+
     # Before the first write, and before the host preflight's SSH probe and
     # its PIN2 (k290).
     $self->_refuse_unstored_node_ip($api);
@@ -1180,6 +1191,16 @@ one names the image of its release; a stamp that is no release is named as
 recorded. A cluster without the object or without a stamp yet goes on. A read
 that fails stops it with the cause. Same check and words as C<ocp apply>
 (L<OCP::Cmd::Apply::CR>).
+
+It takes the cluster lock (L<OCP::ClusterLock>, the Lease
+C<ocp-system/ocp-run>, via L<OCP::Role::Cmd::ClusterLock>, k494) once the
+input, the release and the provider are checked and before the first write,
+the host probe or PIN2. Another C<ocp apply>, C<ocp update>, C<ocp destroy>, C<ocp robocop bundle>,
+C<ocp node add> or C<ocp node rm> that holds it refuses this command with the
+holder named, and the other way round. The lock is held until the node is
+Ready -- the wait, the control-plane record and the GPU stack are under it --
+or until the command fails; with C<--nowait> it is released right after the
+OCPNode is written. Robocop takes no such lock.
 
 Either way the wait is bounded by C<$OCP::Node::READY_TIMEOUT> — one budget for
 both paths, because the machine takes as long as it takes whoever is driving it

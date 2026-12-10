@@ -9,6 +9,7 @@ use Cwd qw(getcwd);
 
 use lib 'lib';
 use lib 't/lib';
+use OCPTest::FakeClusterLock;   # node add / node rm take the cluster lock (k494)
 
 # Rex first: it puts <cwd>/lib at the front of @INC, and the asserts on %INC
 # below are what show which tree this ran against.

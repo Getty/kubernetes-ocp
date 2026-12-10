@@ -6,6 +6,8 @@ use File::Temp qw( tempdir );
 use Path::Tiny qw( path );
 
 use lib 'lib';
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # node add / node rm take the cluster lock (k494)
 
 use OCP::Cmd::Apply;
 use OCP::Cmd::Node::Add;

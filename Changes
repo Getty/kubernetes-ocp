@@ -57,8 +57,9 @@ Revision history for OCP
       release's components even when the stamp is written differently, and
       lists the breaking changes and manual steps of every release between
       the two, grouped per release.
-    - `ocp apply`, `ocp update` and `ocp destroy` take one cluster-wide lock
-      (Lease `ocp-system/ocp-run`) before their first change. A second run is
+    - `ocp apply`, `ocp update`, `ocp destroy`, `ocp node add` and `ocp node
+      rm` take one cluster-wide lock (Lease `ocp-system/ocp-run`) before
+      their first change. A second run is
       refused on STDERR with the holder, its command, how long it has held
       the lock and when it expires, and exits 1; a dry run takes none. Set
       the holder name with `OCP_LOCK_HOLDER` (the README aliases do). Ctrl-C
@@ -66,6 +67,7 @@ Revision history for OCP
       lock until the control planes are gone and refuses a held lock even
       with `--force`; when the API does not answer it says so once on STDERR
       and tears down anyway.
+      `ocp node add` holds the lock until the node is Ready.
     - `ocp apply` records the control planes and the tls-san list a
       control-plane join carries in the cluster object (OCPCluster
       `status.controlPlanes`, `status.apiServer.tlsSans`), after the first

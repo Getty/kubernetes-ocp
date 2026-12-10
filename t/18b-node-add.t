@@ -5,6 +5,8 @@ use Test::More;
 use JSON::PP ();
 
 use lib 'lib';
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # node add / node rm take the cluster lock (k494)
 
 use OCP::Cmd::Node::Add;
 use OCP::Choices;

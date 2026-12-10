@@ -14,6 +14,8 @@ use OCP::Provider;
 use OCP::Secrets;
 
 with 'OCP::Role::Cmd';
+# It tears a node down and deletes its OCPNode (k494).
+with 'OCP::Role::Cmd::ClusterLock';
 
 option name => (
     is     => 'ro',
@@ -129,6 +131,13 @@ sub execute {
     }
 
     my $cr = $api->k8s->object_to_struct($cr_obj);
+
+    # The cluster lock (k481, k494), held to the end of the command: after
+    # the OCPNode was found -- a name that is none needs no lock, and the
+    # OCPNode just read proves ocp-system, where the Lease lives, is there --
+    # and before the provider's key or PIN2 is asked for and the teardown
+    # writes.
+    $self->_take_cluster_lock($api, 'node rm');
 
     return $self->_remove_keeping_machine($api, $ns, $cr) if $self->keep_machine;
 
@@ -315,6 +324,14 @@ A C<hetzner> node is deleted through the API and asks for no key. An C<ssh>
 in F<ocp.yaml> that L<OCP::Config/validate> refuses stops the command with
 that line before the cluster is asked, unless C<--keep-machine> is given
 (L<OCP::Role::Cmd/refuse_spec_errors>).
+
+It takes the cluster lock (L<OCP::ClusterLock>, the Lease
+C<ocp-system/ocp-run>, via L<OCP::Role::Cmd::ClusterLock>, k494) once the
+OCPNode is found -- a name that matches none needs no lock -- and before the
+provider's key or PIN2 is asked for, and holds it until the command ends.
+Another C<ocp apply>, C<ocp update>, C<ocp destroy>, C<ocp robocop bundle>,
+C<ocp node add> or C<ocp node rm> that holds it refuses this command with the
+holder named, and nothing is torn down. Robocop takes no such lock.
 
 B<A node that could not be taken off its machine is not removed.>  When the
 provider cannot be loaded, the drain does not finish, or the server delete or

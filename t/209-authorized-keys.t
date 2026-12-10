@@ -7,6 +7,8 @@ use Path::Tiny qw(path);
 use Cwd qw(getcwd);
 
 use lib 'lib';
+use lib 't/lib';
+use OCPTest::FakeClusterLock;   # node add / node rm take the cluster lock (k494)
 
 use OCP;
 use OCP::Cmd::Init;

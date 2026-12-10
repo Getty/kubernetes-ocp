@@ -12,6 +12,7 @@ use lib 'lib';
 
 use OCP::Cmd::Apply;
 use lib 't/lib';
+use OCPTest::FakeClusterLock;   # node add / node rm take the cluster lock (k494)
 use OCPTest::FakeClusterObject;
 # k480: apply keeps its hashes and release stamp in the cluster object; here
 # an in-memory one (t/480 drives the real one over a fake API).
