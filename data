@@ -1,0 +1,17 @@
+---
+class: standard
+created: 2026-12-10T11:28:15Z
+id: 506
+priority: low
+status: backlog
+tags:
+- apply
+- cilium
+- robocop
+title: 'ocp apply --clean_cilium_residue: write spec.cleanCiliumResidue on workers
+  robocop joins'
+updated: 2026-12-10T11:28:15Z
+---
+
+Follow-up to k422 (2026-12-10). ocp node add --clean_cilium_residue now writes spec.cleanCiliumResidue for a node robocop joins. ocp apply --clean_cilium_residue does not yet do the same for the workers it creates from ocp.yaml when robocop joins them. Today the way out is ocp node rm plus ocp node add with the switch (documented in the POD). Also open: --nowait still refuses the switch, although it could write the field for robocop to act on.
+Done: apply writes the field on the OCPNodes it creates when robocop drives them (same CRD guard as node add); t/ covers it.
