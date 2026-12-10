@@ -119,10 +119,9 @@ for my $case (@SERVERS) {
         is $mode, 0600, 'which nobody else can read';
         ok !-e $handed, 'gone once the task is done';
 
-        my $kc = $f->{filter}->($NODE_KC);
-        unlike $kc, qr/certificate-authority-data/, 'the filter drops the CA';
-        like $kc, qr/server: https:\S+\n    insecure-skip-tls-verify: true/,
-            'for insecure-skip-tls-verify, as every kubeconfig OCP uses';
+        # k500: no filter, so the node's CA stays and the library verifies
+        # the API server; the address Rex reaches it on is in its certificate.
+        ok !exists $f->{filter}, 'no filter: the cluster CA stays in the kubeconfig';
     };
 
     subtest "$label: an API that does not answer fails the task" => sub {

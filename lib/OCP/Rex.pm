@@ -571,13 +571,10 @@ sub fetch_kubeconfig_ssh {
     my $kubeconfig = Rex::Rancher::Server::patch_kubeconfig_server(
         $result->{stdout}, $self->advertised_host);
 
-    # OCP's policy: remove certificate-authority-data and add
-    # insecure-skip-tls-verify (TLS cert only valid for short hostname, not
-    # FQDN). The Rexfile's _kubeconfig_policy is the same, for the kubeconfig
-    # its tasks use.
-    $kubeconfig =~ s/^\s*certificate-authority-data:.*\n//mg;
-    $kubeconfig =~ s/(server: https:\/\/[^\n]+)/$1\n    insecure-skip-tls-verify: true/g;
-
+    # The cluster CA stays, so every reader verifies the API server (k500):
+    # advertised_host is one of the tls-san entries install_server hands the
+    # server (and 127.0.0.1, the local provider's fallback, is in every
+    # RKE2/K3s certificate), so no tls-server-name is needed either.
     return $kubeconfig;
 }
 
@@ -587,9 +584,10 @@ sub fetch_kubeconfig_ssh {
 
 The server's admin kubeconfig, read over SSH from where the distribution
 writes it (L<Rex::Rancher::Distribution/kubeconfig>), with C<server> pointed at
-C<advertised_host> (L<Rex::Rancher::Server/patch_kubeconfig_server>) and the CA
-replaced by C<insecure-skip-tls-verify>. C<install_server> returns it as
-C<kubeconfig>.
+C<advertised_host> (L<Rex::Rancher::Server/patch_kubeconfig_server>). The
+cluster CA (C<certificate-authority-data>) is kept, so a client verifies the
+API server against it: C<advertised_host> is in the server certificate, as
+one of the tls-san entries. C<install_server> returns it as C<kubeconfig>.
 
 =cut
 

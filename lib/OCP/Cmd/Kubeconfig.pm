@@ -129,6 +129,9 @@ sub _readonly {
         return 0;
     }
 
+    # The readonly kubeconfig takes the admin one's server and CA.
+    $self->_warn_unverified($admin);
+
     my $token = OCP::ReadonlyKubeconfig->ensure($api, $name);
     print OCP::ReadonlyKubeconfig->kubeconfig(
         admin_kubeconfig => $admin,
@@ -177,6 +180,8 @@ sub execute {
         }
     }
 
+    $self->_warn_unverified($kubeconfig);
+
     if ($self->output) {
         # Write to specific file
         my $out_file = $self->output;
@@ -218,6 +223,16 @@ MSG
     return 0;
 }
 
+# An older project's kubeconfig.yaml skips verifying the API server (k500):
+# said on STDERR, with the fix. What goes out is unchanged.
+sub _warn_unverified {
+    my ($self, $kubeconfig) = @_;
+    return unless OCP::Kubeconfig->skips_tls_verify($kubeconfig);
+    print STDERR "[WARN] kubeconfig.yaml does not verify the API server (insecure-skip-tls-verify,\n"
+        . "       no cluster CA). Run 'ocp apply' once: it puts the cluster CA in.\n";
+    return;
+}
+
 # Shorten $HOME to ~ for output
 sub _tilde {
     my ($path) = @_;
@@ -251,6 +266,12 @@ C<--export> merges it into your existing kubeconfig instead of overwriting
 it: cluster, user and context are renamed from the distribution's C<default>
 to the OCP cluster name, entries of other clusters stay untouched, and the
 previous file is kept as F<< <target>.ocp-bak >>. See L<OCP::Kubeconfig>.
+
+A F<kubeconfig.yaml> an OCP before k500 wrote does not verify the API server
+(C<insecure-skip-tls-verify>, no cluster CA). It is handed out as it is,
+with a C<[WARN]> on STDERR: the next C<ocp apply> puts the cluster CA in
+(L<OCP::Cmd::Apply::KubeconfigCA>). C<--readonly> takes server and CA from
+it, so the same warning applies there.
 
 Inside a container the merge target is the container's home directory, so
 C<--export> warns and points at stdout or C<--output> instead.

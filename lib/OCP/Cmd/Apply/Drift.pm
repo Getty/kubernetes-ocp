@@ -9,6 +9,7 @@ use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Deploy;
 use OCP::Cmd::Apply::K8s ();
+use OCP::Cmd::Apply::KubeconfigCA ();
 use OCP::Cmd::Apply::Network;
 use OCP::Cmd::Apply::Workloads ();
 use OCP::Drift;
@@ -198,6 +199,10 @@ sub reconcile_components {
     # the real run refuses would tell another story. No lock: it reads only.
     OCP::Cmd::Apply::CR::refuse_other_release($self->_cluster_object) if $self->dry_run;
     return dry_run_report($self, $config, $cp_ip, $secrets) if $self->dry_run;
+
+    # A kubeconfig.yaml an OCP before k500 wrote skips verifying the API
+    # server: the cluster CA goes in now, one line saying so, or a [WARN].
+    OCP::Cmd::Apply::KubeconfigCA::migrate($self, $secrets, $kubeconfig);
 
     # OCP's CRDs, ocp-system and the cluster object first (k480): the steps
     # below read and record the hashes of what they rolled out there, and an

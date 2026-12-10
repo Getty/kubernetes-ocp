@@ -1,6 +1,12 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - Security: the kubeconfig OCP saves and hands out keeps the cluster CA
+      and verifies the API server; it no longer sets
+      insecure-skip-tls-verify. The next `ocp apply` puts the CA into an
+      older project's kubeconfig.yaml (one line says so); until then
+      `ocp kubeconfig` warns on STDERR. A kubeconfig merged earlier with
+      `ocp kubeconfig -e` keeps the old settings until exported again.
     - Breaking: robocop is off unless ocp.yaml has a `robocop:` block (`true`,
       or a map; `run: cluster` is the default, `run: external` runs it
       outside the cluster). A hetzner provider no longer turns it on. A

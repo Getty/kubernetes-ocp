@@ -159,10 +159,7 @@ subtest 'the library talks to the API through a kubeconfig pointed at the node' 
     is $f->{distribution}, 'rke2', 'the rke2 admin kubeconfig';
     is $f->{file}, $o->{kubeconfig}, 'into the file install_cilium is handed';
     is $f->{server}, '203.0.113.7', 'server at the Rex host';
-    my $ext = $f->{filter}->(
-        "clusters:\n- cluster:\n    certificate-authority-data: QUJD\n    server: https://203.0.113.7:6443\n");
-    unlike $ext, qr/certificate-authority-data/, 'CA dropped';
-    like $ext, qr/insecure-skip-tls-verify: true/, 'as for every kubeconfig OCP uses';
+    ok !exists $f->{filter}, 'no filter: the cluster CA stays, the API server is verified (k500)';
 };
 
 # --- 3. a Cilium that never gets ready fails the task -------------------------

@@ -517,9 +517,9 @@ subtest 'the template OCP wrote before k23 is removed before the start, any othe
 
 # The Rexfile's tasks talk to the API through a kubeconfig
 # Rex::Rancher::Server::fetch_kubeconfig saves on this machine, with the Rex
-# host as server and OCP's policy as filter (t/196, t/178). This is what the
-# library makes of it.
-subtest 'fetch_kubeconfig with OCP\'s policy: the file OCP\'s tasks use' => sub {
+# host as server and no filter (t/196, t/178): since k500 the cluster CA stays,
+# so the library verifies the API server. This is what the library makes of it.
+subtest 'fetch_kubeconfig as OCP calls it: the file OCP\'s tasks use' => sub {
     my $node = "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: QUJD\n"
              . "    server: https://127.0.0.1:6443\n  name: default\n";
     my @cmds;
@@ -529,16 +529,15 @@ subtest 'fetch_kubeconfig with OCP\'s policy: the file OCP\'s tasks use' => sub 
     Rex::Rancher::Server::fetch_kubeconfig(
         distribution => 'k3s',
         server       => '203.0.113.7',
-        filter       => $SANDBOX->can('_kubeconfig_policy'),
         file         => "$file",
     );
     is_deeply \@cmds, [ 'cat /etc/rancher/k3s/k3s.yaml' ], 'read off the node, the k3s admin kubeconfig';
     ok -e $file, 'saved on this machine' or return;
     is +(stat $file)[2] & 07777, 0600, 'mode 0600';
     my $kc = $file->slurp;
-    like $kc, qr{server: https://203\.0\.113\.7:6443\n    insecure-skip-tls-verify: true},
-        'server at the Rex host, TLS verification skipped';
-    unlike $kc, qr/certificate-authority-data|127\.0\.0\.1/, 'no CA, no loopback address left';
+    like $kc, qr{server: https://203\.0\.113\.7:6443}, 'server at the Rex host';
+    like $kc, qr/certificate-authority-data: QUJD/, 'the cluster CA kept';
+    unlike $kc, qr/insecure-skip-tls-verify|127\.0\.0\.1/, 'verification not skipped, no loopback address left';
 };
 
 # --- the NVIDIA runtime PATH for RKE2 ---------------------------------------

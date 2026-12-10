@@ -3,6 +3,7 @@ package OCP::Kubeconfig;
 
 use strict;
 use warnings;
+use MIME::Base64 qw( encode_base64 );
 use Path::Tiny qw(path);
 
 use OCP;
@@ -128,6 +129,56 @@ sub merge {
 
 Merges named entries, replacing same-named ones and appending the rest.
 C<current-context> follows C<$incoming>.
+
+=cut
+
+# Whether any cluster entry of the kubeconfig skips verifying the API server
+# (k500): an older OCP dropped the CA for insecure-skip-tls-verify. A
+# kubeconfig that does not parse is not called skipping.
+sub skips_tls_verify {
+    my ($class, $yaml) = @_;
+    my $kc = eval { $class->parse($yaml) } or return 0;
+    my @skipping = grep { ref $_ eq 'HASH' && ref $_->{cluster} eq 'HASH'
+                          && $_->{cluster}{'insecure-skip-tls-verify'} }
+                        @{ $kc->{clusters} || [] };
+    return @skipping ? 1 : 0;
+}
+
+=method skips_tls_verify
+
+    warn "unverified\n" if OCP::Kubeconfig->skips_tls_verify($yaml);
+
+True when a cluster entry carries a true C<insecure-skip-tls-verify>, which
+a kubeconfig written by an OCP before k500 does.
+
+=cut
+
+# The kubeconfig with $ca_pem (the cluster CA, PEM) as every cluster entry's
+# certificate-authority-data, and nothing left that skips verification or
+# points at another CA file. Everything else is kept as it is.
+sub with_cluster_ca {
+    my ($class, $yaml, $ca_pem) = @_;
+    die "with_cluster_ca: CA certificate required\n"
+        unless defined $ca_pem && $ca_pem =~ /-----BEGIN CERTIFICATE-----/;
+
+    my $kc = $class->parse($yaml);
+    for my $entry (@{ $kc->{clusters} || [] }) {
+        my $cluster = ref $entry eq 'HASH' && ref $entry->{cluster} eq 'HASH'
+            ? $entry->{cluster} : next;
+        delete @{$cluster}{ 'insecure-skip-tls-verify', 'certificate-authority' };
+        $cluster->{'certificate-authority-data'} = encode_base64($ca_pem, '');
+    }
+    return OCP->dump($kc);
+}
+
+=method with_cluster_ca
+
+    my $yaml = OCP::Kubeconfig->with_cluster_ca($yaml, $ca_pem);
+
+The kubeconfig with C<$ca_pem> (PEM) as every cluster's
+C<certificate-authority-data>, and C<insecure-skip-tls-verify> and a
+C<certificate-authority> file reference removed. Dies when C<$ca_pem> holds
+no certificate.
 
 =cut
 

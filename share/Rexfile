@@ -1453,8 +1453,11 @@ sub _cilium_opts {
 # fetch_kubeconfig (rex-rancher k73) reads the admin kubeconfig off the node,
 # points its server at the address Rex reaches the node on -- the one OCP::Rex
 # connects to, which is where OCP reaches the API as well; the library takes
-# none on its own --, applies OCP's policy and writes the file 0600. It dies
-# naming the distribution when the node has no kubeconfig.
+# none on its own -- and writes the file 0600. It dies naming the
+# distribution when the node has no kubeconfig. The cluster CA stays in it
+# (k500): that address is in the server certificate (a control plane's
+# address is a tls-san entry, 127.0.0.1 is in every RKE2/K3s certificate),
+# so the library verifies the API server it talks to.
 sub _local_kubeconfig {
     my ($distribution) = @_;
 
@@ -1462,20 +1465,9 @@ sub _local_kubeconfig {
     Rex::Rancher::Server::fetch_kubeconfig(
         distribution => $distribution,
         server       => "" . connection->server,
-        filter       => \&_kubeconfig_policy,
         file         => $fh->filename,
     );
     return $fh;
-}
-
-# OCP's policy for the kubeconfigs it uses: the CA is dropped for
-# insecure-skip-tls-verify on every server entry. The same policy
-# OCP::Rex::fetch_kubeconfig_ssh applies to the kubeconfig OCP keeps.
-sub _kubeconfig_policy {
-    my ($content) = @_;
-    $content =~ s/^\s*certificate-authority-data:.*\n//mg;
-    $content =~ s/(server: https:\/\/[^\n]+)/$1\n    insecure-skip-tls-verify: true/g;
-    return $content;
 }
 
 # The Gateway API CRDs alone, for a cluster whose Cilium is at its pin but
