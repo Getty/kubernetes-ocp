@@ -1,0 +1,16 @@
+---
+class: standard
+completed: 2026-12-10T13:05:34Z
+created: 2026-12-10T13:05:01Z
+id: 509
+priority: medium
+started: 2026-12-10T13:05:34Z
+status: archived
+tags:
+- provider
+- registry
+title: 'Joins ignore ocp.yaml registry: cache/upstream/name'
+updated: 2026-12-10T13:05:34Z
+---
+
+Found in k137 point 4: OCP::Node never hands registry_cache/registry_upstream/registry_name to the join install task (registry_cfg attribute unused), so a joined control plane or worker gets the NodePort defaults even when ocp.yaml sets registry.cache/upstream/name.
