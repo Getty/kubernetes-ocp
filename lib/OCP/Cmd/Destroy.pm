@@ -14,6 +14,7 @@ use OCP::Config;
 use OCP::ErrorLine ();
 use OCP::Provider;
 use OCP::Secrets;
+use OCP::Versions ();
 
 with 'OCP::Role::Cmd';
 with 'OCP::Role::Cmd::Confirm';
@@ -964,6 +965,37 @@ sub _lock_cluster {
     return;
 }
 
+# The release the cluster records (k487), read once the lock is held, so no
+# other run moves the stamp between the read and the teardown. Returns the
+# refusal when the cluster is newer than this ocp, or records a stamp that
+# is no release; else nothing.
+#
+# A newer cluster is refused, --force or not: an older ocp may misread the
+# OCPNodes and provider records a newer one wrote, and a server it does not
+# find keeps running with nothing left that records it. An older cluster is
+# torn down: refusing it would send someone looking for an old image while
+# its servers bill. No object, or none stamped, is a cluster from before the
+# stamp or an apply that did not finish: torn down as before.
+#
+# Only when the API answers. A read that fails is no reason to stop, as for
+# the lock: said once on STDERR, and the teardown goes on.
+sub _release_refusal {
+    my ($self, $api) = @_;
+    return unless $api;
+    my $recorded = eval { $self->_cluster_object_class->new(api => $api)->recorded_release };
+    unless ($recorded) {
+        print STDERR '[WARN] Could not check which OCP release this cluster records ('
+                   . OCP::ErrorLine::cause_line($@)."); the teardown goes on.\n";
+        return;
+    }
+    return unless $recorded->{state} eq 'recorded';
+    my $release  = $recorded->{version};
+    my $relation = OCP::Versions->release_relation($release);
+    return $relation eq 'newer'   ? OCP::Versions->newer_cluster_refusal($release)
+         : $relation eq 'invalid' ? OCP::Versions->invalid_release_refusal($release)
+         :                          undef;
+}
+
 sub _say_no_lock {
     my ($self, $why) = @_;
     print STDERR "[WARN] No cluster lock taken ($why): another ocp apply, update or\n";
@@ -1010,6 +1042,16 @@ sub execute {
     if (defined(my $refused = $self->_lock_cluster($api))) {
         print STDERR '[!!] '.$refused;
         print STDERR "     Nothing was deleted. Run `ocp destroy` again once that run is done.\n";
+        return 1;
+    }
+
+    # The release the cluster records (k487): a newer one, or a stamp that is
+    # no release, stops the run here, before anything is read or deleted --
+    # --force or not. Leaving execute releases the lock.
+    if (defined(my $refused = $self->_release_refusal($api))) {
+        my ($first, @rest) = split /\n/, $refused;
+        print STDERR '[!!] '.$first."\n";
+        print STDERR '     '.$_."\n" for @rest;
         return 1;
     }
 
@@ -1670,6 +1712,23 @@ the run at once, exit 130 (143), one line on STDERR saying so
 (L<OCP::Role::Cmd::ClusterLock>); the local state is kept, and C<ocp
 destroy> run again finishes the job.
 
+With the lock held, destroy reads the OCP release the cluster records in
+its cluster object (C<OCPCluster ocp-system/cluster>,
+L<OCP::ClusterObject/recorded_release>), still before the node list is read
+and anything is changed.  A cluster that records a newer release than this
+ocp is refused: an older ocp may misread the OCPNodes and provider records
+a newer one wrote, and a server it does not find keeps running with nothing
+left that records it.  The refusal names the image of the cluster's release
+(C<raudssus/ocp:E<lt>releaseE<gt>>) on STDERR, with C<Nothing was changed.>;
+nothing is deleted, robocop is left running, the lock is released, and the
+command returns 1, C<--force> or not.  A stamp that is no OCP release (see
+L<OCP::Versions/release_relation>) is refused the same way, naming the
+value.  A cluster that records an older release, or the same one, is torn
+down -- so is one with no cluster object or no stamp in it.  When the API
+does not answer, nothing is read and nothing is said about the release;
+when the read fails otherwise, one C<[WARN]> line on STDERR says the
+release could not be checked, and why, and the teardown goes on.
+
 C<ocp apply> keeps what the cluster became in its cluster object,
 C<OCPCluster ocp-system/cluster>, which lives in the cluster and goes with it:
 destroy does not touch it.  A checkout from before that object may still hold
@@ -1733,6 +1792,10 @@ C<--force> does not skip the cluster lock (see L</DESCRIPTION>): it
 confirms this teardown, it does not overrule another run.  A cluster locked
 by a running C<ocp apply>, C<update> or C<destroy> is refused with
 C<--force> as without it.
+
+Nor does it skip the release check (see L</DESCRIPTION>): a cluster that
+records a newer OCP release than this ocp, or a stamp that is no release,
+is refused with C<--force> as without it.
 
 =opt keep_status
 

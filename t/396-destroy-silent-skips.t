@@ -200,6 +200,8 @@ sub run_destroy {
         no warnings 'redefine';
         # The cluster lock is t/481-destroy-cluster-lock.t's: taken here without an API call.
         local *OCP::ClusterLock::acquire = sub { $_[0] };
+        # The release stamp is t/487-destroy-release.t's: none recorded here.
+        local *OCP::ClusterObject::recorded_release = sub { +{ state => 'absent', version => undef } };
         local *OCP::Provider::for_spec = sub {
             my ($class, $spec) = @_;
             return FakeProvider->new(type => $spec->{provider}, token => $token);

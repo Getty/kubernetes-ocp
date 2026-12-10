@@ -1,6 +1,10 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp destroy` refuses a cluster that records a newer OCP release, or a
+      stamp that is no release, before anything is deleted, and names the
+      image to use; `--force` does not override it. If the stamp cannot be
+      read, one warning says so and the teardown goes on.
     - `ocp apply` (also `--dry-run`) and `ocp node add` refuse a cluster
       whose object records another OCP release before writing anything: an
       older one names `ocp update`, a newer one the image of its release
