@@ -6,6 +6,7 @@ use MooX::Cmd;
 use MooX::Options;
 use Path::Tiny qw(path);
 use File::Copy qw(copy move);
+use JSON::PP ();
 
 use OCP;
 use OCP::Choices;
@@ -71,6 +72,17 @@ option ssh_key => (
     doc    => 'Use existing SSH private key (e.g. ~/.ssh/id_ed25519)',
 );
 
+# Where robocop runs (k482): the answer the --hetzner question asks for, as a
+# flag for a run with no terminal. Off is the default, as an ocp.yaml without
+# a robocop: block means.
+our @ROBOCOP_PLACES = qw( none cluster external );
+
+option robocop => (
+    is     => 'ro',
+    format => 's',
+    doc    => 'Where robocop runs: none (default), cluster or external',
+);
+
 # The provider that lands in ocp.yaml. Hetzner is the default because that is
 # what the spec means everywhere else: OCP::Config's _default_spec, write_spec
 # and validation all read an absent provider as hetzner. It is also the only
@@ -98,6 +110,10 @@ has _picker => (is => 'rw');
 # applies OCP::Config's defaults exactly as before.
 has _location    => (is => 'rw');
 has _server_type => (is => 'rw');
+
+# Where robocop runs, from --robocop or the --hetzner question; undef writes
+# no robocop: block.
+has _robocop_place => (is => 'rw');
 
 # What init reads of an ocp.yaml it keeps, declared as its spec_paths: the
 # first control plane's provider (_effective_provider), which decides whether
@@ -154,8 +170,21 @@ sub execute {
         );
     }
 
+    if (defined $self->robocop && !grep { $_ eq $self->robocop } @ROBOCOP_PLACES) {
+        die OCP::Choices::unknown('robocop place', $self->robocop, [ @ROBOCOP_PLACES ]);
+    }
+
     my $project_dir = path('.');
     my $config_file = $self->ocp->config;
+
+    # --robocop writes the robocop: block of a NEW ocp.yaml. One that is kept
+    # is never changed by init (_augment_existing_config adds no block), so
+    # the flag would do nothing: said before anything is done.
+    die "--robocop: $config_file exists and init keeps it, so the flag would be\n"
+      . "ignored. Nothing was done. Write the robocop: block into $config_file\n"
+      . "yourself, or pass --force to write the file anew.\n"
+        if defined $self->robocop && -f $config_file && !$self->force;
+    $self->_robocop_place($self->robocop);
 
     print "Initializing OCP project...\n\n";
 
@@ -329,6 +358,16 @@ sub execute {
     }
 
     #
+    # Step 6.6: where robocop runs (k482)
+    #
+    # Recommended with Hetzner, so the --hetzner path asks; off stays the
+    # default, and a run with no terminal or --robocop asks nothing.
+    if ($self->hetzner && $self->_provider eq 'hetzner' && (!$has_config || $self->force)
+        && !defined $self->robocop) {
+        $self->_prompt_robocop;
+    }
+
+    #
     # Step 7: ocp.yaml
     #
     if ($has_config && !$self->force) {
@@ -376,6 +415,7 @@ sub execute {
         $opts{server_type} = $self->_server_type if $self->_server_type;
 
         OCP::Config->write_spec($config_file, %opts);
+        $self->_write_robocop_block($config_file);
         print "[ok] Created $config_file\n";
         if ($system && %$system) {
             my @parts;
@@ -982,6 +1022,42 @@ sub _prompt_hetzner_control_plane {
 # the Perl source locations croak and LWP append, and with the token masked
 # should an answer ever echo it back. OCP::ErrorLine, shared with the keys
 # commands since k342.
+# The --hetzner question: where robocop runs. Only at a terminal; Enter, a
+# closed STDIN or an answer not on the list keeps none.
+sub _prompt_robocop {
+    my ($self) = @_;
+    return unless $self->_interactive;
+
+    print "\n";
+    print "robocop replaces failed workers and brings new ones up while this machine\n";
+    print "is off. Recommended with Hetzner. Without it, ocp apply brings every node up.\n";
+
+    my $place = _pick('Where should robocop run?', [
+        { value => 'none',     label => 'none      -- no robocop, no provider token in the cluster' },
+        { value => 'cluster',  label => 'cluster   -- in the cluster, installed by ocp apply' },
+        { value => 'external', label => 'external  -- anywhere else, from `ocp robocop bundle`' },
+    ], 'none');
+
+    $self->_robocop_place($place);
+    printf "[ok] robocop: %s\n", $place // 'none';
+    return;
+}
+
+# The robocop: block of a new ocp.yaml: robocop: true for the cluster,
+# robocop: { run: external } outside it, none at all for none -- off is what
+# an ocp.yaml without the block means. Added to the file write_spec wrote.
+sub _write_robocop_block {
+    my ($self, $config_file) = @_;
+    my $place = $self->_robocop_place // 'none';
+    return if $place eq 'none';
+
+    my $ocp  = OCP->instance;
+    my $spec = $ocp->load_file($config_file);
+    $spec->{robocop} = $place eq 'cluster' ? JSON::PP::true() : { run => 'external' };
+    $ocp->dump_file($config_file, $spec);
+    return;
+}
+
 sub _catalogue_error {
     my ($self, $err, $token) = @_;
     return OCP::ErrorLine::one_line($err, mask => $token);
@@ -1163,6 +1239,9 @@ __END__
     # Without git initialization
     ocp init --nogit
 
+    # Where robocop runs (asked by --hetzner at a terminal)
+    ocp init --robocop external
+
 =head1 DESCRIPTION
 
 Initializes an OCP project with intelligent defaults. Checks what already
@@ -1202,6 +1281,23 @@ source locations are left out, and the API token is masked should an answer
 ever echo it back. The init then continues with the defaults C<OCP::Config>
 writes. A catalogue that was read, but in which no location offers a server
 type that can be ordered, gets a line of its own and the same outcome.
+
+=head2 Where robocop runs
+
+C<--robocop none|cluster|external> writes the C<robocop:> block of a new
+F<ocp.yaml>: C<cluster> writes C<robocop: true> (L<OCP::Cmd::Apply> installs
+it in the cluster), C<external> writes C<< robocop: { run: external } >>
+(L<OCP::Cmd::Robocop::Bundle> hands it what it needs), C<none> writes no block
+-- robocop is off by default, and C<ocp apply> brings every node up itself.
+Any other value is refused naming the three. An F<ocp.yaml> that init keeps
+(no C<--force>) is never changed, so C<--robocop> is refused there, before
+anything is done.
+
+Without the flag, C<--hetzner> on a new F<ocp.yaml> asks the same at a
+terminal, after the control-plane placement: robocop is recommended with
+Hetzner, and C<none> stays the default -- Enter, a closed STDIN or an answer
+not on the list keep it. With no terminal nothing is asked and no block is
+written.
 
 =head2 The project age key
 
