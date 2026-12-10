@@ -131,6 +131,9 @@ has _cr_hetzner_error => (is => 'ro', default => sub { {} });
 # The adapter built from the local token, if there is one.
 has _local_hetzner => (is => 'rw');
 
+# That token itself, for the hetzner-default CR whose Secret is absent (k482).
+has _local_token => (is => 'rw');
+
 # Set by every line that says destroy leaves something standing on purpose --
 # "NOT torn down", and the k98 report's "NOT deleted" -- so the run ends on a
 # line that says so, never on "Cluster destroyed.", and exits 1 (k354). It
@@ -574,9 +577,17 @@ sub _ocpnode_entries {
 # servers are deleted by id and searched by the cluster name passed in
 # explicitly, and a provider CR in this cluster's ocp-system serves this
 # cluster -- so the name is filled in rather than the token thrown away.
+#
+# The token Secret is in the cluster only while robocop runs there (k482).
+# For hetzner-default -- the CR `ocp apply` derives from secrets.yaml -- the
+# local token stands in when that Secret is not there (a 404; a Secret that
+# is there wins). A CR from `ocp provider add` is never handed it: it may
+# hold another Hetzner project's token (k181), and a missing Secret there
+# stays the reason it gave none.
 sub _build_cr_hetzner {
     my ($self, $config, $api) = @_;
-    my $crs = $self->_provider_crs;
+    my $crs   = $self->_provider_crs;
+    my $local = $self->_local_token;
     for my $name (sort keys %$crs) {
         my $cr = $crs->{$name};
         next unless ($cr->{spec}{type} // '') eq 'hetzner';
@@ -585,8 +596,10 @@ sub _build_cr_hetzner {
         $spec->{clusterName} = $config->name
             unless length($spec->{clusterName} // '');
 
+        my %token = $name eq 'hetzner-default' && length($local // '')
+            ? (token => $local) : ();
         my $prov = eval {
-            OCP::Provider->from_cr({ %$cr, spec => $spec }, k8s => $api);
+            OCP::Provider->from_cr({ %$cr, spec => $spec }, k8s => $api, %token);
         };
         if ($prov) {
             $self->_cr_hetzner->{$name} = $prov;
@@ -1029,6 +1042,7 @@ sub execute {
         );
     }
     $self->_local_hetzner($hetzner_prov);
+    $self->_local_token($hetzner_token);
 
     # The cluster API, if it still answers: its OCPNodes are the only record
     # of the workers robocop brought up (k177), its provider CRs hold the
