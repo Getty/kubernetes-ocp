@@ -1,0 +1,29 @@
+---
+claimed_at: 2026-12-10T13:35:39Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T13:35:39Z
+created: 2026-12-10T12:03:19Z
+id: 507
+priority: medium
+started: 2026-12-10T13:35:39Z
+status: done
+tags:
+- state
+- bug
+title: 'OCP::Node: read API status codes from the error object, not by regex on the
+  message'
+updated: 2026-12-10T13:35:48Z
+---
+
+Found in k422 (2026-12-10). _acquire_lease read any error matching /\b409\b/ as a lost lease race. A die at "lib/OCP/Node.pm line 409" therefore made a broken API look like a held lease, and node add waited up to 900 s. k422 added OCP::Node::_api_status_is($err, $code): it uses ->code when the error object has one, and otherwise strips " at FILE line N." first. It now covers _acquire_lease (409) and _get_cr (404).
+
+Still on bare regexes, fragile in the same way: _lease_holder_gone (404), the teardown 404 checks, _converge_node_meta (409). grep lib/ for other /\b40[49]\b/ text matches on errors as well (Provider, Cmd::*).
+
+Done: every API status decision goes through _api_status_is (or one shared helper outside OCP::Node if other modules need it); a test per call site where a die carrying "line 404"/"line 409" is not read as that status.
+
+2026-12-10 13:14 Helper placed in OCP::ErrorLine::api_status_is (the module already holding the APIError knowledge; every call site already loads it): object with a numeric ->code is read by that code alone; otherwise text with every Perl source location stripped (' at FILE line N.', '(eval N)', ', <STDIN> line N.') then the code as a word. OCP::Node::_api_status_is now delegates. Call sites moved (same behaviour, helper call): OCP::Node _lease_holder_gone, _delete_object, _release_finalizer, _cordon (404), _converge_node_meta (409); outside the state lane, mechanical: OCP::Cmd::Apply::K8s (poll_deployment_ready, resource_exists, read_or_why, read_or_absent), OCP::Drift (cluster_crd, nvidia_gpu_nodes, _unknown_drift), OCP::Cmd::Status (_amd_gpu_slices, _amd_gpu_daemonset_status), OCP::Cmd::SSH::_get_or_undef, OCP::Cmd::Destroy::_stop_robocop, OCP::Cmd::Apply::CR (sync_worker_meta 409, remove_robocop 404), OCP::Cmd::Node::Rm::execute, OCP::Cmd::Robocop::Bundle::_ensure_liveness_lease (409), OCP::Robocop::Controller::_reconcile_child, OCP::ReadonlyKubeconfig::revoke (keeps its extra /not found/i text match). Code already on ->code (Node _external_robocop_gone, Provider, Controller l.939/1764, ClusterLock _status_code, Provider::Hetzner) left alone. Test t/507-api-status-from-error.t: helper claims, one line-404/409-vs-APIError pair per call site, source scan pinning no 4xx/5xx in a regex under lib/ bin/. Mutation check: 24 mutations (each site back to its regex, helper trailing-only strip, no code branch, no strip) all killed, each by its own subtest.
+
+2026-12-10 13:16 Done, uncommitted (tree commit-ready). Verified: make test on t/507-api-status-from-error.t PASS (17 subtests); targeted make test over 180 files (node, lease, robocop, provider, destroy, lock, cluster-object, status, drift, ssh, readonly, apply, error-line, k422, k330) Files=180 Tests=2383 Result: PASS, no skips. Mutation check 24/24 killed. Full suite not run (targeted only, per brief).
+
+Committed as b3d060a
