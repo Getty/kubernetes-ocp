@@ -1,6 +1,15 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp apply` (also `--dry-run`) and `ocp node add` refuse a cluster
+      whose object records another OCP release before writing anything: an
+      older one names `ocp update`, a newer one the image of its release
+      (raudssus/ocp:X), a stamp that is no release is named as it stands; a
+      cluster without the object or a stamp goes on as before.
+    - `ocp update` refuses a cluster newer than this ocp, even with
+      `--force` (it used to roll such a cluster back to older pins), and
+      stops without changing anything when another run moved the release
+      stamp between its plan and taking the lock.
     - `ocp update` compares the cluster's OCP release with its own as
       versions, not as text (0.01 is 0.010), plans from the recorded
       release's components even when the stamp is written differently, and

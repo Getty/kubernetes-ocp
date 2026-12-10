@@ -76,7 +76,9 @@ sub capture (&) {
     }
     sub ensure { push @{ $_[0]{calls} }, ['ensure']; $_[1] }
     sub get {
-        my ($self, $kind, %a) = @_;
+        my ($self, $kind, @r) = @_;
+        # get(KIND, NAME, namespace => ...) as OCP::ClusterObject asks (k487)
+        my %a = @r % 2 ? (name => @r) : @r;
         push @{ $self->{calls} }, ['get', $kind, $a{name}];
         if ($kind eq 'OCPNodeProvider') {
             return { metadata => { name => 'ssh-default', annotations => {} },

@@ -66,6 +66,10 @@ SSH read and no PIN2. It sits behind the same C<--only> gate as the workers,
 and C<--dry-run> names a missing or outdated Secret and a missing Deployment
 without writing either. Disabling robocop does not remove it.
 
+Under C<--dry-run> the release the cluster object records is held against
+this ocp's first, as the real run does (C<refuse_other_release> in L<OCP::Cmd::Apply::CR>,
+k487): another release ends the dry run with the same refusal and exit 1.
+
 Under C<--dry-run> the walk is replaced by C<dry_run_report>: the detector
 runs, its findings are printed, and not one write leaves the process.
 NFD or the GPU Operator running another image than its pin is followed by
@@ -188,7 +192,11 @@ sub reconcile_components {
         // $cp_id->{host};
 
     # --dry-run stops here. Everything below this line writes — see
-    # dry_run_report for why that is the whole list and what it costs.
+    # dry_run_report for why that is the whole list and what it costs. It
+    # refuses a cluster of another release first, as the real run does in
+    # ensure_cluster_object (k487): a dry run that says fine over a cluster
+    # the real run refuses would tell another story. No lock: it reads only.
+    OCP::Cmd::Apply::CR::refuse_other_release($self->_cluster_object) if $self->dry_run;
     return dry_run_report($self, $config, $cp_ip, $secrets) if $self->dry_run;
 
     # OCP's CRDs, ocp-system and the cluster object first (k480): the steps

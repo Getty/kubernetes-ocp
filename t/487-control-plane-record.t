@@ -410,7 +410,10 @@ subtest 'node add, worker: nothing recorded' => sub {
     my $r = add_execute(role => 'worker');
     is $r->{rv}, 0, 'exit 0';
     is_deeply $r->{api}{status_writes}, [], 'no status write';
-    ok !(grep { /OCPCluster/ } @{ $r->{api}{calls} }), 'the cluster object is not even read';
+    # k487: read once, before the first write, for the release it records --
+    # and only that: nothing of the record is read or written for a worker.
+    is_deeply [ grep { /OCPCluster/ } @{ $r->{api}{calls} } ], [ 'get OCPCluster' ],
+        'the cluster object is read only for its release';
 };
 
 subtest 'node add: a failed write is a [WARN], the node is Ready and the exit stays 0' => sub {

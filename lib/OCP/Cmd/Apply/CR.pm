@@ -21,10 +21,12 @@ use OCP::NodeMeta;
 use OCP::Provider;
 use OCP::Robocop::Manifest;
 use OCP::SSH;
+use OCP::Versions ();
 
 =head1 SYNOPSIS
 
     OCP::Cmd::Apply::CR::ensure_cluster_object($apply, $api, $config);
+    OCP::Cmd::Apply::CR::refuse_other_release($object);
     OCP::Cmd::Apply::CR::ensure_crds($apply, $api);
     OCP::Cmd::Apply::CR::ensure_system_namespace($apply, $api);
     my $left    = OCP::Cmd::Apply::CR::skip_newer_crd($cmd, $api, $crd_doc);
@@ -97,6 +99,20 @@ each (none in a dry run) -- except a F<status.yaml> whose C<nodes:> list
 names a C<providerId>: kept, with a C<[WARN]> on STDERR counted in
 C<{_apply_warnings}>, since a machine of that cluster may still exist and
 the file is its only record. Nothing of it is adopted either way.
+
+On the reconcile path C<ensure_cluster_object> reads the release the
+cluster object records right after the lock, before the CRDs
+(C<refuse_other_release>, k487). Another release than this ocp's stops the
+run before it writes anything of its own, with the refusal
+L<OCP::Versions> words: an older cluster names C<ocp update>, the one
+command that moves a cluster between releases; a newer one names the image
+of its release; a stamp that is no release is named as recorded. No object or
+no stamp yet goes on, as before: the run stamps it at its end. A read that
+fails dies C<Could not read the OCP release this cluster records: CAUSE>.
+The die unwinds past the lock, which releases it. With C<fresh =E<gt> 1> no
+release is read: the bootstrap made that cluster. C<ocp apply --dry-run>
+makes the same read and the same refusal (L<OCP::Cmd::Apply::Drift>), and
+C<ocp node add> the same before its first write (L<OCP::Cmd::Node::Add>).
 
 C<record_control_planes> records the control planes and the tls-san list a
 control-plane join carries in the cluster object
@@ -247,6 +263,10 @@ sub ensure_cluster_object {
     # A refusal dies with the lock's own line, unwrapped.
     eval { ensure_system_namespace($self, $api); 1 } or $refuse->($@);
     $self->_take_cluster_lock($api, 'apply');
+    # Under the lock, so no other run moves the stamp between this read and
+    # the decision, and before the run's first write of its own (k487). Not
+    # after a bootstrap: that cluster is this run's.
+    refuse_other_release($object) unless $opt{fresh};
     eval {
         $self->_ensure_crds($api);
         $object->ensure_spec($config);
@@ -265,6 +285,25 @@ sub ensure_cluster_object {
         push @{ $self->{_apply_warnings} }, 'local state kept';
     }
     return $adopted;
+}
+
+# The release the cluster object records, held against this ocp's (k487):
+# another release dies with its refusal (OCP::Versions), a stamp that is no
+# release with its own; an object or a stamp not there yet passes, as before
+# -- the run stamps it at its end. A read that fails dies with its cause.
+# Returns the recorded_release answer.
+sub refuse_other_release {
+    my ($object) = @_;
+    my $recorded = eval { $object->recorded_release }
+        or die 'Could not read the OCP release this cluster records: '
+             . OCP::ErrorLine::cause_line($@)."\nNothing was changed.\n";
+    return $recorded unless $recorded->{state} eq 'recorded';
+    my $version  = $recorded->{version};
+    my $relation = OCP::Versions->release_relation($version);
+    die OCP::Versions->invalid_release_refusal($version) if $relation eq 'invalid';
+    die OCP::Versions->older_cluster_refusal($version)   if $relation eq 'older';
+    die OCP::Versions->newer_cluster_refusal($version)   if $relation eq 'newer';
+    return $recorded;
 }
 
 # The legacy state files of a cluster that is gone, removed and named on

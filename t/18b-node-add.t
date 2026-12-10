@@ -68,7 +68,9 @@ sub capture_stderr (&) {
     }
 
     sub get {
-        my ($self, $kind, %args) = @_;
+        my ($self, $kind, @r) = @_;
+        # get(KIND, NAME, namespace => ...) as OCP::ClusterObject asks (k487)
+        my %args = @r % 2 ? (name => @r) : @r;
         push @{$self->{calls}}, ['get', $kind, \%args];
         my $name = $args{name} // '';
 

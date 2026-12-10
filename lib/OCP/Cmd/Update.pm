@@ -83,11 +83,20 @@ sub execute {
     my $current_version = $self->_recorded_release($config);
     my $target_version = $OCP::VERSION;
 
+    # Compared as releases, not as text: '0.01' and '0.010' are the same
+    # release (k487). update is the one bridge from an older release to this
+    # one; a newer cluster it would roll back to older pins and stamp older,
+    # and a stamp that is no release it cannot place: both refused before the
+    # plan, whatever --force says.
+    my $relation = OCP::Versions->release_relation($current_version, $target_version);
+    die OCP::Versions->invalid_release_refusal($current_version) if $relation eq 'invalid';
+    die OCP::Versions->newer_cluster_refusal($current_version, $target_version)
+        if $relation eq 'newer';
+
     print "Current OCP Version: $current_version\n";
     print "Target OCP Version:  $target_version\n\n";
 
-    # Check if update needed
-    if ($current_version eq $target_version && !$self->force) {
+    if ($relation eq 'same' && !$self->force) {
         print "✓ Already up to date.\n";
         return 0;
     }
@@ -163,25 +172,30 @@ sub execute {
     }
     print "\n";
 
-    # Check for breaking changes
-    if (OCP::Versions->has_breaking_changes($current_version, $target_version)) {
+    # The breaking changes of every release between the cluster's and this
+    # one, oldest first, each with its manual steps (k487). Only for a
+    # cluster behind this release: there is nothing between otherwise.
+    my @between = $relation eq 'older'
+        ? OCP::Versions->breaks_between($current_version, $target_version)
+        : ();
+    # Grouped per release, each break's manual steps under it.
+    if (@between) {
         print $self->_paint(\*STDOUT, "⚠️  BREAKING CHANGES:\n", 'yellow bold');
-        my $changes = OCP::Versions->get_breaking_changes($current_version, $target_version);
-        for my $change (@$changes) {
-            print $self->_paint(\*STDOUT, "  - $change\n", 'yellow');
+        for my $release (@between) {
+            print $self->_paint(\*STDOUT, "  OCP $release->{release}:\n", 'yellow');
+            for my $break (@{ $release->{breaks} }) {
+                print $self->_paint(\*STDOUT, "    - $break->{what}\n", 'yellow');
+                print $self->_paint(\*STDOUT, "        manual step: $_\n", 'yellow')
+                    for @{ $break->{steps} };
+            }
         }
         print "\n";
     }
 
-    # Check for manual steps
-    my $manual_steps = OCP::Versions->get_manual_steps($current_version, $target_version);
-    if (@$manual_steps) {
-        print $self->_paint(\*STDOUT, "⚠️  MANUAL STEPS REQUIRED:\n", 'yellow bold');
-        for my $step (@$manual_steps) {
-            print $self->_paint(\*STDOUT, "  - $step\n", 'yellow');
-        }
-        print "\n";
-    }
+    my $manual_steps = 0;
+    $manual_steps += @{ $_->{steps} } for map { @{ $_->{breaks} } } @between;
+    print $self->_paint(\*STDOUT, "⚠️  MANUAL STEPS REQUIRED: $manual_steps, listed above.\n\n", 'yellow bold')
+        if $manual_steps;
 
     # A refusal stops the run before anything changes: half an update plus an
     # unstamped status is harder to reason about than none. Every refusal
@@ -205,7 +219,7 @@ sub execute {
     # way `ocp destroy` asks (k303). A piped y used to confirm here. There is
     # no switch that confirms without a terminal -- --force means "even if
     # the versions match" -- so the refusal names none.
-    if (@$manual_steps) {
+    if ($manual_steps) {
         unless ($self->confirmed(
             question => 'Manual steps required. Continue?',
             action   => "updating cluster '".$config->name."' with manual steps",
@@ -220,6 +234,15 @@ sub execute {
     # a person reading the manual steps keeps nobody else waiting. A run that
     # finds it held dies with the holder named, nothing changed.
     $self->_take_cluster_lock($self->_k8s_api($config), 'update');
+
+    # The plan was made from the stamp read before the lock; another run may
+    # have moved it since (k487). Read once more under the lock: moved, the
+    # plan is stale, and nothing was changed yet.
+    my $now = $self->_recorded_release($config);
+    die "Another run changed the cluster's release while this one planned: it records"
+      . " OCP $now now, the plan was made from $current_version.\n"
+      . "Run 'ocp update' again. Nothing was changed.\n"
+        unless OCP::Versions->release_relation($now, $current_version) eq 'same';
 
     # Perform updates
     print "\nStarting updates...\n\n";
@@ -451,8 +474,7 @@ sub _cluster_object {
 # stamp.
 sub _recorded_release {
     my ($self, $config) = @_;
-    my $object  = $self->_cluster_object($config);
-    my $cluster = eval { $object->read };
+    my $recorded = eval { $self->_cluster_object($config)->recorded_release };
     if (my $err = $@) {
         die "Could not read the OCP version this cluster records: "
           . OCP::ErrorLine::cause_line($err)."\n"
@@ -462,14 +484,12 @@ sub _recorded_release {
     my $where = $OCP::ClusterObject::KIND.' '.$OCP::ClusterObject::NAMESPACE.'/'.$OCP::ClusterObject::NAME;
     die "This cluster has no cluster object ($where), so it records no OCP version.\n"
       . "Run 'ocp apply' once to stamp it, then 'ocp update'.\n"
-        unless $cluster;
-
-    my $version = ((($cluster->{status} // {})->{release} // {})->{ocpVersion});
+        if $recorded->{state} eq 'absent';
     die "The cluster object ($where) records no OCP version: no 'ocp apply' has finished on it yet.\n"
       . "Run 'ocp apply' once to stamp it, then 'ocp update'.\n"
-        unless defined $version && !ref $version && length $version;
+        unless $recorded->{state} eq 'recorded';
 
-    return "$version";
+    return $recorded->{version};
 }
 
 sub _update_via_rex {
@@ -538,6 +558,19 @@ an object that records no version, gets a refusal on STDERR: run C<ocp apply>
 once, which creates the object, moves what an older checkout kept in
 F<.ocp/status.yaml> into it and stamps it.  When the cluster cannot be read,
 C<ocp update> says why on STDERR, changes nothing and exits non-zero.
+
+The recorded release and this ocp's are compared as releases (k487):
+C<0.01> is C<0.010>, so "Already up to date".  C<ocp update> is the one
+command that moves a cluster from an older release to this one, and the
+plan lists the breaking changes of every release between, oldest first,
+each with its manual steps (L<OCP::Versions/breaks_between>).  A cluster
+that records a newer release is refused before the plan, C<--force> or not,
+naming the image of its release (L<OCP::Versions/newer_cluster_refusal>): an
+older ocp would roll it back to older pins.  A stamp that is no release is
+refused the same way (L<OCP::Versions/invalid_release_refusal>).  Right
+after the cluster lock the stamp is read once more; when another run moved
+it since the plan, C<ocp update> stops, nothing changed, and says to run it
+again.
 
 Before any of it, C<ocp update> checks what it reads of F<ocp.yaml> -- the
 cluster's name, C<kubernetes>, C<nocert>, C<gpu>, the first control plane,

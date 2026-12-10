@@ -479,6 +479,8 @@ package OrderObject {
     sub ensure_spec  { push @{ $_[0]{order} }, 'cluster object'; 1 }
     sub adopt_local  { { lines => [], warnings => [] } }
     sub legacy_files { () }
+    # k487: the reconcile path reads the release first; none recorded yet.
+    sub recorded_release { { state => 'absent', version => undef } }
 }
 
 package main;

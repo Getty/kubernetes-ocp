@@ -50,6 +50,7 @@ use OCP::Cmd::Apply;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Update;
 use OCP::ClusterLock;
+use OCP::ClusterObject;
 use OCP::ErrorLine;
 use OCP::Secrets;
 use OCP::Versions;
@@ -280,6 +281,8 @@ subtest 'apply: taken in ensure_cluster_object, released after the single exit' 
     local *OCP::Cmd::Apply::_cluster_object = sub { bless {}, 'NoObject' };
     local *NoObject::ensure_spec = sub { push @RecLock::EVENTS, [ 'spec' ] };
     local *NoObject::adopt_local = sub { { lines => [], warnings => [] } };
+    # k487: the release read after the lock; this cluster's is this ocp's.
+    local *NoObject::recorded_release = sub { { state => 'recorded', version => $CURRENT } };
     local *OCP::Cmd::Apply::_reconcile_components = sub {
         my ($self, $config) = @_;
         OCP::Cmd::Apply::CR::ensure_cluster_object($self, $api, $config);
@@ -327,6 +330,8 @@ sub run_update {
     local *OCP::Cmd::Update::_k8s_api = sub { $api };
     local *OCP::Cmd::Update::_cluster_object = sub { bless {}, 'UpdObject' };
     local *UpdObject::read = sub { stamped_object() };
+    # k487: the stamp as OCP::ClusterObject reads it, over the read above.
+    local *UpdObject::recorded_release = sub { OCP::ClusterObject::recorded_release($_[0]) };
     local *UpdObject::set_component = sub { push @RecLock::EVENTS, [ 'record' ]; 1 };
     local *UpdObject::stamp_release = sub { push @RecLock::EVENTS, [ 'stamp' ]; 1 };
     local *OCP::Cmd::Update::_update_via_api = sub {

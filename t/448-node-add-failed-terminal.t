@@ -30,7 +30,9 @@ package FakeK8s {
             spec     => { type => 'ssh' } } ] : []);
     }
     sub get {
-        my ($s, $kind, %a) = @_;
+        my ($s, $kind, @r) = @_;
+        # get(KIND, NAME, namespace => ...) as OCP::ClusterObject asks (k487)
+        my %a = @r % 2 ? (name => @r) : @r;
         push @{ $s->{calls} }, [ 'get', $kind, $a{name} ];
         if ($kind eq 'OCPNodeProvider') {
             return { metadata => { name => 'ssh-default', namespace => 'ocp-system' },

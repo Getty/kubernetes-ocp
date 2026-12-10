@@ -560,6 +560,12 @@ sub execute {
     }
     my $api           = $self->_k8s;
 
+    # A cluster of another OCP release, refused before any write (k487):
+    # node add does not move a cluster between releases, older or newer.
+    # No object or no stamp yet goes on. The refusal and its wording are
+    # ocp apply's (OCP::Cmd::Apply::CR).
+    OCP::Cmd::Apply::CR::refuse_other_release($self->_cluster_object($api));
+
     # An OCPNode of this name that is Failed stays Failed (k448): before any
     # write, probe or PIN, whatever the switches.
     return 1 if $self->_say_failed_is_terminal($api);
@@ -1122,6 +1128,14 @@ Creates an OCPNode CR in the C<ocp-system> namespace, then waits for the
 node to reach C<Ready> status.  If Robocop is running in the cluster, the
 command polls the CR status and lets Robocop do the work.  Otherwise it
 drives reconciliation directly via L<OCP::Node>.
+
+Before it writes anything it reads the OCP release the cluster object records
+(k487). A cluster of another release is refused, exit 1, nothing written: an
+older one names C<ocp update>, which moves the cluster to this release; a newer
+one names the image of its release; a stamp that is no release is named as
+recorded. A cluster without the object or without a stamp yet goes on. A read
+that fails stops it with the cause. Same check and words as C<ocp apply>
+(L<OCP::Cmd::Apply::CR>).
 
 Either way the wait is bounded by C<$OCP::Node::READY_TIMEOUT> — one budget for
 both paths, because the machine takes as long as it takes whoever is driving it

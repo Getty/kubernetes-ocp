@@ -507,6 +507,8 @@ subtest 'ocp node add --clean_cilium_residue: the node the CLI joins gets it' =>
   our @ensured;
   sub new    { bless {}, shift }
   sub ensure { push @ensured, $_[1]; 1 }
+  # k487: the cluster object, and with it a release stamp, is not there yet.
+  sub get    { die "Kubernetes API error (get $_[1]): 404 NotFound\n" }
 }
 
 # execute up to the first write, the steps before it answered here.
