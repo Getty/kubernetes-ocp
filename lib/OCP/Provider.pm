@@ -5,6 +5,7 @@ use strict;
 use warnings;
 
 use OCP::Choices;
+use Scalar::Util ();
 
 # The provider types OCP can build -- one _build branch each, below.
 #
@@ -134,18 +135,36 @@ sub from_cr {
             or die "from_cr: spec.hetzner.tokenSecretRef.name missing\n";
         my $secret_key  = $ref->{key} // 'token';
 
-        my $secret = $k8s->get(
-            'Secret',
-            name      => $secret_name,
-            namespace => $ns,
-        );
-        my $secret_hash = ref($secret) eq 'HASH'
-            ? $secret
-            : $k8s->k8s->object_to_struct($secret);
-        my $encoded = $secret_hash->{data}{$secret_key}
-            or die "from_cr: Secret '$secret_name' has no key '$secret_key'\n";
+        # The token Secret is in the cluster only while robocop runs there
+        # (k482). Without it the CLI hands in the token it decrypted from
+        # secrets.yaml -- and only for the <type>-default CR apply derives from
+        # those secrets, never for a CR from `ocp provider add`, which may hold
+        # another project's token (k181). The caller decides that; here the
+        # rule is only: a Secret that is there wins, a 404 is the one answer
+        # that lets a handed-in token stand in, and every other failed read
+        # dies with its cause, token or not -- a 403 or a 5xx says nothing
+        # about whether the Secret exists.
+        my $secret = eval {
+            $k8s->get(
+                'Secret',
+                name      => $secret_name,
+                namespace => $ns,
+            );
+        };
+        if (my $err = $@) {
+            die $err unless $class->_is_not_found($err)
+                && defined $opts{token} && length $opts{token};
+            $args{token} = $opts{token};
+        }
+        else {
+            my $secret_hash = ref($secret) eq 'HASH'
+                ? $secret
+                : $k8s->k8s->object_to_struct($secret);
+            my $encoded = $secret_hash->{data}{$secret_key}
+                or die "from_cr: Secret '$secret_name' has no key '$secret_key'\n";
 
-        $args{token} = MIME::Base64::decode_base64($encoded);
+            $args{token} = MIME::Base64::decode_base64($encoded);
+        }
 
         # The cluster this provider serves — and NOT the CR's own name.
         #
@@ -224,6 +243,16 @@ sub from_cr {
     # 'local' needs no extra args from the CR.
 
     return $class->_build(\%args);
+}
+
+# A read the API answered with 404 -- the Kubernetes::REST::APIError the
+# client throws for it. Read off the code, not the text: a 500 whose message
+# happens to quote "404" is not an absent Secret.
+sub _is_not_found {
+    my ($class, $err) = @_;
+    return Scalar::Util::blessed($err)
+        && $err->can('code')
+        && ($err->code // 0) == 404 ? 1 : 0;
 }
 
 sub for_spec {
@@ -404,6 +433,38 @@ C<hetzner> (the token is fetched from the referenced Secret).
 
     my $prov = OCP::Provider->from_cr($cr, k8s => $api,
         ssh_key_path => $key->path);
+
+    my $prov = OCP::Provider->from_cr($cr, k8s => $api,
+        token => $secrets->hetzner_token);
+
+For C<hetzner>, C<token> is the fallback for a token Secret that is not
+there.  C<spec.hetzner.tokenSecretRef> is always written, but the Secret it
+names exists only while robocop runs in the cluster; otherwise the token
+stays in F<secrets.yaml>.  The rule:
+
+=over 4
+
+=item *
+
+A Secret that is there always wins, whatever C<token> says.  A Secret
+without the referenced key still dies.
+
+=item *
+
+Only a C<404> on the Secret read lets C<token> stand in.  Any other failed
+read (C<403>, C<5xx>, no answer) dies with its cause, C<token> or not.
+
+=item *
+
+A C<404> without C<token> dies with the API's own error, as before.
+
+=back
+
+A caller passes C<token> B<only> for the C<< <type>-default >> CR that
+C<ocp apply> derives from the project's own F<secrets.yaml> -- never for a
+provider added with C<ocp provider add>: that CR names its own Secret and may
+hold another project's token, and the local token must not stand in for it
+(k181).
 
 For C<ssh>, C<ssh_key_path> is the private key the adapter logs in with.  The
 CR carries no key (ADR 0027), so the caller that holds one passes it, as
