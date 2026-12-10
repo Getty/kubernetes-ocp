@@ -1,0 +1,27 @@
+---
+class: standard
+created: 2026-12-09T17:05:22Z
+id: 486
+priority: medium
+status: todo
+tags:
+- state
+- status
+- robocop
+title: ocp node rebuild, and ocp status says when a server is gone at the provider
+updated: 2026-12-10T06:32:30Z
+---
+
+ocp node rebuild NAME, and ocp status says when a server is gone at the provider.
+
+DECISION (product grilling 2026-12-09): robocop does no monitoring. It builds a node that is missing and leaves a Ready one alone; the user says when a node is gone. ocp node rebuild puts the OCPNode back to not-built and it is built again through the normal path. ocp status only REPORTS a server that no longer exists at the provider.
+WHY: Failed is terminal and the only remedy is node rm + node add (lib/OCP/Node.pm); a Ready worker deleted out-of-band is noticed by nobody.
+
+PLAN
+1. OCP::Node: transition back to Pending from Ready and Failed, under the lease, clearing what the old machine left (Kubernetes Node object, status fields).
+2. OCP::Cmd::Node::Rebuild: a control plane is refused unless the cluster has others (then it is a rejoin). Takes the cluster lock (k481), like node add will (k494).
+3. Who builds (since k482 robocop is off by default): robocop in the cluster -> it builds; run: external -> wait on the liveness Lease like node add; robocop off -> the command drives the build itself, like node add does (Node/Add.pm _robocop_ready per mode).
+4. ssh/local nodes: rebuild reinstalls on the same host.
+5. status: one provider lookup per hetzner node, a line per missing server on STDOUT in the report; nothing for ssh/local.
+
+DONE WHEN: t/ for the transition, the refusal, each robocop mode and the status line; README day-2 section; lab scenario (xt/test-lab.t, skipped until this card) green.
