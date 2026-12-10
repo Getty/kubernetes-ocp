@@ -1,0 +1,30 @@
+---
+class: standard
+completed: 2026-12-10T14:23:38Z
+created: 2026-12-10T12:47:52Z
+id: 508
+priority: medium
+started: 2026-12-10T14:23:38Z
+status: done
+tags:
+- registry
+- node
+- bug
+title: 'Joins ignore registry.cache/upstream/name: joined control planes and workers
+  get the default mirrors'
+updated: 2026-12-10T14:23:38Z
+---
+
+Found in k137 point 4 (2026-12-10, read from the code, not reproduced). OCP::Node never passes registry.cache, registry.upstream or registry.name to the join task; its registry_cfg attribute is unused. Joined control planes and workers (CLI joins and robocop joins) therefore get the Rexfile default local registry mirrors even when ocp.yaml sets those keys. Only police1 gets the configured registries.yaml.
+Check first: reproduce in t/ with a fake Rex that records the join task params.
+Done: the join path passes the same registry params as the police1 install (from ocp.yaml for the CLI, from the cluster object or the OCPNodeProvider for robocop; decide which one robocop reads and say why). t/ covers a CLI join and a robocop join.
+
+2026-12-10: duplicate k509 (filed by the release manager for the same finding) archived; its only extra detail: without the keys the joins get the NodePort defaults.
+
+2026-12-10 13:45 Reproduced (red first): t/508-join-registry.t, 8 of 10 subtests red before the fix -- OCP::Node's join task carried no registry_cache/upstream/name for any role, neither CLI path handed registry_cfg, robocop had no source. Decision: robocop reads spec.registry {cache, upstream, name} off the OCPCluster object (spec_for writes it from ocp.yaml, the same three values police1's install gets), not the OCPNodeProvider. Why: registries.yaml is one per cluster; a provider CR per provider would be N copies that can disagree, while the cluster object is the one ocp.yaml mirror robocop already reads per join (tls-san since k478, distribution/podCidr since k482). Read once per reconcile, only in Pending/Provisioning/Installing; older object without spec.registry or no object -> defaults + one log line; failed read -> no join this time (a Ready node keeps its mirrors, so no guess), not Failed. This replaces t/478's k478 claim that a worker reads nothing / is never held back. Also found (not fixed, outside the card): GPU/system flags travel on the OCPNodeProvider CR, a second per-cluster-settings channel next to the cluster object.
+
+2026-12-10 13:48 Done. OCP::Node passes registry_cfg {cache,upstream,name} to every role's join task as registry_cache/registry_upstream/registry_name. It passes only values that are set; with none set the params are identical to before. CLI joins (ocp apply cli_reconcile_workers, ocp node add) pass $config->registry_config. OCPCluster spec.registry is new: optional, declared in the CRD, and written by ClusterObject::spec_for with the three values police1's install gets. robocop reads it for each join from the same cluster-object read as tls-san, only in Pending/Provisioning/Installing. Without spec.registry, or with no object, robocop joins with the defaults and logs one line. A failed read joins nothing and does not mark the node Failed. Verified with make test (Docker): t/508 was red at 8 of 10 subtests before the fix and passes after. 124 targeted files passed apart from 3 test fakes that lacked registry_config; after fixing them, those 3 plus t/476, t/477, t/478, t/487 and t/508 pass. Mutation check: 7 mutations (Node params, apply path, node add path, spec_for, robocop ignoring spec.registry, phase gate, failed-read join) each turn t/508 red. Changed claims: t/478 used to say a worker reads nothing and is never held back. That claim is replaced: a worker now reads the cluster object for its registry settings and is held back by a failed read. t/487 now calls _cluster_join_args. Ten test fakes got registry_config {}. Docs: docs/robocop.md, ocp-registry skill, POD in Node/ClusterObject/Controller.
+
+2026-12-10 14:06 Back from review (t/156 subtests 2-3, 'nothing on STDERR'). Cause: t/156's FakeKube::get answered EVERY kind with the OCPNodeProvider struct, so robocop's cluster-object read got a provider (spec {type: ssh}, no spec.registry) and correctly logged the older-ocp line. The code was right: an empty spec.registry {} counts as present, returns registry_cfg {} and logs nothing. spec_for always writes cache/upstream/name anyway, so a current object never carries {}. Fix: the t/156 fake answers OCPCluster with a current object (spec.registry {}). The claim 'nothing on STDERR' is kept. t/508 gained a subtest that pins the {} case: present, registry_cfg {}, no line, no registry params. make test on t/156, t/508, t/478 and all 32 robocop test files (everything that loads OCP::Robocop::Controller): Files=32, Tests=415, PASS.
+
+Committed: 20fc403 (code, CRD, tests, Changes), e8291c3 (docs/robocop.md, ocp-registry skill).
