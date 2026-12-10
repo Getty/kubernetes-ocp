@@ -6,6 +6,7 @@ use Carp qw(croak);
 use File::Temp ();
 use Kubernetes::REST::Kubeconfig;
 use OCP::K8s;
+use OCP::Kubeconfig ();
 
 has kubeconfig => (
     is => 'ro',
@@ -84,8 +85,12 @@ sub _build_api {
     if ($self->kubeconfig_path) {
         $args{kubeconfig_path} = $self->kubeconfig_path;
     } elsif (defined $self->kubeconfig) {
+        # The control plane's own server, where kubeconfig.yaml names the
+        # api_endpoint (k137): OCP talks to an address it knows, so an apply
+        # works before the name resolves. The temp file a library reads
+        # (temp_kubeconfig) names it too.
         my $fh = File::Temp->new(SUFFIX => '.yaml', UNLINK => 1);
-        print {$fh} $self->kubeconfig;
+        print {$fh} OCP::Kubeconfig->for_ocp($self->kubeconfig);
         close $fh;
         $self->{_temp_kubeconfig} = $fh;
         $args{kubeconfig_path} = $fh->filename;
@@ -321,7 +326,10 @@ Without any of the three, the constructor croaks.
 =attr kubeconfig
 
 Kubeconfig document as a string.  Mutually exclusive with
-C<kubeconfig_path> and C<in_cluster>.
+C<kubeconfig_path> and C<in_cluster>.  A cluster entry that keeps a
+control-plane server in OCP's C<ocp.internal/control-plane> extension (a
+F<kubeconfig.yaml> naming C<api_endpoint>, k137) is reached at that server,
+not at the endpoint (L<OCP::Kubeconfig/for_ocp>).
 
 =attr kubeconfig_path
 

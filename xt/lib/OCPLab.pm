@@ -44,6 +44,8 @@ our @EXPORT_OK = qw(
 #   workers  worker machines it uses (the first N of OCP_LAB_WORKER_HOSTS)
 #   hooks    environment hooks beyond reset it needs: stop, start
 #   card     set: not built yet -- the skip names this card
+#   api_endpoint  set: OCP_LAB_API_NAME is ocp.yaml's api_endpoint (k137),
+#                 not a tls_san entry of the first control plane
 my @SCENARIOS = (
   { id => 'rke2-1cp-3w', dist => 'rke2', cps => 1, workers => 3,
     title => 'rke2, 1 control plane + 3 workers' },
@@ -59,7 +61,7 @@ my @SCENARIOS = (
     title => 'ocp destroy, then a clean ocp apply' },
 
   { id => 'rke2-stable-endpoint', dist => 'rke2', cps => 3, workers => 1,
-    hooks => [ 'stop', 'start' ], card => 'k137',
+    hooks => [ 'stop', 'start' ], card => 'k137', api_endpoint => 1,
     title => 'a stable API endpoint while one control plane is stopped' },
   { id => 'rke2-snapshot', dist => 'rke2', cps => 3, workers => 1, card => 'k483',
     title => 'ocp snapshot takes an etcd snapshot and brings it home encrypted' },
@@ -220,8 +222,10 @@ sub hook_argv {
 
 # What `ocp init --provider=ssh --nopassword` (or secure) wrote, turned into the
 # scenario's cluster: the machines as ssh control planes (a list, so several
-# join), the workers as one ssh pool. tls_san goes on the first control plane
-# and is what the join hands the others. Returns a new hash; the input stays.
+# join), the workers as one ssh pool. The API name goes on the first control
+# plane as tls_san, which the join hands the others -- or, with api_endpoint
+# set, into api_endpoint (k137), which every control plane's tls-san and
+# kubeconfig.yaml's server take. Returns a new hash; the input stays.
 sub lab_spec {
   my ( $spec, %o ) = @_;
   croak 'lab_spec: control planes needed' unless ref $o{cps} eq 'ARRAY' && @{ $o{cps} };
@@ -229,7 +233,9 @@ sub lab_spec {
   $out{kubernetes} = { %{ $spec->{kubernetes} // {} }, ( $o{dist} ? ( dist => $o{dist} ) : () ) };
 
   my @cps = map { +{ provider => 'ssh', host => $_ } } @{ $o{cps} };
-  $cps[0]{tls_san} = [ $o{api_name} ] if length( $o{api_name} // '' );
+  if ( length( $o{api_name} // '' ) ) {
+    $o{api_endpoint} ? ( $out{api_endpoint} = $o{api_name} ) : ( $cps[0]{tls_san} = [ $o{api_name} ] );
+  }
   $out{control_planes} = \@cps;
 
   my @wk = @{ $o{workers} // [] };

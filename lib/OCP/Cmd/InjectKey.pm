@@ -11,6 +11,7 @@ use Net::Async::Kubernetes;
 
 use OCP::Config;
 use OCP::Keys;
+use OCP::Kubeconfig ();
 use OCP::Robocop::KeyInjection;
 use OCP::Secrets;
 
@@ -123,7 +124,9 @@ sub _async_kube {
         unless $kc;
 
     my $fh = File::Temp->new(SUFFIX => '.yaml', UNLINK => 1);
-    print {$fh} $kc;
+    # The control plane's own server where kubeconfig.yaml names the
+    # api_endpoint (k137).
+    print {$fh} OCP::Kubeconfig->for_ocp($kc);
     close $fh;
     $self->{_kubeconfig_tmp} = $fh;
 

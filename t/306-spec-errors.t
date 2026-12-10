@@ -87,7 +87,8 @@ my @POOL_KEYS = qw( name provider nodes host server_type location image labels t
 
 # The sections and keys that are one path each (k400).
 my @SECTIONS = qw( kubernetes network network.pod_cidr network.lb_pool network.l2 cilium registry ssl
-                   system ssh robocop robocop.security_level robocop.image robocop.run lbipam nocert );
+                   system ssh robocop robocop.security_level robocop.image robocop.run lbipam nocert
+                   api_endpoint );
 
 # Every path spec_errors answers for, each entry by *.
 my @ALL = ('name', 'control_planes', 'control_planes[*]', (map { "control_planes[*].$_" } @CP_KEYS),
@@ -121,6 +122,7 @@ my @AT_A_PATH = (
     qr/\Assh(?::|\.\w+: must be a string)/,
     qr/\Arobocop[.:]/,
     qr/\A(?:lbipam|nocert): /,
+    qr/\Aapi_endpoint: /,    # k137
 );
 sub at_a_path { my ($line) = @_; return grep { $line =~ $_ } @AT_A_PATH }
 
@@ -231,6 +233,7 @@ my @CORPUS = (
           kubernetes => 'x', network => { pod_cidr => 'x', foo => 1 }, cilium => { foo => 1 }, ssl => 'x',
           system => 'x', ssh => { privat_key => 'x' }, robocop => { image => 'x', security_level => 'x' },
           lbipam => 'x' } ],
+    [ 'api_endpoint with a port' => { api_endpoint => 'api.k137.example:6443' } ],    # k137
 );
 
 # Whether @$sub is @$all with lines left out, in order.
@@ -568,10 +571,11 @@ subtest "validate()'s order and once, however the paths are asked" => sub {
     # k400: every section, asked backwards, in validate()'s order.
     my $all = config_for({ name => [ 'a' ], kubernetes => 'x', network => 'x', cilium => 'x', gpu => 'x',
                            registry => 'x', ssl => 'x', system => 'x', ssh => 'x', nocert => 'x', lbipam => 'x',
+                           api_endpoint => [ 'x' ],
                            robocop => { enabled => 'x', security_level => 'x', image => 'x', run => 'x' },
                            control_planes => [ 'x' ], workers => [ $ssh->(labels => 'x', taints => 'y') ] });
     my @every = $all->validate;
-    is scalar(@every), 18, 'validate() has a line in each';
+    is scalar(@every), 19, 'validate() has a line in each';
     is_deeply [ $all->spec_errors(reverse @ALL) ], \@every, 'asked backwards: in its order';
 };
 

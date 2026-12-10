@@ -5,6 +5,7 @@ use strict;
 use warnings;
 
 use OCP::Cmd::Apply::AMDGPU ();
+use OCP::Cmd::Apply::APIEndpoint ();
 use OCP::Cmd::Apply::Bootstrap;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::Deploy;
@@ -203,7 +204,13 @@ sub reconcile_components {
 
     # A kubeconfig.yaml an OCP before k500 wrote skips verifying the API
     # server: the cluster CA goes in now, one line saying so, or a [WARN].
-    OCP::Cmd::Apply::KubeconfigCA::migrate($self, $secrets, $kubeconfig);
+    $kubeconfig = OCP::Cmd::Apply::KubeconfigCA::migrate($self, $secrets, $kubeconfig);
+
+    # api_endpoint (k137): kubeconfig.yaml names it, or the control plane
+    # again once it is dropped; OCP's own client stays on the control plane.
+    # Said on STDERR when the name does not resolve or answer as it should.
+    OCP::Cmd::Apply::APIEndpoint::align($self, $secrets, $config, $kubeconfig);
+    OCP::Cmd::Apply::APIEndpoint::warn_unreachable($self, $config, $self->_k8s_api);
 
     # OCP's CRDs, ocp-system and the cluster object first (k480): the steps
     # below read and record the hashes of what they rolled out there, and an
@@ -233,6 +240,7 @@ sub reconcile_components {
             config     => $config,
             api        => $self->_k8s_api,
             rex_prober => $self->rex_prober($config),
+            cert_prober => $self->cert_prober,
         );
         my $drift = $detector->detect;
         print STDERR $self->host_probe_warning($detector);    # k415
@@ -792,6 +800,7 @@ sub dry_run_report {
         api        => $self->_k8s_api,
         rex_prober => $self->rex_prober($config,
             pinned_only => 1, age_key => $secrets && $secrets->age_key),
+        cert_prober => $self->cert_prober,
     );
     my $drift = $detector->detect;
     print STDERR $self->host_probe_warning($detector);    # k415

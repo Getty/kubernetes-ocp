@@ -8,6 +8,7 @@ use Path::Tiny ();
 use Scalar::Util ();
 
 use OCP ();
+use OCP::APIEndpoint ();
 use OCP::Choices;
 use OCP::Config ();
 use OCP::ErrorLine;
@@ -515,6 +516,10 @@ sub cluster_ssh_key_if_known {
 # recorded key vouches for, and forget the key again: the first real run
 # would trust anew, maybe another one. age_key is the project key a dry run
 # holds in memory on a clone (k349), for the robo key.
+# What reads the names a control plane's API server certificate carries, for
+# OCP::Drift's cert_prober (k137). A method, so a test hands in its own.
+sub cert_prober { 'OCP::APIEndpoint' }
+
 sub rex_prober {
     my ($self, $config, %opt) = @_;
 
@@ -888,6 +893,13 @@ L<OCP::ClusterKey/migration_hint>, where the only question is whether to print
 an explanation.  Building a key for that would make a message cost a PIN2
 prompt in the middle of a run that had not asked for one.  Use
 L</cluster_ssh_key> whenever the key is actually going to reach a machine.
+
+=method cert_prober
+
+    OCP::Drift->new(config => $config, api => $api, cert_prober => $self->cert_prober);
+
+L<OCP::APIEndpoint>: what L<OCP::Drift/api_server_cert_drift> asks which names
+a control plane's API server certificate lacks.
 
 =method rex_prober
 

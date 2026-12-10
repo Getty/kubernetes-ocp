@@ -1,6 +1,14 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp.yaml` takes `api_endpoint`, the one name or address clients reach
+      the API server at (round-robin DNS or your own load balancer; OCP
+      creates none). Every control plane's certificate carries it, and
+      `kubeconfig.yaml` and `ocp kubeconfig` name it, while OCP itself keeps
+      talking to the first control plane. `ocp apply` warns when the name
+      does not resolve or answers with a certificate without it. `ocp apply`
+      and `ocp status` report a control plane whose API server certificate
+      lacks a name it should carry, with the manual rotation step.
     - `ocp node add --clean_cilium_residue` now works when robocop joins the
       node: it writes spec.cleanCiliumResidue into the OCPNode, robocop's
       install clears the Cilium leftovers, and the field is removed once the

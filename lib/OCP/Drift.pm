@@ -4,6 +4,7 @@ package OCP::Drift;
 use Moo;
 use Socket;
 use Carp qw(croak carp);
+use OCP::ClusterObject ();
 use OCP::Corefile;
 use OCP::Versions;
 use OCP::Config ();
@@ -47,6 +48,21 @@ probe it skipped. This is the second, SSH-side detection mode; without it, host-
 probes are skipped just as spec-only detection skips the API when C<api> is
 absent. L<OCP::Role::Cmd/rex_prober> builds it, non-prompting, so C<ocp status>
 and the top of C<ocp apply> never grow a password prompt.
+
+=cut
+
+# The certificate prober (k137): a class or object whose missing_names($host,
+# $port, \@names) says which of the names the API server certificate at
+# $host:$port does not carry, and dies when it cannot be reached
+# (OCP::APIEndpoint). Without it the certificate check is skipped -- the
+# commands that reach the cluster (apply, status) hand it in, so a detector
+# built anywhere else makes no TLS connection.
+has cert_prober => (is => 'ro');
+
+=attr cert_prober
+
+C<OCP::APIEndpoint>, or anything with its C<missing_names>. Without it
+L</api_server_cert_drift> checks nothing.
 
 =cut
 
@@ -803,6 +819,7 @@ sub detect {
         push @drift, $self->pod_cidr_drift;
         push @drift, $self->gateway_mode_drift;
         push @drift, $self->cert_manager_gateway_api_drift;
+        push @drift, $self->api_server_cert_drift;
     }
     push @drift, $self->rex_probe_drift if $self->rex_prober;
 
@@ -1833,6 +1850,107 @@ automatically, and C<upgrade_cilium> keeps the live pool.
 No C<cilium-config> (a 404) is nothing to compare. Any other failed read is
 one C<kind =E<gt> 'error'> entry, drift unknown, as for
 L</component_drift>.
+
+=cut
+
+#
+# API server certificate drift (k137): every control plane's serving
+# certificate carries the names a client may reach it by.
+#
+# A control plane gets its tls-san list when it is installed or joined, and
+# never again: RKE2 and K3s keep a certificate they issued, and a SAN added
+# after install takes a certificate rotation (the K3s docs' "Rotate K3s
+# certificates to include VIP"; RKE2 documents the same rke2 certificate
+# rotate). So an api_endpoint or tls_san: entry added to a running cluster,
+# and police1 of a fresh Hetzner cluster -- installed before police2/3 had
+# addresses -- carry fewer names than OCP records. Report only, with the step.
+#
+# The control planes are those the cluster object records (status.controlPlanes,
+# k480), at the address OCP reaches them at; the names are the tls-san list it
+# records (status.apiServer.tlsSans) and what ocp.yaml adds now. No object (a
+# 404) is nothing to compare; another failed read is drift unknown. A control
+# plane whose certificate cannot be read here is said on STDERR and skipped:
+# from a laptop a private address may not answer, and that is no drift.
+sub api_server_cert_drift {
+    my ($self) = @_;
+    my $prober = $self->cert_prober or return;
+
+    # Through OCP::ClusterObject, the one reader of the object: undef for a
+    # 404, a die for any other failure.
+    my $object = eval { OCP::ClusterObject->new(api => $self->api)->read };
+    my $err    = $@;
+    unless ($object) {
+        my $unknown = $self->_unknown_drift($err,
+            in        => 'api_server_cert_drift',
+            op        => 'get',
+            object    => "$OCP::ClusterObject::KIND $OCP::ClusterObject::NAMESPACE/$OCP::ClusterObject::NAME",
+            component => 'apiserver_cert',
+            label     => 'API server certificate',
+        );
+        return $unknown ? $unknown : ();
+    }
+    my $status = ref $object->{status} eq 'HASH' ? $object->{status} : {};
+    my $cps    = ref $status->{controlPlanes} eq 'ARRAY' ? $status->{controlPlanes} : [];
+    my $sans   = _dig($status, qw(apiServer tlsSans));
+
+    my $config = $self->config;
+    my %seen;
+    my @names = grep { defined && !ref && length && !$seen{lc $_}++ }
+        (ref $sans eq 'ARRAY' ? @$sans : ()),
+        (map { ref $_ eq 'HASH' ? $_->{address} : () } @$cps),
+        $config->extra_tls_sans;
+    return unless @names;
+
+    my $dist    = $config->distribution || 'rke2';
+    my $service = $dist eq 'k3s' ? 'k3s' : 'rke2-server';
+    my @drift;
+    for my $cp (@$cps) {
+        next unless ref $cp eq 'HASH';
+        my ($name, $address) = @{$cp}{qw( name address )};
+        next unless defined $address && !ref $address && length $address;
+        $name //= $address;
+
+        my @missing = eval { $prober->missing_names($address, 6443, \@names) };
+        if (my $perr = $@) {
+            warn "[WARN] API server certificate of $name at $address not checked: "
+                . OCP::ErrorLine::cause_line($perr) . "\n";
+            next;
+        }
+        next unless @missing;
+
+        my $lacks = join ', ', @missing;
+        push @drift, {
+            kind        => 'spec',
+            component   => "apiserver_cert:$name",
+            label       => "API server certificate ($name)",
+            expected    => join(', ', @names),
+            actual      => "lacks $lacks",
+            message     => "$name: the API server certificate at $address does not carry $lacks;"
+                         . ' a client reaching it by that name is refused',
+            manual_step => "On $name: add $lacks under tls-san: in /etc/rancher/$dist/config.yaml, then"
+                         . " systemctl stop $service && $dist certificate rotate && systemctl start $service"
+                         . ' (one control plane at a time; the cluster CA and kubeconfig.yaml stay valid)',
+            remedy      => undef,
+        };
+    }
+    return @drift;
+}
+
+=method api_server_cert_drift
+
+With a L</cert_prober>: for every control plane the cluster object records
+(C<status.controlPlanes>), the names its API server certificate (port 6443)
+does not carry, of C<status.apiServer.tlsSans>, the recorded addresses and
+L<OCP::Config/extra_tls_sans> (the control planes' C<tls_san:> and
+C<api_endpoint>). One C<spec> entry per control plane that lacks any, no
+remedy, and a C<manual_step>: the name into C<tls-san> of its
+F<config.yaml>, then a certificate rotation (C<rke2 certificate rotate> /
+C<k3s certificate rotate> with the service stopped), as the RKE2 and K3s
+docs give it for a SAN added after install.
+
+No cluster object (a 404) or none recorded is nothing to compare; another
+failed read is one C<kind =E<gt> 'error'> entry. A certificate that cannot be
+read is a C<[WARN]> on STDERR and no entry.
 
 =cut
 

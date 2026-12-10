@@ -17,6 +17,7 @@ use OCP::Cmd::Apply::Workloads ();
 use OCP::ClusterObject ();
 use OCP::Config;
 use OCP::ErrorLine ();
+use OCP::Kubeconfig ();
 use OCP::Secrets;
 use OCP::Node;
 use OCP::NodeMeta;
@@ -472,7 +473,9 @@ sub _cli_reconcile {
     # The project's kubeconfig (k196): OCP::Node hands it to a worker's agent
     # install, which checks the agent's version against the control plane's
     # before it touches the machine.
-    my $kubeconfig = $secrets && $secrets->read_kubeconfig;
+    # The control plane's own server where kubeconfig.yaml names the
+    # api_endpoint (k137): the join reads it from this machine.
+    my $kubeconfig = $secrets && OCP::Kubeconfig->for_ocp($secrets->read_kubeconfig);
 
     my $node = OCP::Node->from_cr($cr,
         k8s           => $api,

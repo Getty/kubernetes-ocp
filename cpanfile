@@ -6,6 +6,7 @@ requires 'File::ShareDir';
 requires 'File::SOPS', '0.006';
 requires 'IO::Async';
 requires 'IO::Async::SSL';
+requires 'IO::Socket::SSL';
 requires 'IO::K8s', '1.113';
 requires 'IPC::Run';
 requires 'JSON::MaybeXS';

@@ -500,6 +500,7 @@ sub _detect_drift {
             config     => $config,
             api        => $k8s->api,
             rex_prober => $self->rex_prober($config),
+            cert_prober => $self->cert_prober,
         )->detect;
     };
     return ($drift, undef) if ref $drift eq 'ARRAY';

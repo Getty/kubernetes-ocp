@@ -119,6 +119,10 @@ sub _readonly {
         $api //= $self->reach_cluster_api($self->connect_cluster_api($admin));
     }
 
+    # The operator's copy (k137): the server the admin one names -- the
+    # api_endpoint when ocp.yaml sets one --, without OCP's own extension.
+    $admin = OCP::Kubeconfig->for_user($admin);
+
     my $user = OCP::ReadonlyKubeconfig->sa_name($name);
 
     if ($self->revoke) {
@@ -181,6 +185,10 @@ sub execute {
     }
 
     $self->_warn_unverified($kubeconfig);
+
+    # As stored, the server the api_endpoint when ocp.yaml sets one (k137),
+    # without the control-plane address OCP keeps for itself.
+    $kubeconfig = OCP::Kubeconfig->for_user($kubeconfig);
 
     if ($self->output) {
         # Write to specific file

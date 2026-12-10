@@ -58,7 +58,10 @@ use OCP::Versions;
     sub k8s { IO::K8s->new }
 
     sub get {
-        my ($self, $kind, %args) = @_;
+        # Both of Kubernetes::REST's forms: get(Kind, name => ...) and, as
+        # OCP::ClusterObject reads the cluster object, get(Kind, NAME, ...).
+        my ($self, $kind, @rest) = @_;
+        my %args = @rest % 2 ? (name => @rest) : @rest;
         my $key = join '/', $kind, $args{namespace} // '', $args{name} // '';
         return IO::K8s->new->struct_to_object($kind, $OCP_CRDS{ $args{name} })
             if !$self->{objects}{$key}

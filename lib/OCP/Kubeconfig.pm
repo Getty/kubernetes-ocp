@@ -182,6 +182,120 @@ no certificate.
 
 =cut
 
+# api_endpoint (k137): kubeconfig.yaml names the operator's endpoint as the
+# server, and keeps the control-plane address OCP talks to in an extension of
+# its own on the cluster entry -- kubectl carries extensions it does not know
+# and ignores them. OCP's own client goes to that address (for_ocp), so an
+# apply works before the name resolves; the operator's copy goes without it
+# (for_user).
+my $EXTENSION = 'ocp.internal/control-plane';
+
+# The cluster entries' payloads, each a hashref, skipping what is no entry.
+sub _cluster_bodies {
+    my ($class, $kc) = @_;
+    return map { ref $_ eq 'HASH' && ref $_->{cluster} eq 'HASH' ? $_->{cluster} : () }
+        @{ ref $kc->{clusters} eq 'ARRAY' ? $kc->{clusters} : [] };
+}
+
+# Takes OCP's extension off a cluster entry (and an extensions list left
+# empty with it). Returns nothing when the entry has none, else the
+# control-plane server it kept (undef when it kept none that is a string).
+sub _take_extension {
+    my ($class, $cluster) = @_;
+    my $list = $cluster->{extensions};
+    return unless ref $list eq 'ARRAY';
+    my $ours = sub { ref $_[0] eq 'HASH' && ($_[0]{name} // '') eq $EXTENSION };
+    my ($found) = grep { $ours->($_) } @$list or return;
+    my @rest = grep { !$ours->($_) } @$list;
+    @rest ? ($cluster->{extensions} = \@rest) : delete $cluster->{extensions};
+    my $server = ref $found->{extension} eq 'HASH' ? $found->{extension}{server} : undef;
+    return (defined $server && !ref $server && length $server ? $server : undef);
+}
+
+# The server URL with its host replaced by $host (an IPv6 address bracketed),
+# the scheme and port kept; https and 6443 when the URL has none.
+sub _server_at {
+    my ($class, $server, $host) = @_;
+    my ($port) = ($server // '') =~ m{\A[A-Za-z][\w+.-]*://(?:\[[^\]]*\]|[^/:]*):(\d+)};
+    $host = "[$host]" if $host =~ /:/;
+    return 'https://' . $host . ':' . ($port // 6443);
+}
+
+sub with_api_endpoint {
+    my ($class, $yaml, $endpoint) = @_;
+    return $class->for_ocp($yaml) unless defined $endpoint && length $endpoint;
+    my $kc = $class->parse($class->for_ocp($yaml));
+    for my $cluster ($class->_cluster_bodies($kc)) {
+        my $server = $cluster->{server};
+        next unless defined $server && !ref $server && length $server;
+        $cluster->{server} = $class->_server_at($server, $endpoint);
+        next if $cluster->{server} eq $server;
+        push @{ $cluster->{extensions} }, { name => $EXTENSION, extension => { server => $server } };
+    }
+    return OCP->dump($kc);
+}
+
+=method with_api_endpoint
+
+    my $stored = OCP::Kubeconfig->with_api_endpoint($yaml, 'api.example.com');
+
+The kubeconfig as F<kubeconfig.yaml> keeps it for an F<ocp.yaml> with
+C<api_endpoint> (k137): every cluster entry's C<server> is
+C<https://ENDPOINT:PORT> (the port kept), and the control-plane server it
+named before is kept in the entry's extension C<ocp.internal/control-plane>
+(C<< { server => URL } >>), where L</for_ocp> finds it. C<$yaml> may carry
+that extension already: it is read through L</for_ocp> first, so the result
+holds one. Without an endpoint the result is L</for_ocp>'s: the control
+plane's server, no extension.
+
+=cut
+
+sub for_ocp {
+    my ($class, $yaml) = @_;
+    return $yaml unless defined $yaml && length $yaml;
+    my $kc = eval { $class->parse($yaml) } or return $yaml;
+    my $changed;
+    for my $cluster ($class->_cluster_bodies($kc)) {
+        my ($server) = my @taken = $class->_take_extension($cluster) or next;
+        $cluster->{server} = $server if defined $server;
+        $changed = 1;
+    }
+    return $changed ? OCP->dump($kc) : $yaml;
+}
+
+=method for_ocp
+
+    my $kubeconfig = OCP::Kubeconfig->for_ocp($stored);
+
+The kubeconfig OCP's own client is built from: every cluster entry that
+keeps a control-plane server in C<ocp.internal/control-plane> has it as its
+C<server> again, the extension dropped. A kubeconfig without one, or one
+that does not parse, comes back as it is.
+
+=cut
+
+sub for_user {
+    my ($class, $yaml) = @_;
+    return $yaml unless defined $yaml && length $yaml;
+    my $kc = eval { $class->parse($yaml) } or return $yaml;
+    my $changed;
+    for my $cluster ($class->_cluster_bodies($kc)) {
+        my @taken = $class->_take_extension($cluster) or next;
+        $changed = 1;
+    }
+    return $changed ? OCP->dump($kc) : $yaml;
+}
+
+=method for_user
+
+    print OCP::Kubeconfig->for_user($stored);
+
+The kubeconfig C<ocp kubeconfig> hands the operator: as stored, the
+C<server> the API endpoint when F<ocp.yaml> sets one, without OCP's
+C<ocp.internal/control-plane> extension.
+
+=cut
+
 # Where `ocp kubeconfig -e` writes: $KUBECONFIG (first entry) or ~/.kube/config.
 sub default_target {
     my ($class) = @_;

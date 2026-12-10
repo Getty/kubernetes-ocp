@@ -200,6 +200,18 @@ sub first_error { my @e = @{ env(@_)->{errors} }; return $e[0] // "" }
   YAML::XS::DumpFile( "$f2", $k3s );
   is_deeply [ OCP::Config->new( file => "$f2" )->validate ], [], 'and that validates too';
 
+  # k137: rke2-stable-endpoint takes the API name as api_endpoint
+  ok scenario( 'rke2-stable-endpoint' )->{api_endpoint}, 'rke2-stable-endpoint asks for api_endpoint';
+  my $ep = lab_spec( $init, dist => 'rke2', cps => $c->{cp_hosts}, workers => $c->{wk_hosts},
+    api_name => $c->{api_name}, api_endpoint => 1 );
+  is $ep->{api_endpoint}, 'api.lab.example', 'api_endpoint: the API name';
+  ok !( grep { exists $_->{tls_san} } @{ $ep->{control_planes} } ), 'and no tls_san beside it';
+  my $f3 = $dir->child( 'endpoint.yaml' );
+  YAML::XS::DumpFile( "$f3", $ep );
+  my $epc = OCP::Config->new( file => "$f3" );
+  is_deeply [ $epc->validate ], [], 'that validates';
+  is $epc->api_endpoint, 'api.lab.example', 'and OCP::Config reads it';
+
   eval { lab_spec( $init, dist => 'rke2', cps => [] ) };
   like $@, qr/control planes needed/, 'no control plane is refused';
 }

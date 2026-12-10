@@ -193,9 +193,11 @@ sub init_project {
 
   my $file = $L->{dir}->child( 'ocp.yaml' );
   my $spec = lab_spec( YAML::XS::LoadFile( $file ),
-    dist => $L->{dist}, cps => $L->{cps}, workers => $L->{workers}, api_name => $cfg->{api_name} );
+    dist => $L->{dist}, cps => $L->{cps}, workers => $L->{workers}, api_name => $cfg->{api_name},
+    api_endpoint => $L->{api_endpoint} );
   YAML::XS::DumpFile( $file, $spec );
-  ok( 1, 'ocp.yaml: '.@{ $L->{cps} }.' control plane(s), '.@{ $L->{workers} }.' worker(s), tls_san '.$cfg->{api_name} );
+  ok( 1, 'ocp.yaml: '.@{ $L->{cps} }.' control plane(s), '.@{ $L->{workers} }.' worker(s), '
+    .( $L->{api_endpoint} ? 'api_endpoint ' : 'tls_san ' ).$cfg->{api_name} );
 }
 
 # Secure mode: nothing writes authorized_keys on the ssh provider, so the keys
@@ -338,6 +340,7 @@ for my $scn ( scenarios() ) {
       id      => $scn->{id},
       name    => 'lab-'.$scn->{id},
       dist    => $scn->{dist},
+      api_endpoint => $scn->{api_endpoint} ? 1 : 0,
       secure  => $scn->{id} eq 'rke2-fresh-checkout' ? 1 : 0,
       cps     => [ @{ $cfg->{cp_hosts} }[ 0 .. $scn->{cps} - 1 ] ],
       workers => [ $scn->{workers} ? @{ $cfg->{wk_hosts} }[ 0 .. $scn->{workers} - 1 ] : () ],

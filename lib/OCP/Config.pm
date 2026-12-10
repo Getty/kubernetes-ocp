@@ -411,13 +411,41 @@ sub _first_cp_address {
     return $self->_first_cp_string($cp, $self->uses_private_address($cp) ? 'private_ip' : 'public_ip');
 }
 
-# The names and addresses the control planes' tls_san: lists add to the API
-# server certificate (k453), every control plane's, in the order written.
+# The names and addresses the API server certificate carries besides the
+# control planes' own: every control plane's tls_san: list (k453), in the
+# order written, then api_endpoint (k137).
 sub extra_tls_sans {
     my ($self) = @_;
-    return map { ref $_ eq 'HASH' && ref $_->{tls_san} eq 'ARRAY' ? @{ $_->{tls_san} } : () }
-        @{ $self->control_planes };
+    my $endpoint = $self->api_endpoint;
+    return (
+        (map { ref $_ eq 'HASH' && ref $_->{tls_san} eq 'ARRAY' ? @{ $_->{tls_san} } : () }
+            @{ $self->control_planes }),
+        (defined $endpoint ? $endpoint : ()),
+    );
 }
+
+# The name or address clients reach the API server at (k137): what the
+# operator keeps pointing at the control planes (round-robin DNS, an own load
+# balancer). undef when ocp.yaml sets none. Refused as validate() refuses it.
+sub api_endpoint {
+    my ($self) = @_;
+    _refuse($self->spec_errors('api_endpoint'));
+    my $endpoint = $self->spec->{api_endpoint};
+    return defined $endpoint ? lc $endpoint : undef;
+}
+
+=method api_endpoint
+
+    my $name = $config->api_endpoint;   # 'api.example.com', or undef
+
+The top-level C<api_endpoint> of F<ocp.yaml>: the host name or address
+clients reach the API server at, lower-cased, or C<undef> when none is set.
+It joins every control plane's tls-san (L</extra_tls_sans>), and
+F<kubeconfig.yaml> names it as the server; OCP itself goes on talking to a
+control plane's own address. Dies with L</validate>'s line when it is no
+host name or address.
+
+=cut
 
 sub join_url {
     my ($self, $host) = @_;
@@ -1656,6 +1684,9 @@ sub _spec_lines {
         _tagged(registry => _registry_errors($spec->{registry})),
         _tagged(ssl      => _ssl_errors($spec->{ssl})),
 
+        # api_endpoint (k137), the line api_endpoint refuses on.
+        _tagged(api_endpoint => _api_endpoint_errors($spec->{api_endpoint})),
+
         # system: (k331), the lines system_config refuses on.
         _tagged(system => _system_errors($spec->{system})),
 
@@ -1752,7 +1783,7 @@ my @CP_PATH_KEYS   = ('provider', (map { $_->[0] } @ONE_NAME_KEYS, @CP_ADDRESS_K
 my @POOL_PATH_KEYS = (qw( name provider nodes ), (map { $_->[0] } @ONE_NAME_KEYS), qw( labels taints ));
 my @SECTION_PATHS  = qw( name kubernetes control_planes network network.pod_cidr network.lb_pool network.l2
                          cilium gateway gpu registry ssl system ssh lbipam nocert robocop robocop.security_level
-                         robocop.image robocop.run workers );
+                         robocop.image robocop.run workers api_endpoint );
 
 sub spec_errors {
     my ($self, @paths) = @_;
@@ -2386,6 +2417,18 @@ sub _tls_san_errors {
             ? [ "tls_san[$_]" => 'must be a host name or IP address, not ' . _shown_value($san) ]
             : ();
     } 1 .. @$sans;
+}
+
+# api_endpoint (k137): one host name or address, as a tls_san entry is one
+# -- and no host:port or URL, since kubeconfig.yaml puts it in
+# https://<api_endpoint>:6443. A colon is an IPv6 address's only.
+sub _api_endpoint_errors {
+    my ($endpoint) = @_;
+    return () unless defined $endpoint;
+    my $ok = !ref $endpoint && $endpoint =~ /\A[^\s,\/\[\]]+\z/
+        && ($endpoint !~ /:/ || Socket::inet_pton(Socket::AF_INET6(), $endpoint));
+    return $ok ? () : 'api_endpoint: must be a host name or IP address (what clients reach the '
+        . 'API server at, without a port), not ' . _shown_value($endpoint);
 }
 
 # Two control planes with one node-ip register at one address (k254), as the

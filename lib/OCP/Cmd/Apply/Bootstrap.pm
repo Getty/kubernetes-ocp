@@ -14,6 +14,7 @@ use OCP::Rex;
 use OCP::Secrets;
 use OCP::SSH;
 use OCP::Versions;
+use OCP::Cmd::Apply::APIEndpoint ();
 use OCP::Cmd::Apply::JoinToken ();
 use OCP::Cmd::Apply::K8s ();
 
@@ -195,13 +196,12 @@ sub host_name_parts {
 # no addresses in the spec yet, so the list is whatever @extra carries plus each
 # joiner's own resolved address, which OCP::Node folds in itself at install time.
 #
-# Sorted for a deterministic config. The client-facing HA endpoint (LB / VIP /
-# DNS) is a separate, undecided design (k137, point 2) and is deliberately NOT
-# one of these entries.
+# Sorted for a deterministic config.
 #
 # A control plane with address: private (k453) is known by its private_ip, not
 # its public_ip; and the names the control planes' tls_san: lists add go in
-# too -- an operator's own name for the API (api.hz.example).
+# too -- an operator's own name for the API (api.hz.example) --, as does
+# api_endpoint, the name clients reach the API at (k137).
 sub cp_tls_sans {
     my ($config, @extra) = @_;
     my @addrs = map {
@@ -763,8 +763,10 @@ sub bootstrap_control_plane {
     print "  [ok] $dist_label server installed\n";
 
     # Save kubeconfig (encrypted)
+    # Naming api_endpoint as the server when ocp.yaml sets one (k137); OCP's
+    # own client below keeps police1's address, from $result->{kubeconfig}.
     print "  [..] Saving kubeconfig...\n";
-    $secrets->save_kubeconfig($result->{kubeconfig});
+    $secrets->save_kubeconfig(OCP::Cmd::Apply::APIEndpoint::stored($config, $result->{kubeconfig}));
 
     print "  [ok] Kubeconfig saved (encrypted to kubeconfig.yaml)\n";
     print "       Install it with: ocp kubeconfig -e\n";
@@ -839,6 +841,10 @@ sub bootstrap_control_plane {
             push @{ $self->{_failed_components} }, "control plane $cp_name";
         }
     }
+
+    # api_endpoint (k137): said on STDERR when the name does not resolve yet,
+    # does not answer, or answers with a certificate that lacks it.
+    OCP::Cmd::Apply::APIEndpoint::warn_unreachable($self, $config, $api);
 
     return {
         api       => $api,

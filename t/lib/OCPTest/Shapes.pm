@@ -90,6 +90,8 @@ my @AT = (
     (map { my $k = $_;
         [ $k                      => sub { +{ control_planes => $cp->(), $k => $_[0] } } ],
      } qw( lbipam nocert system )),
+    # k137
+    [ 'api_endpoint'              => sub { +{ control_planes => $cp->(), api_endpoint => $_[0] } } ],
     [ 'system.ntp'                => sub { +{ control_planes => $cp->(), system => { ntp => $_[0] } } } ],
     (map { my $k = $_;
         [ "system.$k"             => sub { +{ control_planes => $cp->(), system => { $k => $_[0] } } } ],
