@@ -37,7 +37,11 @@ has k8s => (is => 'rw');
 # Only what is read, as ocp destroy has it (k323, k326, k335): the shape of
 # control_planes and of each entry; each entry's host, public_ip and name,
 # whatever the provider -- its address is its host, else its public_ip, and
-# cluster_status reads the first one's public_ip before its host; the name
+# cluster_status reads the first one's public_ip before its host -- its
+# private_ip instead under address: private (k453), so the first one's address
+# and, under private, its private_ip; nobody else's, and no private_ip under
+# public (k493: a list there died in cluster_status after PIN1, and an address
+# that is no choice was taken for public without a word); the name
 # is the machine's (k306: a list in either became the machine ARRAY(0x...),
 # or died in cluster_status after PIN1); the shape of workers and of each
 # pool, and in a pool whose provider OCP knows the nodes as worker_ocpnodes
@@ -62,8 +66,13 @@ sub machines_spec_paths {
                  && ref $w->{nodes} ne 'ARRAY' } 1 .. @$workers
         : ();
 
+    # The first control plane's private_ip, where cluster_status reads it.
+    my @private = OCP::Config->uses_private_address($config->control_planes->[0])
+        ? ('control_planes[1].private_ip') : ();
+
     return (
         'control_planes', 'control_planes[*]', map({ "control_planes[*].$_" } qw( host public_ip name )),
+        'control_planes[1].address', @private,
         'workers', 'workers[*]', map({ "workers[*].$_" } qw( nodes labels taints )), @ssh_hosts,
     );
 }
@@ -350,7 +359,8 @@ share.
 
 C<machines_spec_paths> returns the key paths of F<ocp.yaml> C<_machines>
 reads: C<control_planes> and C<workers>, each entry and pool,
-each control plane's host, C<public_ip> and C<name>, a pool's
+each control plane's host, C<public_ip> and C<name>, the first one's
+C<address> and, under C<address: private>, its C<private_ip>, a pool's
 C<nodes>, C<labels> and C<taints>, and an ssh pool's host where no C<nodes>
 list stands beside it. A consumer returns them from its
 L<OCP::Role::Cmd/spec_paths>, and L<OCP::Role::Cmd/refuse_spec_errors>

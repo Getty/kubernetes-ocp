@@ -144,6 +144,10 @@ Revision history for OCP
       control plane with no `public_ip` in `ocp.yaml` at the kubeconfig's API
       server address, and no longer read `.ocp/status.yaml`. One rule names
       the control plane's OCPNode (`OCP::Config` control_plane_node_name).
+    - `ocp keys secure --drop-bootstrap` and `ocp keys operator add|rm`
+      refuse a malformed `address`, and a malformed `private_ip` under
+      `address: private`, on the first control plane with the `ocp.yaml`
+      error line, before asking for a PIN.
     - `ocp apply` (reconcile), `ocp update`, `ocp node add` and `ocp
       deploy-robocop` find a Hetzner control plane with no `public_ip` in
       `ocp.yaml` at the kubeconfig's API server address.

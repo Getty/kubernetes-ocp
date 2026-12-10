@@ -10,7 +10,8 @@
 #
 #   * what the machine lookup reads -- control_planes and workers in their
 #     shapes, each control plane's host, a pool's nodes and an ssh pool's
-#     host as the pool reads them -- is refused with validate()'s own line
+#     host as the pool reads them, the first control plane's address and,
+#     under address: private, its private_ip (k493) -- is refused with validate()'s own line
 #     for it, every line at once in validate()'s order, before PIN1: no
 #     prompt, no SSH, no cluster call, no file written, nothing on STDOUT;
 #     from bin/ocp on STDERR, exit 1
@@ -191,6 +192,8 @@ sub run_in {
 # --- What the lookup reads --------------------------------------------------
 
 my %HZ_POOL = (name => 'pool', provider => 'hetzner', server_type => 'cx32', location => 'fsn1');
+# A hetzner control plane in a Hetzner network, which address: private needs.
+my %HZ_CP   = (provider => 'hetzner', server_type => 'cx32', location => 'fsn1', network => 'k346-net');
 
 # [ what, ocp.yaml over %VALID, the start of validate()'s line ]
 my @SHAPES = (
@@ -220,6 +223,17 @@ my @SHAPES = (
       qr/\Aworker pool 'pool': nodes\[1\] must be a host name/ ],
     [ 'a hetzner pool nodes: no count' => { workers => [ { %HZ_POOL, nodes => 'two' } ] },
       qr/\Aworker pool 'pool': nodes must be a whole number/ ],
+    # k493: under address: private cluster_status reads the first control
+    # plane's private_ip, not its public_ip: a list there died after PIN1.
+    [ 'address: private, private_ip: a list' => {
+          control_planes => { %HZ_CP, address => 'private', private_ip => [ '10.0.0.2' ] } },
+      qr/\Acontrol_planes\[1\]\.private_ip: must be a string/ ],
+    # And address itself: one that is no choice was taken for public, and the
+    # command went on through PIN1.
+    [ 'address: a list'  => { control_planes => { %HZ_CP, address => [ 'private' ] } },
+      qr/\Acontrol_planes\[1\]: address must be public or private/ ],
+    [ 'address: privat'  => { control_planes => { %HZ_CP, address => 'privat' } },
+      qr/\Acontrol_planes\[1\]: address must be public or private/ ],
 );
 
 for my $case (@SHAPES) {
