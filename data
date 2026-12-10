@@ -1,0 +1,33 @@
+---
+claimed_at: 2026-12-10T06:23:06Z
+claimed_by: kubernetes-ocp
+class: standard
+created: 2026-12-09T17:04:26Z
+id: 480
+priority: high
+status: in-progress
+tags:
+- state
+- crd
+- apply
+- robocop
+title: 'Cluster object: one CRD holds what the cluster became; .ocp/status.yaml and
+  deployed.yaml go away'
+updated: 2026-12-10T06:23:06Z
+---
+
+Cluster object: one CRD (OCPCluster ocp-system/cluster) holds what the cluster became; .ocp/status.yaml and .ocp/deployed.yaml are gone.
+
+DECISION (product grilling 2026-12-09): ocp.yaml -> cluster -> cluster object. ocp.yaml is what the human wants and OCP never writes it after init. What comes into being in the cluster lives in the cluster object, so whoever holds the keys and a fresh checkout has the same state. Writer: the ocp CLI only, through OCP::ClusterObject (ADR 0008/0009); robocop reads it. Running versions are read live, never stored.
+
+DONE ON MAIN (steps 1-8, 6c3739b .. d2606e6; ADR 0036; amendments to ADR 0004, 0005, 0008, 0017, 0030)
+- CRD + IO::K8s class; spec clusterName, release, tlsSans (+ distribution, podCidr since k482); status release/components, hashes, apiServer.tlsSans, controlPlanes, lastApplyTime.
+- OCP::ClusterObject is the only reader/writer (t/477 source scan); three reader states: present / 404 / unreachable.
+- apply, update, version, status, drift, destroy, node add, robocop read the object; legacy files are adopted once and removed.
+- .ocp/ now holds only age.key, age.pub, known_hosts and the dev-mode id_ed25519.
+- Closed with it: k476, k478.
+
+LEFT
+- One green lab run (k479), scenario rke2-fresh-checkout in xt/test-lab.t: a second checkout with only the committed files runs ocp status/update against a cluster the first one built.
+
+DONE WHEN: that scenario ran green. Nothing else is open on this card.
