@@ -131,9 +131,11 @@ Rex::GPU (CPAN; floors in `cpanfile`, exact versions in `cpanfile.snapshot`).
      its 5-minute timeout, so OCP dies itself (k196).
    - The kubeconfig comes from `Rex::Rancher::Server::fetch_kubeconfig`
      (rex-rancher k73): read off the node, `server` patched to the Rex host,
-     saved 0600. OCP's policy, the CA dropped for `insecure-skip-tls-verify`,
-     is its `filter` (`_kubeconfig_policy`). `OCP::Rex::fetch_kubeconfig_ssh`
-     applies the same after the library's pure `patch_kubeconfig_server`.
+     saved 0600, no `filter`: the cluster CA stays and the client verifies
+     the API server (k500; the Rex host is a tls-san entry or 127.0.0.1).
+     `OCP::Rex::fetch_kubeconfig_ssh` keeps it too, after the library's pure
+     `patch_kubeconfig_server`. No code writes `insecure-skip-tls-verify`
+     (t/500).
 4. **`install_{rke2,k3s}_agent`**, through
    `Rex::Rancher::Agent::install_agent`:
    - server and token go only into config.yaml (0600).

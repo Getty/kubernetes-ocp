@@ -231,6 +231,24 @@ further than itself. `ocp.yaml` and the committed files do not hold the token
 in the clear; the Secret (or, with an external robocop, the bundle) is the one
 place it is.
 
+## The kubeconfig checks the API server
+
+`kubeconfig.yaml` holds the cluster CA (`certificate-authority-data`), and
+every client OCP builds from it checks the API server's certificate against
+that CA. The kubeconfig's server address is always in the certificate: it is
+one of the control plane's tls-san entries, or `127.0.0.1`, which RKE2 and K3s
+always include. A server that cannot show a certificate from the cluster CA
+gets no request, so it never sees the admin client certificate.
+
+Before k500, OCP removed the CA and set `insecure-skip-tls-verify: true`.
+On the next `ocp apply`, an older project's `kubeconfig.yaml` gets the CA. The
+CA is read from the ConfigMap `kube-system/kube-root-ca.crt` and is saved only
+after a request that checks the certificate against it succeeds. One line on
+STDOUT says so. If the CA cannot be added, a `[WARN]` on STDERR gives the
+reason and the old file stays as it was. Until that apply, `ocp kubeconfig`
+prints a `[WARN]` on STDERR. A kubeconfig you already merged with `ocp
+kubeconfig -e` keeps the old settings until you export it again.
+
 ## The join token with robocop off
 
 With robocop off, the join token of the cluster lives only on the first

@@ -60,8 +60,8 @@ the ssh/local uninstall.
 - **No kubectl on the node.**
   - The API wait is `Rex::Rancher::K8s::wait_for_api`. It returns false, so OCP
     dies itself.
-  - The kubeconfig comes from `Rex::Rancher::Server::fetch_kubeconfig`, with
-    OCP's `_kubeconfig_policy` as its filter.
+  - The kubeconfig comes from `Rex::Rancher::Server::fetch_kubeconfig`, no
+    filter: the cluster CA stays, the API server is verified (k500).
   - The Cilium tasks also run from the machine running Rex, through
     Kubernetes::REST.
 - **GPU labels join at registration.** The GPU step runs after preflight and
