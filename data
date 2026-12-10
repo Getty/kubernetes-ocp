@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-10T06:58:03Z
+id: 502
+priority: low
+status: backlog
+tags:
+- state
+- cleanup
+title: 'Node/Add.pm: use OCP::Node''s lease-time parse instead of its own copy'
+updated: 2026-12-10T06:58:03Z
+---
+
+Found in k482 wave C. lib/OCP/Cmd/Node/Add.pm judges the liveness Lease ocp-system/robocop-external with its own copy of the renewTime + leaseDurationSeconds parse that OCP::Node keeps private. Two copies can drift apart, and then node add and the lease takeover disagree on whether an external robocop is alive. Done: OCP::Node exposes one helper (state lane), Node/Add.pm calls it, and t/482-lease-holder-external.t and t/482-node-robocop-modes.t stay green.
