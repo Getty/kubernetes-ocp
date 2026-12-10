@@ -7,6 +7,7 @@ use MooX::Options;
 use List::Util qw(first);
 use OCP::Choices;
 use OCP::Cmd::Apply::CR ();
+use OCP::ClusterObject;
 use OCP::Config;
 use OCP::ErrorLine ();
 use OCP::Node;
@@ -139,6 +140,12 @@ sub execute {
     # writes.
     $self->_take_cluster_lock($api, 'node rm');
 
+    # Under the lock, the release the cluster records (k487, k495): a
+    # cluster a newer ocp stamped is not torn into by an older one, which
+    # may misread its OCPNodes and provider records. An older release goes
+    # on, --keep-machine or not. A refusal unwinds past the lock.
+    OCP::Cmd::Apply::CR::refuse_newer_release($self->_cluster_object($api));
+
     return $self->_remove_keeping_machine($api, $ns, $cr) if $self->keep_machine;
 
     my $provider = $self->_provider($api, $ns, $cr->{spec}{providerRef}, $name);
@@ -165,6 +172,12 @@ sub execute {
     };
     print "Node '$name' removed.\n";
     return 0;
+}
+
+# The cluster object the release is read from; the override point for tests.
+sub _cluster_object {
+    my ($self, $api) = @_;
+    return OCP::ClusterObject->new(api => $api);
 }
 
 # --keep-machine: the same teardown minus the provider step. No provider is
@@ -330,8 +343,16 @@ C<ocp-system/ocp-run>, via L<OCP::Role::Cmd::ClusterLock>, k494) once the
 OCPNode is found -- a name that matches none needs no lock -- and before the
 provider's key or PIN2 is asked for, and holds it until the command ends.
 Another C<ocp apply>, C<ocp update>, C<ocp destroy>, C<ocp robocop bundle>,
-C<ocp node add> or C<ocp node rm> that holds it refuses this command with the
-holder named, and nothing is torn down. Robocop takes no such lock.
+C<ocp node add>, C<ocp node rm>, C<ocp deploy-robocop> or C<ocp deploy-image>
+that holds it refuses this command with the holder named, and nothing is torn
+down. Robocop takes no such lock.
+
+Under the lock it reads the OCP release the cluster object records (k487,
+k495). A cluster a newer ocp stamped, or a stamp that is no release, is
+refused, exit 1, nothing torn down, C<--keep-machine> or not: the newer one
+names the image of its release, the same words as C<ocp apply>
+(L<OCP::Cmd::Apply::CR/refuse_newer_release>). An older release, this one, no
+object and no stamp go on.
 
 B<A node that could not be taken off its machine is not removed.>  When the
 provider cannot be loaded, the drain does not finish, or the server delete or

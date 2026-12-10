@@ -41,7 +41,9 @@ sub capture_stdout (&) {
     sub k8s { $_io }
 
     sub get {
-        my ($self, $kind, %args) = @_;
+        my ($self, $kind, @r) = @_;
+        # get(KIND, NAME, namespace => ...) as OCP::ClusterObject asks (k495)
+        my %args = @r % 2 ? (name => @r) : @r;
         push @{$self->{calls}}, ['get', $kind, \%args];
         my $name = $args{name} // '';
 

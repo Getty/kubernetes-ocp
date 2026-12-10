@@ -79,7 +79,7 @@ the admin kubeconfig). Required.
 
 The command that takes the lock, as the refusal names it to whoever comes
 second: C<apply>, C<update>, C<destroy>, C<robocop bundle>, C<node add>,
-C<node rm>. Required.
+C<node rm>, C<deploy-robocop>, C<deploy-image>. Required.
 
 =attr holder
 
@@ -547,11 +547,12 @@ __END__
 =head1 DESCRIPTION
 
 C<ocp apply>, C<ocp update>, C<ocp destroy>, C<ocp robocop bundle>,
-C<ocp node add> and C<ocp node rm> change the cluster, and anybody with the
-keys may run them, so two people can start a run at once. Each takes this
-lock before its first change (through L<OCP::Role::Cmd::ClusterLock>); the
-run that comes second is told who is working, since when and for how much
-longer, and exits non-zero (k481, k494).
+C<ocp node add>, C<ocp node rm>, C<ocp deploy-robocop> and
+C<ocp deploy-image> change the cluster, and anybody with the keys may run
+them, so two people can start a run at once. Each takes this lock before its
+first change (through L<OCP::Role::Cmd::ClusterLock>); the run that comes
+second is told who is working, since when and for how much longer, and exits
+non-zero (k481, k494, k495).
 
 The lock is one C<coordination.k8s.io/v1> Lease, C<ocp-system/ocp-run>.
 Not the mechanics of the OCPNode lease (an annotation on each OCPNode,

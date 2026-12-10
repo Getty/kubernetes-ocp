@@ -13,11 +13,14 @@ use JSON::MaybeXS ();
 use Path::Tiny   ();
 
 use lib 'lib';
+use lib 't/lib';
 
 use Kubernetes::REST ();
 use OCP::K8s ();
 use OCP::Cmd::DeployImage ();
 use OCP::Config ();
+# deploy-image takes the cluster lock (k495); the lock is t/481's subject.
+use OCPTest::FakeClusterLock;
 
 # Centralised JSON encoder; matches the house rule (canonical, utf8).
 our $JSON = JSON::MaybeXS->new(
@@ -464,8 +467,11 @@ subtest '--namespace is respected for every request' => sub {
     my @reqs = @{ $r->{transport}->requests };
     ok((grep { $_->{path} eq deployment_path('custom-ns') } @reqs),
        'all requests address the custom namespace');
-    ok(!(grep { $_->{path} =~ /ocp-system/ } @reqs),
-       'and none address the default namespace');
+    # The OCPCluster read (k495) is the one request that stays in
+    # ocp-system: the cluster object lives there, whatever --namespace says.
+    is_deeply([ map { $_->{path} } grep { $_->{path} =~ /ocp-system/ } @reqs ],
+       [ '/apis/ocp.internal/v1/namespaces/ocp-system/ocpclusters/cluster' ],
+       'and none address the default namespace but the cluster object read');
 };
 
 subtest '--timeout without --wait fails loud' => sub {

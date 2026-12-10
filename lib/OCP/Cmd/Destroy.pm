@@ -1011,8 +1011,8 @@ sub _release_refusal {
 
 sub _say_no_lock {
     my ($self, $why) = @_;
-    print STDERR "[WARN] No cluster lock taken ($why): another ocp apply, update or\n";
-    print STDERR "       destroy is not held off while this one runs. The teardown goes on,\n";
+    print STDERR "[WARN] No cluster lock taken ($why): no other ocp command that takes\n";
+    print STDERR "       the cluster lock is held off while this one runs. The teardown goes on,\n";
     print STDERR "       as it must for a cluster that is half gone.\n";
     return;
 }
@@ -1706,7 +1706,8 @@ entries.
 As soon as the cluster API answers, before the node list is read and
 anything is changed, destroy takes the cluster lock (L<OCP::ClusterLock>,
 the Lease C<ocp-system/ocp-run>) that C<ocp apply>, C<ocp update>,
-C<ocp robocop bundle>, C<ocp node add> and C<ocp node rm> take too.  When another run holds it, the teardown stops there: the lock's line
+C<ocp robocop bundle>, C<ocp node add>, C<ocp node rm>, C<ocp deploy-robocop>
+and C<ocp deploy-image> take too.  When another run holds it, the teardown stops there: the lock's line
 -- who holds it, for which command, since when and until when -- and
 C<Nothing was deleted.> on STDERR, and the command returns 1, C<--force> or
 not.  The lock is held through the control planes as well: before the first

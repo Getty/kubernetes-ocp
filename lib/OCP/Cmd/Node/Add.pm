@@ -1196,8 +1196,9 @@ It takes the cluster lock (L<OCP::ClusterLock>, the Lease
 C<ocp-system/ocp-run>, via L<OCP::Role::Cmd::ClusterLock>, k494) once the
 input, the release and the provider are checked and before the first write,
 the host probe or PIN2. Another C<ocp apply>, C<ocp update>, C<ocp destroy>, C<ocp robocop bundle>,
-C<ocp node add> or C<ocp node rm> that holds it refuses this command with the
-holder named, and the other way round. The lock is held until the node is
+C<ocp node add>, C<ocp node rm>, C<ocp deploy-robocop> or C<ocp deploy-image>
+that holds it refuses this command with the holder named, and the other way
+round. The lock is held until the node is
 Ready -- the wait, the control-plane record and the GPU stack are under it --
 or until the command fails; with C<--nowait> it is released right after the
 OCPNode is written. Robocop takes no such lock.

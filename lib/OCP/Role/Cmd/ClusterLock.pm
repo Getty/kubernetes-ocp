@@ -91,15 +91,17 @@ __END__
 =description
 
 C<ocp apply>, C<ocp update>, C<ocp destroy>, C<ocp robocop bundle>,
-C<ocp node add> and C<ocp node rm> change the cluster; each takes the cluster
-lock (L<OCP::ClusterLock>, the Lease C<ocp-system/ocp-run>) before its first
-change and holds it until the command ends (k481, k494). C<ocp node add>
+C<ocp node add>, C<ocp node rm>, C<ocp deploy-robocop> and
+C<ocp deploy-image> change the cluster; each takes the cluster lock
+(L<OCP::ClusterLock>, the Lease C<ocp-system/ocp-run>) before its first
+change and holds it until the command ends (k481, k494, k495). C<ocp node add>
 takes it once its input is checked and the provider is read, and holds it
 until the node is Ready (the control-plane record and the GPU stack included);
 with C<--nowait> the command ends right after the OCPNode is written, and the
-lock is released with it. C<ocp node rm> takes it once the OCPNode is found.
-A second run that comes
-while it is held is refused before it changes anything: the acquire's one
+lock is released with it. C<ocp node rm> takes it once the OCPNode is found. C<ocp deploy-robocop>
+takes it once the API answers and C<ocp-system> exists, before PIN1;
+C<ocp deploy-image> once the robocop Deployment is found, and holds it
+through C<--wait>. A second run that comes while it is held is refused before it changes anything: the acquire's one
 line on STDERR names the holder, its command, how long it has held the lock
 and when it expires, and the run exits 1.
 

@@ -378,7 +378,7 @@ YAML
     my $r = run_destroy($config, cluster_api => sub { (undef, 'connection refused') });
 
     is $r->{ex}, '', 'ran without dying' or diag $r->{ex};
-    like $r->{err}, qr/^\[WARN\] No cluster lock taken \(the cluster API does not answer\): another ocp apply, update or$/m,
+    like $r->{err}, qr/^\[WARN\] No cluster lock taken \(the cluster API does not answer\): no other ocp command that takes$/m,
         'no lock, said on STDERR';
     my $said = () = $r->{err} =~ /No cluster lock taken/g;
     is $said, 1, 'once';
@@ -391,7 +391,7 @@ subtest 'a Lease the API cannot serve: said, and the teardown goes on' => sub {
 
     is $r->{ex}, '', 'ran without dying' or diag $r->{ex};
     is $r->{ret}, 0, 'exit 0: no lock is no failure of the teardown';
-    like $r->{err}, qr/\A\[WARN\] No cluster lock taken \(could not read Lease ocp-system\/ocp-run: 403 Forbidden[^\n]*\): another/,
+    like $r->{err}, qr/\A\[WARN\] No cluster lock taken \(could not read Lease ocp-system\/ocp-run: 403 Forbidden[^\n]*\): no other ocp command/,
         'the cause on STDERR';
     is_deeply [ deletes($r) ], [ 'ocpt-w.lan', 'ocpt.lan' ], 'everything torn down';
 };

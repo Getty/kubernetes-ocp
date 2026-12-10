@@ -47,7 +47,10 @@ Revision history for OCP
       whose object records another OCP release before writing anything: an
       older one names `ocp update`, a newer one the image of its release
       (raudssus/ocp:X), a stamp that is no release is named as it stands; a
-      cluster without the object or a stamp goes on as before.
+      cluster without the object or a stamp goes on as before. `ocp
+      deploy-robocop`, `ocp deploy-image` and `ocp node rm` refuse a newer
+      cluster the same way (an older ocp no longer downgrades the
+      controller).
     - `ocp update` refuses a cluster newer than this ocp, even with
       `--force` (it used to roll such a cluster back to older pins), and
       stops without changing anything when another run moved the release
@@ -57,10 +60,10 @@ Revision history for OCP
       release's components even when the stamp is written differently, and
       lists the breaking changes and manual steps of every release between
       the two, grouped per release.
-    - `ocp apply`, `ocp update`, `ocp destroy`, `ocp node add` and `ocp node
-      rm` take one cluster-wide lock (Lease `ocp-system/ocp-run`) before
-      their first change. A second run is
-      refused on STDERR with the holder, its command, how long it has held
+    - `ocp apply`, `ocp update`, `ocp destroy`, `ocp node add`, `ocp node
+      rm`, `ocp deploy-robocop` and `ocp deploy-image` take one
+      cluster-wide lock (Lease `ocp-system/ocp-run`) before their first
+      change. A second run is refused on STDERR with the holder, its command, how long it has held
       the lock and when it expires, and exits 1; a dry run takes none. Set
       the holder name with `OCP_LOCK_HOLDER` (the README aliases do). Ctrl-C
       or SIGTERM releases the lock (exit 130/143). `ocp destroy` holds the

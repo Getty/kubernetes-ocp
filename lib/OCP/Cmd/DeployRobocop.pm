@@ -10,6 +10,7 @@ use YAML::XS ();
 use OCP;
 use OCP::Cmd::Apply::CR;
 use OCP::Cmd::Apply::K8s ();
+use OCP::ClusterObject;
 use OCP::Config;
 use OCP::Robocop::Manifest;
 use OCP::Secrets;
@@ -20,6 +21,8 @@ with 'OCP::Role::Cmd';
 # apply` (k169). deploy-robocop always writes it: running this command is the
 # way to refresh it.
 with 'OCP::Role::Cmd::RobocopCredentials';
+# It writes the credentials Secret, the CRDs and the Deployment (k495).
+with 'OCP::Role::Cmd::ClusterLock';
 
 # What deploy-robocop reads of ocp.yaml, declared as its spec_paths:
 # OCP::Role::Cmd refuses their lines, validate()'s own, before anything is
@@ -57,6 +60,16 @@ sub execute {
     # does not answer, or answers /version with an error, is said there, in
     # one line (k389, k399).
     my $api = $self->cluster_api;
+
+    # ocp-system first, where the lock's Lease lives -- creating a namespace
+    # that exists changes nothing, and with none there is no cluster object
+    # to refuse -- then the cluster lock (k481), and the release under it
+    # (k487): a cluster a newer ocp stamped is not written back to this
+    # ocp's robocop. All before PIN1 and the first write of this command's
+    # own (k495); a refusal unwinds past the lock, which releases it.
+    OCP::Cmd::Apply::CR::ensure_system_namespace($self, $api);
+    $self->_take_cluster_lock($api, 'deploy-robocop');
+    OCP::Cmd::Apply::CR::refuse_newer_release($self->_cluster_object($api));
 
     # Populate the credentials Secret the controller mounts. Done before the
     # manifests so the namespace and Secret exist by the time the Deployment's
@@ -128,6 +141,12 @@ sub _apply_manifests {
     return;
 }
 
+# The cluster object the release is read from; the override point for tests.
+sub _cluster_object {
+    my ($self, $api) = @_;
+    return OCP::ClusterObject->new(api => $api);
+}
+
 sub _find_share_dir {
     my ($self) = @_;
     return OCP::Share->dir;
@@ -153,6 +172,22 @@ C<robocop: true> or C<< robocop: { run: cluster } >>
 (L<OCP::Config/robocop_in_cluster>). Without a C<robocop:> block, with robocop
 turned off, or with C<run: external> it stops before anything is asked or
 sent, names which, and says to write the block and run C<ocp apply>.
+
+Once the API answers it makes sure C<ocp-system> exists and takes the
+cluster lock (L<OCP::ClusterLock>, the Lease C<ocp-system/ocp-run>, via
+L<OCP::Role::Cmd::ClusterLock>, k495) before PIN1 and its first write, and
+holds it until the command ends. Another C<ocp apply>, C<ocp update>,
+C<ocp destroy>, C<ocp robocop bundle>, C<ocp node add>, C<ocp node rm> or
+C<ocp deploy-image> that holds it refuses this command with the holder named,
+exit 1, nothing deployed.
+
+Under the lock it reads the OCP release the cluster object records (k487,
+k495). A cluster a newer ocp stamped, or a stamp that is no release, is
+refused, exit 1, nothing written: the newer one names the image of its
+release, the same words as C<ocp apply>
+(L<OCP::Cmd::Apply::CR/refuse_newer_release>). An older release, this one, no
+object and no stamp go on: deploy-robocop moves no cluster between releases,
+C<ocp update> does.
 
 Before the manifests, populates the C<robocop-credentials> Secret in
 C<ocp-system> that the controller mounts, through

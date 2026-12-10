@@ -27,6 +27,7 @@ use OCP::Versions ();
 
     OCP::Cmd::Apply::CR::ensure_cluster_object($apply, $api, $config);
     OCP::Cmd::Apply::CR::refuse_other_release($object);
+    OCP::Cmd::Apply::CR::refuse_newer_release($object);
     OCP::Cmd::Apply::CR::ensure_crds($apply, $api);
     OCP::Cmd::Apply::CR::ensure_system_namespace($apply, $api);
     my $left    = OCP::Cmd::Apply::CR::skip_newer_crd($cmd, $api, $crd_doc);
@@ -117,6 +118,13 @@ The die unwinds past the lock, which releases it. With C<fresh =E<gt> 1> no
 release is read: the bootstrap made that cluster. C<ocp apply --dry-run>
 makes the same read and the same refusal (L<OCP::Cmd::Apply::Drift>), and
 C<ocp node add> the same before its first write (L<OCP::Cmd::Node::Add>).
+
+C<refuse_newer_release> is its half for the commands that may work on a
+cluster of an older release but must not write over a newer one
+(C<ocp deploy-robocop>, C<ocp deploy-image>, C<ocp node rm>; k495): a newer
+stamp, or one that is no release, dies with the same refusal; an older stamp,
+the same release, no object and no stamp pass. A read that fails dies the
+same way. Both return the L<OCP::ClusterObject/recorded_release> answer.
 
 C<record_control_planes> records the control planes and the tls-san list a
 control-plane join carries in the cluster object
@@ -328,6 +336,21 @@ sub ensure_cluster_object {
 # Returns the recorded_release answer.
 sub refuse_other_release {
     my ($object) = @_;
+    my $recorded = refuse_newer_release($object);
+    die OCP::Versions->older_cluster_refusal($recorded->{version})
+        if $recorded->{state} eq 'recorded'
+        && OCP::Versions->release_relation($recorded->{version}) eq 'older';
+    return $recorded;
+}
+
+# Half of refuse_other_release, for the commands that work on a cluster of an
+# older release but must not write a newer one back (k495: deploy-robocop,
+# deploy-image, node rm): a newer stamp or one that is no release dies with
+# its refusal, an older or the same passes, and so does no object or no
+# stamp. A read that fails dies with its cause. Returns the recorded_release
+# answer.
+sub refuse_newer_release {
+    my ($object) = @_;
     my $recorded = eval { $object->recorded_release }
         or die 'Could not read the OCP release this cluster records: '
              . OCP::ErrorLine::cause_line($@)."\nNothing was changed.\n";
@@ -335,7 +358,6 @@ sub refuse_other_release {
     my $version  = $recorded->{version};
     my $relation = OCP::Versions->release_relation($version);
     die OCP::Versions->invalid_release_refusal($version) if $relation eq 'invalid';
-    die OCP::Versions->older_cluster_refusal($version)   if $relation eq 'older';
     die OCP::Versions->newer_cluster_refusal($version)   if $relation eq 'newer';
     return $recorded;
 }

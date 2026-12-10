@@ -8,10 +8,14 @@ use MooX::Options;
 use Time::Piece ();
 
 use OCP;
+use OCP::Cmd::Apply::CR ();
+use OCP::ClusterObject;
 use OCP::Config;
 use OCP::Robocop::Manifest;
 
 with 'OCP::Role::Cmd';
+# It patches the robocop Deployment (k495).
+with 'OCP::Role::Cmd::ClusterLock';
 
 # --- Defaults --------------------------------------------------------------
 #
@@ -214,6 +218,22 @@ cluster's name, C<kubernetes>, C<network.pod_cidr> and C<robocop.image> --
 is checked, and a value L<OCP::Config/validate> refuses there stops it with
 that line (L<OCP::Role::Cmd/refuse_spec_errors>).
 
+Once the Deployment is found it takes the cluster lock (L<OCP::ClusterLock>,
+the Lease C<ocp-system/ocp-run>, via L<OCP::Role::Cmd::ClusterLock>, k495)
+before the first patch and holds it until the command ends, the C<--wait>
+included. Another C<ocp apply>, C<ocp update>, C<ocp destroy>,
+C<ocp robocop bundle>, C<ocp node add>, C<ocp node rm> or
+C<ocp deploy-robocop> that holds it refuses this command with the holder
+named, and nothing is patched. The Lease lives in C<ocp-system>; a cluster
+without that namespace refuses with the lock's line.
+
+Under the lock it reads the OCP release the cluster object records (k487,
+k495). A cluster a newer ocp stamped, or a stamp that is no release, is
+refused, exit 1, nothing patched: the newer one names the image of its
+release, the same words as C<ocp apply>
+(L<OCP::Cmd::Apply::CR/refuse_newer_release>). An older release, this one, no
+object and no stamp go on.
+
 =cut
 
 sub execute {
@@ -286,6 +306,16 @@ sub execute {
     die "robocop Deployment not found in namespace '$ns'. "
       . "Run 'ocp deploy-robocop' first.\n"
         unless $existing;
+
+    # The cluster lock (k481), held to the end of the command, wait
+    # included: after the reads above, before the first patch. Under it the
+    # release the cluster records (k487): a cluster a newer ocp stamped is
+    # not patched with this ocp's idea of robocop's settings (k495). A
+    # refusal unwinds past the lock, which releases it. The Lease lives in
+    # ocp-system, the Deployment's namespace unless --namespace names
+    # another; deploy-image creates no namespace.
+    $self->_take_cluster_lock($api, 'deploy-image');
+    OCP::Cmd::Apply::CR::refuse_newer_release($self->_cluster_object($api));
 
     my $patched = $self->_patch_image($api, $ns, $image, $env);
 
@@ -453,6 +483,12 @@ sub _resolve_cluster {
     }
 
     return $chosen;
+}
+
+# The cluster object the release is read from; the override point for tests.
+sub _cluster_object {
+    my ($self, $api) = @_;
+    return OCP::ClusterObject->new(api => $api);
 }
 
 sub _build_api {
