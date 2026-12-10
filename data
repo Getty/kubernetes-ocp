@@ -1,0 +1,51 @@
+---
+class: standard
+completed: 2026-12-10T13:04:51Z
+created: 2026-09-09T07:02:32Z
+depends_on:
+- 500
+id: 137
+priority: medium
+started: 2026-09-15T17:00:45Z
+status: done
+tags:
+- apply
+- multi-cp
+- ha
+title: 'Several control planes: one API endpoint name for clients (api_endpoint)'
+updated: 2026-12-10T13:04:51Z
+---
+
+Several control planes: one API endpoint name for clients (api_endpoint).
+
+HISTORY: k8 built multi-control-plane RKE2 (628efea). Point 1 of the original card, every control-plane address in every control plane's tls-san, landed in 2e60196 (2026-09-15). This card is what is left.
+
+DECISIONS (maintainer)
+- 2026-12-09: the client endpoint is a DNS name the user maintains (round robin, own load balancer, whatever). OCP creates no load balancer and no VIP; Hetzner and own machines behave the same.
+- 2026-12-10: the key is api_endpoint at the top level of ocp.yaml, a host name or address, optional; allowed on a single control plane too. First cut = certificate + kubeconfig only. Joins stay on police1 (round robin can land a join on a control plane that is not up yet); joins through the name become their own card later.
+
+DEPENDS ON: k500. Today the kubeconfig skips TLS verification; pointing it at a DNS name would let whoever answers for the name impersonate the cluster.
+
+WHAT IS THERE
+- Extra names reach the certificate via control_planes tls_san (OCP::Config extra_tls_sans, Apply/Bootstrap.pm cp_tls_sans) and spec.tlsSans of the cluster object (k480).
+- The kubeconfig is fetched from police1 and its server line rewritten (lib/OCP/Rex.pm fetch_kubeconfig_ssh, Rex::Rancher patch_kubeconfig_server).
+
+PLAN
+1. choices: api_endpoint, validated like a tls_san entry.
+2. Certificate: the name joins cp_tls_sans on every control plane and spec.tlsSans. On an existing cluster the certificates lack it: report as drift with the step that regenerates them (check the RKE2 docs on tls-san changes and serving certificate rotation first), never silently.
+3. Kubeconfig: with the key set, the stored kubeconfig.yaml and ocp kubeconfig name the endpoint. OCP itself keeps talking to a control-plane address it knows, so apply works before the name resolves; [WARN] on STDERR when the name does not resolve or answers with a certificate that lacks it.
+4. Original points 3-4 (Cilium/kubeconfig and registries.yaml on joined control planes): read the join path; show they are handled or file their own cards.
+5. The fresh-Hetzner gap (police1's certificate does not know police2/3 before they exist): with status.controlPlanes in the cluster object, a second pass reports it as drift; say whether that closes it.
+6. docs/configuration.md; README limits section; ADR 0032 paragraph on the API endpoint.
+
+DONE WHEN: on main with tests; lab scenario rke2-stable-endpoint (xt/test-lab.t, skipped until this card) green.
+
+2026-12-10 12:27 Worker started. Design: api_endpoint joins Config extra_tls_sans, so cp_tls_sans (bootstrap, CR joins, node add), spec.tlsSans and status.apiServer.tlsSans (robocop joins) all carry it from one place. kubeconfig.yaml names https://<api_endpoint>:6443 and keeps the control-plane server in a cluster-entry extension ocp.internal/control-plane; OCP's own client (OCP::Kubernetes, OCP::Node kubeconfig, inject-key) reads it back via OCP::Kubeconfig->for_ocp, so apply works before the name resolves; ocp kubeconfig strips the extension (for_user). Reason: OCP's client and cluster_status' address fallback read the kubeconfig server, so a name there would have moved OCP itself onto the name.
+
+2026-12-10 12:37 Built: OCP::Config api_endpoint (validated like a tls_san entry, no port/URL; spec_errors path api_endpoint), joins extra_tls_sans; OCP::Kubeconfig with_api_endpoint/for_ocp/for_user; OCP::APIEndpoint (TLS name probe, resolve, [WARN] lines); OCP::Cmd::Apply::APIEndpoint (bootstrap save, align on reconcile, warn); OCP::Drift api_server_cert_drift (cert_prober, read via ClusterObject). t/137-api-endpoint.t green in the image, 7 mutations each caught. RKE2/K3s docs: K3s docs say a SAN added after install needs stop + k3s certificate rotate + start (cluster-loadbalancer page); RKE2 docs list tls-san and rke2 certificate rotate, no promise that a restart alone re-issues the serving cert. So the drift is report-only with that step, no automatic restart.
+
+2026-12-10 12:43 Point 4 (join path): Cilium on a joined control plane is the DaemonSet, nothing per node; k3s k8sServiceHost is police1's join address, consistent with joins staying on police1; the kubeconfig is only ever fetched from police1, a joined CP's local rke2.yaml is not used. registries.yaml: install_server writes it on every rke2 server, joins included, but OCP::Node never passes registry_cache/registry_upstream/registry_name to the join task (its registry_cfg attribute is unused), so a joined control plane -- and a worker -- gets the NodePort defaults even when ocp.yaml sets registry.cache/upstream/name. PLEASE FILE (this board, backlog): 'Joins ignore ocp.yaml registry: cache/upstream/name: OCP::Node never hands them to the install task (registry_cfg unused)'. Point 5: closed as a report, not a fix: OCP::Drift api_server_cert_drift checks every control plane in status.controlPlanes against status.apiServer.tlsSans + extra_tls_sans, so police1 of a fresh Hetzner HA cluster shows as drift (lacks police2/3 addresses) on the next apply/status, with the rotation step. An automatic fix (re-render tls-san + rotate on police1) would be its own card if wanted.
+
+2026-12-10 12:47 Done, commit-ready, not committed. api_endpoint (top level, optional, one host name/address, no port/URL) joins extra_tls_sans, so it reaches cp_tls_sans (bootstrap, CR joins, node add), spec.tlsSans and status.apiServer.tlsSans (robocop joins). kubeconfig.yaml names https://<api_endpoint>:6443 (bootstrap save, and align on every reconcile apply: set/changed/dropped reaches the file), the control-plane server kept in the cluster-entry extension ocp.internal/control-plane; OCP::Kubernetes, the OCP::Node kubeconfig (CR.pm, node add) and inject-key use it (OCP::Kubeconfig->for_ocp), so OCP never goes through the name; ocp kubeconfig / --readonly hand out the endpoint without the extension. [WARN] on STDERR (counted as an apply warning) when the name does not resolve, does not answer with TLS on 6443, or presents a certificate without it. OCP::Drift api_server_cert_drift (apply real + dry run, status): every recorded control plane's 6443 certificate held against status.apiServer.tlsSans + recorded addresses + extra_tls_sans; report-only spec entry with the tls-san + certificate rotate step; an unreachable CP is a [WARN], no entry. Lab: rke2-stable-endpoint gets api_endpoint => 1, lab_spec writes OCP_LAB_API_NAME as api_endpoint for it (still skipped, and it has no RUN body yet). Verified in the image (make test): t/137-api-endpoint.t (new, 7 mutations each caught) plus 101 targeted files incl. t/306, t/296, t/400, t/401, t/477, t/483, t/500, t/38 green. Full suite not run (brief: targeted only). Not covered by a test: bootstrap's save through APIEndpoint::stored. Points 4/5 and the registry card request: see earlier notes.
+
+Committed: 2dfafad (code, tests, Changes), 868fd20 (docs).
