@@ -1705,8 +1705,8 @@ entries.
 
 As soon as the cluster API answers, before the node list is read and
 anything is changed, destroy takes the cluster lock (L<OCP::ClusterLock>,
-the Lease C<ocp-system/ocp-run>) that C<ocp apply> and C<ocp update> take
-too.  When another run holds it, the teardown stops there: the lock's line
+the Lease C<ocp-system/ocp-run>) that C<ocp apply>, C<ocp update>,
+C<ocp robocop bundle>, C<ocp node add> and C<ocp node rm> take too.  When another run holds it, the teardown stops there: the lock's line
 -- who holds it, for which command, since when and until when -- and
 C<Nothing was deleted.> on STDERR, and the command returns 1, C<--force> or
 not.  The lock is held through the control planes as well: before the first

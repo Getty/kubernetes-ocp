@@ -192,7 +192,10 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
 - `ocp robocop bundle [--output|-o PATH|-] [--force]` (k482,
   `OCP::Cmd::Robocop::Bundle`; `ocp robocop` alone dies, subcommand required)
   — only with `robocop.run: external`, else refuses and writes nothing. Takes
-  the cluster lock, refuses a cluster of another release, applies
+  the cluster lock (Lease `ocp-system/ocp-run`, which `apply`, `update`,
+  `destroy`, `node add` and `node rm` take too; `node add` holds it until the
+  node is Ready, released right after the OCPNode write with `--nowait`;
+  `node rm` takes it once the OCPNode is found), refuses a cluster of another release, applies
   `share/robocop/external/rbac.yaml`, creates Secret `robocop-external-token`
   only if absent and the liveness Lease `ocp-system/robocop-external`, then
   writes the JSON bundle (format: `OCP::Robocop::Controller::read_bundle` POD)
