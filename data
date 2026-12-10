@@ -1,0 +1,32 @@
+---
+claimed_at: 2026-12-10T20:23:42Z
+claimed_by: kubernetes-ocp
+class: standard
+completed: 2026-12-10T20:23:51Z
+created: 2026-12-10T04:34:11Z
+id: 499
+priority: low
+started: 2026-12-10T19:53:35Z
+status: done
+tags:
+- robocop
+- rbac
+- security
+title: 'robocop external RBAC: drop grants bundle mode never uses'
+updated: 2026-12-10T20:23:51Z
+---
+
+share/robocop/external/rbac.yaml (k482) gives the external robocop ServiceAccount some rights it never uses in bundle mode. They were copied from the in-cluster role. The wave D comparison of every API call bundle mode makes against the RBAC found these unused: ocpnodes create, nodes watch/update, ocpnodeproviders list/watch, ocpclusters list/watch.
+
+Done when:
+- those verbs are dropped from the external ClusterRole;
+- t/55-robocop-rbac.t asserts the exact external verb set, so a broader grant turns it red;
+- the in-cluster role stays unchanged (see k497 for that one).
+
+Before dropping a verb, check it against the controller code in bundle mode again.
+
+2026-12-10 19:57 Re-verified against bundle-mode calls (Controller external path, OCP::Node, OCP::ClusterObject::read, OCP::Provider::from_cr, Rex::Rancher agent preflight with the SA kubeconfig): no OCPNode create anywhere (only get/list/watch via watcher, update _put_cr, patch finalizer, delete teardown); Node: get, patch (cordon + NodeMeta merge patch), delete, plus list by Rex::Rancher::K8s::control_plane_version (k205) -- no watch, no update; OCPNodeProvider and OCPCluster: get by name only. Also found: docs/security.md 'external RBAC is narrower than the in-cluster one' lists Secrets get-only as a difference, which after k497 the in-cluster role shares -- prose for ocp-doc-writer.
+
+2026-12-10 19:57 Done. share/robocop/external/rbac.yaml: dropped ocpnodes create, nodes watch/update, ocpnodeproviders+ocpclusters list/watch (now get only); header comment rewritten. t/55 external %want is the new exact set (is_deeply, so any broader grant is red). In-cluster role untouched beyond k497. make test TESTS='t/482-robocop-bundle-start t/482-node-robocop-modes t/482-robocop-bundle-cmd t/482-robocop-bundle-env t/55-robocop-rbac t/482-lease-holder-external': Files=6, Tests=62, PASS. Not verified: a live external robocop against a real apiserver.
+
+2026-12-10 20:23 Committed in a6f8d59
