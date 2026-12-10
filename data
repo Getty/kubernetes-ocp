@@ -1,0 +1,29 @@
+---
+class: standard
+completed: 2026-12-10T10:18:00Z
+created: 2026-12-10T09:27:23Z
+id: 503
+priority: medium
+started: 2026-12-10T09:27:35Z
+status: done
+tags:
+- secrets
+- apply
+title: 'Join token: store it whenever a command already read it over SSH (secure mode
+  without OCP_OPERATOR_KEY)'
+updated: 2026-12-10T10:18:00Z
+---
+
+Follow-up to k501, decided by the main agent 2026-12-10 (the maintainer asked for no questions overnight).
+
+PROBLEM: ocp apply backfills the join token only with a key the run already holds. A secure-mode cluster with no OCP_OPERATOR_KEY and nothing to repair never holds a key without PIN2, so it never stores the token and prints a [WARN] on every apply.
+
+DECISION: no extra PIN2 prompt just for this. Instead, every command that reads the token over SSH anyway stores it with OCP::Secrets set_join_token: ocp node add, ocp deploy-robocop, ocp robocop bundle, and the robocop-credentials write in apply. They already hold the admin key at that point. One STDOUT line, the same as apply prints. The [WARN] in apply names these commands as the way to store it.
+
+DONE WHEN: each of those paths stores a missing token (t/), no path prompts for a PIN it did not need before, and the [WARN] text names the commands.
+
+2026-12-10 09:55 Shared point: new OCP::Role::Cmd::JoinToken keep_join_token($secrets, $token), called right after every SSH read that happened because secrets.yaml had none: RobocopCredentials _cp_join_token (covers apply robocop-credentials, deploy-robocop, robocop bundle, and keys secure's robocop reroll) + node add _cli_reconcile + apply CR cli_reconcile_workers (the workers apply joins itself; same reader, included for consistency). read_cp_join_token itself stays store-free: Apply::JoinToken sync/store_at_bootstrap store with their own lines. Write needs no PIN (secrets.yaml was just decrypted to find no token); a failed write (e.g. operator identity without a derivable project recipient) is a [WARN] on STDERR and the command goes on. Bundle: execute selects STDERR around _bundle, so the [ok] line lands on STDERR without a special case. Dry runs: apply --dry-run only reaches _robocop_credentials_state/JoinToken::dry_run (read-only); node add, deploy-robocop, bundle have no dry run. t/503-join-token-store.t written, 7 mutations caught.
+
+2026-12-10 10:00 Done, tree commit-ready (not committed). keep_join_token in OCP::Role::Cmd::JoinToken, called after each SSH read that happened because secrets.yaml had none: RobocopCredentials _cp_join_token (apply robocop credentials, deploy-robocop, robocop bundle, keys secure reroll), node add, apply's CLI worker join (CR). One line '  [ok] Stored the cluster join token in secrets.yaml'; the bundle's goes to STDERR through execute's select(STDERR). A failed write is a [WARN], the command goes on. The apply no-key [WARN] names the three commands. POD updated on the readers. Verified: make test on 70 files that touch these paths; one red, t/169 'which took the SSH read', whose claim no longer holds (run 1 now stores the token, so run 2 reads secrets.yaml): changed to assert no SSH read; rerun green. t/503-join-token-store.t (13 subtests) catches 7 mutations (each call site removed, line moved to STDERR or forced to STDOUT, failed-write branch, WARN text). Also found: t/482-robocop-bundle-cmd.t FakeSecrets has no set_join_token, so its missing-token runs now print a [WARN] that nobody checks; still passes, test-writer could add a stub.
+
+Committed as 6e0c2b4
