@@ -1,0 +1,46 @@
+---
+class: standard
+completed: 2026-12-10T08:49:58Z
+created: 2026-12-10T05:20:37Z
+id: 500
+priority: high
+started: 2026-12-10T06:16:15Z
+status: done
+tags:
+- security
+- kubeconfig
+- tls
+title: 'Kubeconfig verifies the API server: keep the cluster CA, drop insecure-skip-tls-verify'
+updated: 2026-12-10T08:49:58Z
+---
+
+Found 2026-12-10 while reading k137. The admin kubeconfig OCP keeps and hands out does not check the API server certificate:
+- lib/OCP/Rex.pm:578-579 (fetch_kubeconfig_ssh) removes certificate-authority-data and adds insecure-skip-tls-verify: true;
+- share/Rexfile _kubeconfig_policy (~1472) does the same for the kubeconfig its tasks use.
+
+Whoever can sit between the operator and the API can therefore impersonate the API server: the client sends its admin client certificate to anyone. The comment gives the reason "TLS cert only valid for short hostname, not FQDN". That is likely out of date: since k138 and k446/k478, every control-plane address and every tls_san name is in the certificate. The bundle kubeconfig from k482 already carries the CA, so it shows the verifying form works.
+
+Done when:
+- the kept and handed-out kubeconfig carries certificate-authority-data and no insecure-skip-tls-verify;
+- OCP talks to the API only by names or addresses that are in the certificate; where that cannot hold (the local provider rewriting 127.0.0.1), tls-server-name is used, never skip-verify;
+- existing projects whose kubeconfig.yaml still skips verification are fixed on the next ocp apply, with one line saying so;
+- tests: no code path writes insecure-skip-tls-verify (source scan like t/477), plus a kubeconfig round trip.
+
+Check first: whether ocp kubeconfig -e and the robocop paths read the same file, and whether k137 api_endpoint depends on this (it must not point an unverified kubeconfig at a DNS name).
+
+Lanes: provider (OCP::Rex), infra (Rexfile), apply (migration), test-writer.
+
+2026-12-10 08:21 Step 1 (before code). Server line per provider: the saved kubeconfig's server is always $advertised (OCP::Rex advertised_host), and bootstrap's tls-san is cp_tls_sans($config, $advertised), so the same address is always in the certificate.
+- hetzner public: server = the server's public IP; in tls-san (public_ip // $advertised).
+- hetzner address: private: server = private IP (create_server reports it); in tls-san (private_ip).
+- ssh: server = host as written (IP or name); in tls-san via the $advertised extra (and public_ip when pinned).
+- local: transport 127.0.0.1, server rewritten to the default-route source IP; that IP is $advertised and in tls-san. Fallback when none is found: 127.0.0.1, which RKE2/K3s always put in the cert (with localhost, ::1, kubernetes.*, node IPs/hostname; k3s tls-san-security keeps exactly those plus tls-san).
+- Rexfile _local_kubeconfig: server = connection->server, the Rex transport: 127.0.0.1 (local, default SAN), a CP public/private IP (remedy host = cluster_status public_ip), or police2+'s own host (OCP::Node adds it to that server's tls-san).
+Conclusion: no provider needs tls-server-name today; none is written. Also: Kubernetes::REST 1.113 (and the sibling tree) honours certificate-authority-data (ssl_ca_pem, verify on) but has NO tls-server-name support -- only matters if a future endpoint (k137 api_endpoint behind a DNS name not in the cert) needs it; then it is a kubernetes-rest board card first.
+Migration choice: CA from ConfigMap kube-system/kube-root-ca.crt via the API apply already opens (PIN1 only). SSH re-fetch from police1 would need the admin key (PIN2) on the reconcile path, which never asks for it (robo key is not on control planes by design). The read is over the unverified link the project already trusts; the new kubeconfig is only saved after one verifying request through it succeeds, else [WARN] and the old one stays.
+
+2026-12-10 08:28 Step 2-4 implemented: OCP::Rex fetch_kubeconfig_ssh keeps the CA; share/Rexfile _local_kubeconfig passes no filter (_kubeconfig_policy removed); OCP::Kubeconfig gains skips_tls_verify/with_cluster_ca; new OCP::Cmd::Apply::KubeconfigCA::migrate called from reconcile_components after the dry-run return (CA from kube-system/kube-root-ca.crt, one verifying GET through the new kubeconfig before save); ocp kubeconfig (plain and --readonly) [WARN]s on STDERR for an unmigrated file. New t/500-kubeconfig-verifies.t (12 subtests) green in make test; 5 mutations each caught. Replaced claims: t/196-rexfile-lib-offload (filter drops CA), t/178-k3s-cilium (CA dropped), t/155-rex-libraries (fetch_kubeconfig with policy). Running the wider targeted set now.
+
+2026-12-10 08:29 Done, tree commit-ready (not committed). Code: lib/OCP/Rex.pm (fetch_kubeconfig_ssh keeps CA), share/Rexfile (_local_kubeconfig no filter, _kubeconfig_policy removed), lib/OCP/Kubeconfig.pm (skips_tls_verify, with_cluster_ca), new lib/OCP/Cmd/Apply/KubeconfigCA.pm (migrate on the reconcile path after the dry-run return), lib/OCP/Cmd/Apply/Drift.pm (one call), lib/OCP/Cmd/Kubeconfig.pm ([WARN] plain + --readonly). No tls-server-name: every server line is in the cert (step 1 note). Docs: docs/security.md section, ocp-rke2/ocp-cilium skill passages, POD. Tests: new t/500-kubeconfig-verifies.t (source scan, round trip through Kubernetes::REST, local tls-san == server, migration ok/no-op/3 failure modes, apply + dry run end-to-end, ocp kubeconfig WARN/no WARN); claims replaced in t/155, t/178, t/196. Verified: make test on 72 targeted files (every test touching kubeconfig, reconcile or apply): PASS, 1191 tests; 5 mutations each caught by t/500. Not run: full suite. Left for review: k137 api_endpoint must put a DNS endpoint into tls-san (Kubernetes::REST 1.113 has no tls-server-name).
+
+Committed: 3124713 (code, tests, Changes), 041d9c1 (docs, skills). Full make test by reviewer: Files=387 Tests=5440 PASS; t/487 PASS.
