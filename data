@@ -1,0 +1,125 @@
+---
+class: standard
+completed: 2026-12-10T02:02:59Z
+created: 2026-12-09T17:05:32Z
+depends_on:
+- 480
+id: 487
+priority: medium
+started: 2026-12-10T02:02:59Z
+status: done
+tags:
+- apply
+- state
+title: Refuse a project from another OCP release with a clear line instead of misreading
+  it
+updated: 2026-12-10T02:02:59Z
+---
+
+Decided in the product grilling of 2026-12-09.
+
+DECISION: before 1.0 the ocp.yaml format and the stored state may change, never silently. ocp sees that project or cluster come from an older release, refuses with a clear line and names the steps; Changes lists every break.
+
+PLAN
+1. The release stamp in the cluster object is the one thing compared; ocp.yaml gets no version key unless a break needs it.
+2. OCP::Versions breaking_changes/manual_steps exist only in POD examples today -- make them real and print them.
+3. Newer cluster than image: refuse and name the image to use.
+
+DONE: t/ for older, same, newer.
+
+2026-12-10 00:40 DESIGN PASS (read-only, ocp-state-worker). Nothing in the tree changed.
+
+FINDINGS FIRST (today's code)
+- F1 update on a NEWER cluster downgrades: Update.pm compares with `eq`; for a stamp this image has no manifest for, get_versions() is undef, every component reads "not installed", the plan rolls the older pins out and stamp_release() writes the OLDER release. Bug, fixed by step 3.
+- F2 apply bridges releases today without update: the reconcile path runs the drift remedies against this image's pins and Health::finish -> stamp_ocp_version stamps this release, whatever the cluster recorded. A moved rke2/k3s pin is report-only in apply, so the stamp then claims a release whose distribution never moved, and `ocp update` says "Already up to date".
+- F3 OCP::Versions has_breaking_changes/get_breaking_changes/get_manual_steps ignore $from and read only the target's entry: 0.001 -> 0.003 skips 0.002's breaks. Only caller: Update.pm. No test covers them. known_versions sorts lexically.
+- F4 the stamp is read in three places with three copies of the same four-state logic: Update::_recorded_release, Status::_ocp_release, Version.pm inline.
+- F5 (outside the card) `ocp node add` writes OCPNodes and the cluster object (control-plane record) without the k481 lock; deploy-robocop with an older image over a newer cluster downgrades the controller. Neither is k487 scope: note for the dispatcher.
+- F6 (outside the card) OCP::Robocop::Manifest treats '0.001' as the dev placeholder ($DEV_VERSION, "until dzil stamps a release over it"), but dist.ini uses version_finder :MainModule (the checkout carries the next release, house rule). Which one holds decides what a dev build stamps.
+
+WHERE THE COMPARISON RUNS
+- apply, reconcile path only: in OCP::Cmd::Apply::CR::ensure_cluster_object, after _take_cluster_lock and BEFORE _ensure_crds / ensure_spec / adopt_local. Under the lock so no other run can move the stamp between read and decision; before the first write of the run's own. One new GET (the object is not read earlier on that path; ensure_spec is a write and must not come first). Not on the fresh path (fresh => 1: the bootstrap just made the cluster).
+- apply --dry-run: dry_run_report makes the same read and gives the same refusal, exit 1 (a dry run that says fine and a real run that refuses tell two stories).
+- update: on the value _recorded_release already read (no second call), before the plan. Same -> as today. Newer -> refuse. Older -> plan as today. Plus one re-read right after _take_cluster_lock: stamp changed since the plan -> stop, nothing changed (closes the read..lock window; one GET).
+- destroy: one GET after _lock_cluster, only when the API answers. Older/same/unstamped -> proceeds. Newer -> refuse (recommendation, Q3). Read fails -> said once on STDERR, goes on, like the lock.
+- node add: same refusal both ways (it does not bridge); one GET after the API handle (_k8s). Recommend as its own step, optional for this card (Q4).
+- status / version: never refuse. They already read; add the relation to what they print (same / older: "run ocp update" / newer: "use raudssus/ocp:X"), --json gains a field. Exit code unchanged.
+
+THE THREE OUTCOMES (recommended)
+- same release -> proceed.
+- older cluster than image -> apply REFUSES: "This cluster records OCP 0.001; this ocp is 0.002. Run 'ocp update' first: it moves the cluster to 0.002 and lists the breaks and manual steps between. Or keep working on it at its release with raudssus/ocp:0.001." Exit 1, nothing written (the lock released by the die). update is the one command that bridges. Why not "apply allowed when no break lies between": that keeps two bridges (F2) -- update's plan, its question for manual steps and its distribution refusal are bypassed, the stamp moves past a distribution that did not, and k485 (ADR 0034: update is the one command everything aligns to) has nothing to hang on. The cost is one extra `ocp update` per release, which is the intended path anyway.
+- newer cluster than image -> refuse in apply, update, destroy, node add: "This cluster records OCP 0.003, newer than this ocp (0.002). An older ocp would misread it. Use raudssus/ocp:0.003." Image repo from $OCP::Robocop::Manifest::IMAGE_REPO, not a new literal.
+
+VERSION COMPARISON
+- $OCP::VERSION is a decimal ('0.001'), set in lib/OCP.pm only; dist.ini [@Author::GETTY] version_finder :MainModule. Compare with version->parse (core): '0.01' == '0.010', '0.010' > '0.009'. Decimal only; nothing in the repo uses dotted (the POD's '0.2.0' examples go).
+- A stamp version->parse rejects (hand-edited) -> its own refusal in apply/update/destroy naming the value; status/version show it raw with "not a release this ocp can compare".
+- Dev build: release-granular. A checkout carries the next release's number, so it and that release stamp the same string -- accepted, breaks are recorded per release. A dev build that stamped an unreleased number makes the previous released image refuse "newer" and name an image that does not exist yet: true, and the remedy is the checkout. No env override (Q5).
+
+BREAKING CHANGES / MANUAL STEPS
+- Today: only the POD example in OCP::Versions; data never set; Update.pm prints "BREAKING CHANGES" and "MANUAL STEPS REQUIRED" (STDOUT, yellow) and asks at a terminal when steps exist (k303). That printing stays.
+- Shape, per release entry in $VERSIONS (data stays in OCP::Versions, beside the pins it belongs to):
+    '0.002' => { components => {...}, notes => '...',
+      breaks => [
+        { what => 'ocp.yaml: workers: is no longer read',
+          steps => [ "ocp node add NAME --role worker for each entry, then remove workers: from ocp.yaml" ] },
+      ] },
+  A break without steps (one update migrates itself) has steps => [].
+- One method replaces the three: OCP::Versions->breaks_between($from, $to) -> list of { release, what, steps }, every release r with from < r <= to, ascending by version->parse; from >= to -> empty. known_versions sorts by version too. has_breaking_changes / get_breaking_changes / get_manual_steps go (one caller).
+- Printed by update (grouped per release, steps under each break; the terminal question when any break has steps) and named by count in apply's older-refusal ("2 breaks between, 'ocp update' lists them").
+- Changes in sync: each break gets a Changes bullet starting "BREAKING:"; a test reads Changes and checks, per release section ({{$NEXT}} = $OCP::VERSION), that the number of BREAKING bullets equals the number of breaks OCP::Versions records for that release. The release-manager writes the bullet, the worker the data; the test fails when one is missing.
+
+OCP.YAML
+Confirmed: no version key, none needed now. ocp.yaml is read fresh every run and validate() refuses unknown keys per section, so a renamed key is caught by its own line; the break entry names the step. Caveat: check that top-level unknown keys are refused too when the first ocp.yaml break lands.
+
+NO STAMP (keep today's behaviour)
+- apply: 404 (no object/CRD) or unstamped -> proceeds, creates/adopts, stamps at the end. A non-404 read failure -> dies with its cause, nothing changed (new: the read is new).
+- update: 404/unstamped -> refuses "Run 'ocp apply' once to stamp it"; read failure -> dies with cause.
+- status/version: report "not recorded yet" / "unknown".
+- destroy, node add: proceed.
+A pre-k480 cluster's .ocp/status.yaml ocpVersion is not compared (Q2).
+
+STEPS (each green on its own)
+1. state: OCP::Versions -- release_relation($recorded) -> same|older|newer|invalid (version.pm), breaks_between, version-sorted known_versions, POD; drop the old trio and rewire Update.pm's two print blocks to breaks_between in the same step (only caller) so the tree stays green. OCP::ClusterObject->recorded_release -> {state, version} (the four states of F4). Tests: t/487-versions-release.t (relation incl. 0.01/0.010, invalid; breaks_between none/one/across two releases/from==to/from>to/order), t/487-cluster-object-release.t (404, unstamped, recorded, read failure).
+2. apply lane: the check in ensure_cluster_object + dry_run_report; one shared refusal text (helper in OCP::Versions or a small OCP::Release, Q6). Tests t/487-apply-release.t: same proceeds; older refuses naming 'ocp update' and nothing written (no CRD/spec/adopt/stamp), lock released; newer refuses naming raudssus/ocp:X, nothing written; 404/unstamped proceed and stamp; read failure dies with cause; dry run older/newer refuses exit 1.
+3. apply lane: update. Newer refusal before the plan; re-read after the lock. Tests t/487-update-release.t: same "Already up to date"; older plans and prints breaks of every release between; newer refuses, no plan, no stamp, no set_component; stamp moved between plan and lock -> stops; existing t/480-update-cluster-object.t unchanged.
+4. destroy lane: t/487-destroy-release.t: older/same/unstamped proceed; newer refuses, nothing deleted; API down / read failure proceeds with one STDERR line.
+5. status lane: status/version relation line + --json field; t/487-status-release.t.
+6. apply lane (optional here): node add refusal both ways; t/487-node-add-release.t.
+7. test-writer: t/487-changes-breaks.t (Changes BREAKING bullets vs OCP::Versions).
+8. adr-auditor: ADR "update is the one bridge between releases; apply refuses another release".
+
+OPEN QUESTIONS (recommendation)
+Q1 apply on an older cluster: refuse always (rec.) vs only when breaks lie between.
+Q2 compare a pre-k480 legacy .ocp/status.yaml stamp when the object is absent? Rec. no: no release before k480 exists, so any such stamp is this release or a dev build.
+Q3 destroy on a newer cluster: refuse (rec.; an older image may misread newer OCPNode/provider state and leave paid machines without a record) vs warn and go on. Not overridable by --force (it confirms the teardown, as with the lock).
+Q4 node add in this card (rec. yes, step 6) and the lock for node add (F5) as its own card; deploy-robocop/deploy-image/node rm newer-refusal as a follow-up card.
+Q5 env override for dev builds (OCP_IGNORE_RELEASE)? Rec. no.
+Q6 refusal text: in OCP::Versions (rec.: it already owns release data; image repo read from $OCP::Robocop::Manifest::IMAGE_REPO) vs a new OCP::Release.
+Q7 update re-read after the lock: rec. yes (one GET).
+Q8 F6: which version a checkout carries vs the first release -- for the release-manager.
+
+2026-12-10 MAIN-AGENT CHOICES on the design (not maintainer requirements): Q1 apply refuses an older cluster always and names ocp update (update is the only bridge); Q2 no comparison against a local status.yaml; Q3 destroy refuses a newer cluster, no --force override; Q4 node add is in this card (step 6); the node add lock and the deploy-robocop/deploy-image/node rm checks get their own cards; Q5 no env override for dev builds; Q6 refusal text in OCP::Versions; Q7 update re-reads the stamp after the lock; Q8 (which version a checkout carries vs. the first release) stays with the maintainer/release manager, not blocking. Steps 1-8 as designed, 1 first, then 2-6 by lane.
+
+2026-12-10 01:02 STEP 1 (state) in progress, ocp-state-worker. Done in tree: OCP::Versions release_relation / breaks_between / known_versions by version / older_cluster_refusal / newer_cluster_refusal / invalid_release_refusal; has_breaking_changes, get_breaking_changes, get_manual_steps removed; $VERSIONS entries carry breaks => [ { what, steps } ] (0.001: []). OCP::ClusterObject->recorded_release { state => recorded|absent|unstamped, version }. Update.pm: same-check via release_relation, break print blocks via breaks_between (only for an older cluster). Also found: Version.pm was a second caller of has_breaking_changes (the design said Update.pm only) -- rewired to release_relation eq 'older' && breaks_between, minimal. Also found: F3's 'known_versions sorts lexically' only bites when integer parts differ in length (9.x vs 10.x): '0.009' lt '0.010' as text too. The design's 0.010>0.009 example is no lexical counterexample. Mutation runs in progress.
+
+2026-12-10 01:11 STEP 1 (state) DONE in tree, uncommitted, card not moved. Files: lib/OCP/Versions.pm, lib/OCP/ClusterObject.pm, lib/OCP/Cmd/Update.pm (same-check + break printing only), lib/OCP/Cmd/Version.pm (has_breaking_changes call only), t/06-versions.t + t/303-update-confirmation.t (fixtures moved to breaks => [ { what, steps } ]), new t/487-versions-release.t, t/487-cluster-object-release.t. make test on 20 targeted files PASS (263 tests). Mutations killed: text cmp, raw eq, swapped older/newer, lexical known_versions, from included in breaks_between, bool instead of defined (version 0.000 is a false object). NOT covered yet: Update's '0.01' vs '0.010' -> 'Already up to date' (the eq -> release_relation change); t/487-update-release.t in step 3 should pin it. Status::_ocp_release, Update::_recorded_release, Version.pm inline read NOT switched to recorded_release: their tests replace _cluster_object with fakes (OCPTest::FakeClusterObject and others) that have no recorded_release, so the switch is not mechanical -- for steps 3/5 (add recorded_release to the fake, or have the fake inherit). For step 7: existing Changes bullets say 'Breaking:' (mixed case), all inside {{$NEXT}} before any release; 0.001 records breaks => [].
+
+2026-12-10 01:13 STEP 1 addendum done: t/lib/OCPTest/FakeClusterObject.pm gains recorded_release (logs 'recorded_release', then calls the real OCP::ClusterObject::recorded_release over the fake's read, so shape and states cannot drift: release set -> recorded, absent => 1 -> absent, release undef/''/ref -> unstamped, read_dies -> dies). Tested in t/487-cluster-object-release.t. Targeted make test PASS: t/487-*, t/480-*, t/482-*, t/486-*, t/303, t/34 (10 files, 76 tests). lib/ untouched by the addendum. Steps 2-5 can switch Update::_recorded_release, Status::_ocp_release and Version.pm to recorded_release.
+
+2026-12-10 01:15 STEPS 2/3/6 (apply lane) in progress. Code in tree: OCP::Cmd::Apply::CR::refuse_other_release($object) -- one check for apply, dry run and node add (recorded_release -> release_relation -> the three OCP::Versions refusals; absent/unstamped pass; read failure dies 'Could not read the OCP release this cluster records: CAUSE / Nothing was changed.'). Called in ensure_cluster_object after the lock, before CRDs/spec/adopt, skipped with fresh => 1. Dry run: it HAS the API handle (reconcile_components builds it before the dry-run return), so the check sits right before dry_run_report, no lock. Update: _recorded_release over recorded_release; invalid/newer refused before the plan (also with --force); re-read after the lock, stamp moved -> stop. Breaks now printed grouped per release with steps under each break. node add: check right after the API handle, before the Failed check and every write. Tests next.
+
+2026-12-10 01:18 STEP 4 (destroy) DONE in tree, uncommitted, card not moved. lib/OCP/Cmd/Destroy.pm: _release_refusal, one OCPCluster read (OCP::ClusterObject->recorded_release) right after the cluster lock, only when the API answers, before _collect_nodes. newer -> newer_cluster_refusal, invalid -> invalid_release_refusal: [!!] on STDERR (first line prefixed, rest indented 5 as the lock refusal), exit 1, nothing deleted, robocop untouched, no question, lock released by leaving execute; --force does not override (Q3). older/same/absent/unstamped -> proceed silently. Read failure -> one [WARN] line 'Could not check which OCP release this cluster records (<cause>); the teardown goes on.' and proceeds. API down -> no read, nothing said. POD: DESCRIPTION paragraph + --force paragraph. Tests: new t/487-destroy-release.t (newer with/without --force, invalid, older, same, 0.0050==0.005, unstamped, 404, read failure, API down; read-after-lock order; lock released). Five destroy harnesses that stub OCP::ClusterLock::acquire (t/304, t/345, t/353, t/354 x2, t/396) now also stub recorded_release to absent: their FakeK8s has no get, so the new WARN broke their exact-STDERR asserts. Mutations killed (7): check removed, older refused, invalid dropped, read failure dies, check skipped under --force, absent refused, check before the lock. make test on t/487-destroy-release.t + all 19 t/*destroy*.t: PASS (181 tests). Other destroy-touching tests pass except t/481-cluster-lock-commands.t 6/8/9 and t/71-cluster-ssh-key.t 48 -- apply/update subtests, the parallel apply-lane step in flight, not destroy. Older cluster destroyed by a newer image: no reason against today; caveat for future breaks: a break that changes the OCPNode/provider record shape must keep destroy reading the old shape (or destroy must consult breaks_between), else a newer image misses an older cluster's servers.
+
+2026-12-10 01:20 STEP 5 (status lane) in tree, uncommitted, card not moved, ocp-status-worker. Status::_ocp_release now reads OCP::ClusterObject->recorded_release (unknown on die, as before); new _cluster_release adds relation (OCP::Versions->release_relation, undef unless recorded) for both forms. Text: same = version alone (unchanged); older '0.001, older than this ocp (0.002): run 'ocp update''; newer '0.003, newer than this ocp (0.002): use raudssus/ocp:0.003' (repo from $OCP::Robocop::Manifest::IMAGE_REPO); invalid ''0.2.0', not a release this ocp can compare (this ocp: 0.002)'. --json: ocp_release gains relation (same|older|newer|invalid|null), other keys unchanged. Version.pm: state via recorded_release; same no hint; older keeps update + BREAKING hint; newer now names the image instead of offering an update (it offered a downgrade before); invalid names the value. Exit codes unchanged. DEVIATION to decide: Version needs status.release.components, which recorded_release does not return, so Version reads the object a second time for them (2 GETs when a release is recorded; t/482 'one read' claim changed to 2). One GET again if state-worker lets recorded_release (or a sibling) return the components -- not my lane. Tests: new t/487-status-release.t; t/482 + t/258 expectations updated (relation key, get count). 10 mutations killed.
+
+2026-12-10 01:38 STEPS 2/3/6 (apply lane) DONE in tree, uncommitted, card not moved. lib: OCP::Cmd::Apply::CR (new refuse_other_release($object), called in ensure_cluster_object after the lock unless fresh), OCP::Cmd::Apply::Drift (dry run: same check before dry_run_report; the dry run has the API handle there, no lock), OCP::Cmd::Update (_recorded_release over recorded_release; invalid/newer refused before the plan, --force too; re-read after the lock, moved -> 'Another run changed the cluster's release ... Run ocp update again. Nothing was changed.'; breaks printed grouped per release, 'manual step:' lines under each break, one 'MANUAL STEPS REQUIRED: N, listed above.' line, question unchanged), OCP::Cmd::Node::Add (check right after the API handle). Apply.pm untouched (t/52). New tests: t/487-apply-release.t (17), t/487-update-release.t (8), t/487-node-add-release.t (12). Existing tests adjusted for the new read: t/333 (step list gains 'get OCPCluster'), t/487-control-plane-record (worker: object read once for the release, never for the record), t/481 (fakes gain recorded_release), t/290 (OrderObject.recorded_release absent), t/406 (AddApi.get 404), t/448 t/220 t/73 t/75 t/18b (fake get accepts get(KIND, NAME, ...)). make test on 103 files PASS (1631 tests) + reruns of the touched ones PASS. Mutations, all killed: check removed/after CRDs/before lock/on fresh path, older<->newer swapped, absent refused, dry-run check removed, node add check removed, read-error wrap removed; update newer refusal removed/after plan/bypassed by --force, invalid refusal removed, re-read removed, text eq for same, flat break list, from included. Also found (state lane): Update looks up the current manifest by the stamp's text (get_versions($current_version)), so an older stamp written differently ('0.0' for '0.000') finds no manifest and plans every component as not installed.
+
+2026-12-10 01:42 STATE FIX (ocp-state-worker): the manifest lookup Update uses for the stamp is OCP::Versions->get_versions; it now resolves the release by version equality (_release / version->parse) instead of the hash key's text: '0.0010' finds 0.001's manifest, '0' finds 0.000's, anything that is no release ('0.2.0', 'v0.001', ref) finds nothing, also with a 0.000 in the manifest. Update.pm unchanged (it already calls get_versions). Other callers (ClusterObject, Version.pm) pass exact keys, same result. Tests: t/487-versions-release.t new subtest; t/487-update-release.t new case (stamp 0.0010, ocp 0.002 -> plans cert_manager 0.0.1 -> pin, no 'not installed'). Mutations: text-key lookup, text eq in the match, invalid guard removed -> killed; the defined-key guard is an equivalent mutant (undef either way, only a warning). make test on t/487-* t/06 t/303 t/94 t/34 t/480 t/482: 23 files, 240 tests PASS.
+
+2026-12-10 01:45 STEP 8 (adr-auditor) DONE in tree, uncommitted, card not moved. New docs/adr/0037-refuse-a-cluster-of-another-release.md: 'Refuse a cluster of another OCP release, and make ocp update the only bridge between releases'. It covers the stamp in the cluster object as the one thing compared (no ocp.yaml version key), comparison by version, a per-command table (apply/dry-run/node add, update, destroy, status/version), the no-stamp behaviour, breaks as data plus BREAKING: bullets, and no env override. The maintainer's DECISION and plan are kept apart from the main agent's Q1-Q7. Rejected alternatives and the destroy caveat about future record-format breaks are in it, and so are the open Q8/F6 and the follow-up cards (deploy-robocop/deploy-image/node rm, node add lock). It links 0034 and 0036; neither is contradicted, so neither is amended. 0004 gets '## Amendment 2026-12-10' plus an inline marker: its 2026-12-09 section said ocp version refuses without a stamp, but it reported and exited 0 before k480 and after. README: index row 0037 plus a provenance paragraph. Only docs/adr/ changed. Note: the ADR names t/487-changes-breaks.t (step 7) as designed, not as present; it is not in the tree yet.
+
+2026-12-10 02:00 Committed on main: 83e7a73 (step 1 state), f65718d (steps 2/3/6 apply, update, node add), 0a4fcad (step 4 destroy), 32d65bd (step 5 status, version), f0be00f (step 8 ADR 0037 + 0004 + README). Step 1 alone is not green: Update.pm and Version.pm still call the removed has_breaking_changes until the next commits (whole-file assignment). Step 7 (Changes/breaks test) follows; card stays in-progress.
+
+2026-12-10 02:02 Step 7: t/487-changes-breaks.t. Per known release, bullets containing Breaking: (case-insensitive, mid-bullet ok, once per bullet) must equal breaks_between(predecessor, r). {{$NEXT}} maps to $OCP::VERSION; dated heading maps by leading number as a version; both for one release = ambiguity failure; known release without section fails. First release exempt (no predecessor; its 5 bullets are against the unreleased tree), section must still exist. Mutations (missing bullet, extra bullet, mis-mapped, ambiguous) run on literal text with a local manifest. make test TESTS=t/487-changes-breaks.t: 14 ok.
+
+2026-12-10 02:02 Committed 83e7a73..f0be00f plus 0f02080 (t/487-changes-breaks.t, ADR 0037 wording). Follow-ups k495, k496 open.
