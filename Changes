@@ -1254,7 +1254,9 @@ Revision history for OCP
       names the missing one and this command instead of `ocp inject-key`.
     - `ocp apply` no longer resets robocop to `:latest`: the image is
       `robocop.image` from ocp.yaml, else `raudssus/ocp:<version of the running
-      ocp>` (a development checkout falls back to `:latest` with a [WARN]).
+      ocp>`, a development checkout too. A checkout ahead of its release gets
+      ImagePullBackOff until that image exists; set `robocop.image` to run
+      your own build.
       apply prints `robocop image <live> -> <spec>` when it replaces a different
       live image; `ocp deploy-image` says it is an ad-hoc override.
     - robocop leases as robocop@<pod name> (POD_NAME, Downward API), not as one

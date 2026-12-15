@@ -89,26 +89,41 @@ subtest 'Config: robocop.image is optional and validated' => sub {
     }
 };
 
-subtest 'Manifest: image from ocp.yaml, else the CLI version, else :latest with a notice' => sub {
+subtest 'Manifest: image from ocp.yaml, else the version of the CLI' => sub {
     local $OCP::VERSION = '0.123';
     my $c = config_for();
     is image_of(OCP::Robocop::Manifest->for_config(deployment_doc(), $c)),
         'raudssus/ocp:0.123', 'no key: the version of the running CLI';
-    is(OCP::Robocop::Manifest->image_notice($c), undef, 'no notice on a release');
 
     my $set = config_for(image => 'reg.example/ocp:pinned');
     is image_of(OCP::Robocop::Manifest->for_config(deployment_doc(), $set)),
         'reg.example/ocp:pinned', 'robocop.image wins';
 
+    # k496 replaced the claim "0.001 is a development checkout and runs
+    # :latest with a [WARN]": a checkout carries the version of its coming
+    # release, and that is the tag it deploys.
     local $OCP::VERSION = '0.001';
     is image_of(OCP::Robocop::Manifest->for_config(deployment_doc(), $c)),
-        'raudssus/ocp:latest', 'development checkout: :latest';
-    like(OCP::Robocop::Manifest->image_notice($c), qr/^\[WARN\].*raudssus\/ocp:latest.*robocop\.image/,
-        'and it says so');
-    is(OCP::Robocop::Manifest->image_notice($set), undef, 'no notice when the image is set');
+        'raudssus/ocp:0.001', 'a checkout carrying 0.001 deploys :0.001';
+    is image_of(OCP::Robocop::Manifest->for_config(deployment_doc(), $set)),
+        'reg.example/ocp:pinned', 'and robocop.image still wins there';
 };
 
-subtest 'apply says when it replaces a different live image, and warns once on a dev checkout' => sub {
+# k496 regression: no version, the old placeholder included, falls back to
+# :latest, and the dev notice that went with that fallback stays gone.
+subtest 'k496: no :latest fallback for any version, no dev notice' => sub {
+    my $c = config_for();
+    for my $v ('0.001', '0.002', '1.000', '0.001_01') {
+        local $OCP::VERSION = $v;
+        is(OCP::Robocop::Manifest->image($c), "raudssus/ocp:$v", "$v -> raudssus/ocp:$v");
+        unlike(OCP::Robocop::Manifest->image($c), qr/:latest\z/, "$v is never :latest");
+    }
+    ok !OCP::Robocop::Manifest->can('image_notice'), 'image_notice is gone';
+    { no warnings 'once';
+      ok !defined $OCP::Robocop::Manifest::DEV_VERSION, 'no $DEV_VERSION marker'; }
+};
+
+subtest 'apply says when it replaces a different live image, and prints no dev [WARN]' => sub {
     local $OCP::VERSION = '0.123';
     my $live = { kind => 'Deployment', metadata => { name => 'robocop' },
         spec => { template => { spec => { containers => [
@@ -125,13 +140,21 @@ subtest 'apply says when it replaces a different live image, and warns once on a
     unlike quietly { OCP::Cmd::Apply::CR::ensure_robocop(FakeShareCmd->new, $same, config_for()) },
         qr/robocop image .* -> /, 'nothing to tell when it is the same';
 
+    # k496 replaced the claim "a dev checkout gets one [WARN] from apply and
+    # from deploy-robocop": 0.001 is a version like any other now.
     local $OCP::VERSION = '0.001';
-    my $out2 = quietly { OCP::Cmd::Apply::CR::ensure_robocop(FakeShareCmd->new, FakeApi->new, config_for()) };
-    is scalar(() = $out2 =~ /\[WARN\]/g), 1, 'dev checkout: one [WARN]';
+    my $fresh = FakeApi->new;
+    my $out2 = quietly { OCP::Cmd::Apply::CR::ensure_robocop(FakeShareCmd->new, $fresh, config_for()) };
+    unlike $out2, qr/\[WARN\]|:latest/, 'apply at 0.001: no [WARN], no :latest';
+    my ($dep2) = grep { $_->{kind} eq 'Deployment' } @{ $fresh->{ensured} };
+    is image_of($dep2), 'raudssus/ocp:0.001', 'and it deploys raudssus/ocp:0.001';
 
+    my $dr = FakeApi->new;
     my $out3 = quietly { OCP::Cmd::DeployRobocop->new(command_chain => [ bless {}, 'FakeOCP' ])
-        ->_apply_manifests(FakeApi->new, config_for()) };
-    like $out3, qr/\[WARN\].*robocop\.image/, 'deploy-robocop warns too';
+        ->_apply_manifests($dr, config_for()) };
+    unlike $out3, qr/\[WARN\]|:latest/, 'deploy-robocop at 0.001: no [WARN], no :latest';
+    my ($dep3) = grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'Deployment' } @{ $dr->{ensured} };
+    is image_of($dep3), 'raudssus/ocp:0.001', 'and it deploys raudssus/ocp:0.001';
 };
 
 done_testing;

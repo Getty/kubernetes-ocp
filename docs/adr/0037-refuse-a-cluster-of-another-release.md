@@ -201,6 +201,9 @@ The worker writes the data and the release manager writes the bullet.
   `OCP::Robocop::Manifest` treats `0.001` as the dev placeholder, while
   `dist.ini` uses `version_finder :MainModule`, so the checkout carries the
   next release. Which of the two holds decides what a dev build stamps.
+  2026-12-15: decided by the maintainer (k496): a checkout carries the next
+  release from `dist.ini`. The placeholder and the `:latest` fallback are
+  gone, and the default image is always `raudssus/ocp:<$OCP::VERSION>`.
 - Verified against fake APIs only (`make test`: t/487-versions-release,
   t/487-cluster-object-release, t/487-apply-release, t/487-update-release,
   t/487-node-add-release, t/487-destroy-release, t/487-status-release, with

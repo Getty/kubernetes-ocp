@@ -1541,10 +1541,6 @@ sub _say_robocop_image_change {
     my ($self, $api, $config, $doc) = @_;
     return unless ($doc->{kind} // '') eq 'Deployment' && ($doc->{metadata}{name} // '') eq 'robocop';
 
-    if (defined(my $notice = OCP::Robocop::Manifest->image_notice($config))) {
-        print "  $notice\n";
-    }
-
     # No Deployment yet (a 404) replaces nothing. One that cannot be read is
     # written all the same -- this read only adds the line -- and says so on
     # STDERR with the cause (k330), counted in {_apply_warnings} (k367).

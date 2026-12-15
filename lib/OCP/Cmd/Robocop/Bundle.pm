@@ -138,10 +138,6 @@ sub _bundle {
     $self->_ensure_liveness_lease($api);
     my $sa = $self->_service_account_token($api);
 
-    if (defined(my $notice = OCP::Robocop::Manifest->image_notice($config))) {
-        print STDERR "  $notice\n";
-    }
-
     my $bundle = {
         kind       => $BUNDLE_KIND,
         version    => $BUNDLE_VERSION,
