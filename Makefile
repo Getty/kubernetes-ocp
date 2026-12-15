@@ -68,15 +68,18 @@ build: | vendor/ORDER
 # pins each sibling at the version its tree releases next, the snapshot pins
 # only what CPAN has, and t/222-vendor.t holds VENDOR to exactly the siblings
 # in between. Pending, none of them on CPAN yet:
+#   io-k8s-p5        IO::K8s 1.114
+#   kubernetes-rest  Kubernetes::REST 1.115
 #   p5-crypt-age     Crypt::Age 0.006
 #   p5-file-sops     File::SOPS 0.006
 #   p5-www-hetzner   WWW::Hetzner 0.103
 #   rex-rancher      Rex::Rancher 0.005
-# In install order: File::SOPS needs Crypt::Age. An entry falls out on its
-# release day, together with the snapshot moving to that release.
+# In install order: Kubernetes::REST needs IO::K8s, File::SOPS needs
+# Crypt::Age, Rex::Rancher needs IO::K8s and Kubernetes::REST. An entry falls
+# out on its release day, together with the snapshot moving to that release.
 # CI vendors this same list; a name needs its GitHub home in SIBLING_HOMES
 # below, nothing in ci.yml. One line: t/222 rewrites it to test the CI step.
-VENDOR ?= p5-crypt-age p5-file-sops p5-www-hetzner rex-rancher
+VENDOR ?= io-k8s-p5 kubernetes-rest p5-crypt-age p5-file-sops p5-www-hetzner rex-rancher
 
 # SIBLINGS_DIR is where the sibling checkouts live: by default the directory
 # that holds the main checkout, i.e. <dir> when git's common dir is

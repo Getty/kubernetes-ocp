@@ -183,7 +183,7 @@ Revision history for OCP
       from the object and now needs the key and a reachable API. `ocp status`
       shows the OCP release, and `--json` gains `ocp_release` with `state`
       and `version`. The read-only kubeconfig can read `ocpclusters`.
-    - Requires IO::K8s 1.113, Kubernetes::REST 1.113, MooX::Cmd 1.001,
+    - Requires IO::K8s 1.114, Kubernetes::REST 1.115, MooX::Cmd 1.001,
       Net::Async::Kubernetes 0.013, Rex::GPU 0.006 and Rex::LibSSH 0.007.
     - `ocp node add NAME --role control-plane` joins the control plane with
       the cluster's tls-san list, as `ocp apply` does: its API server
@@ -425,8 +425,9 @@ Revision history for OCP
       no longer promises to re-apply the GPU Operator there for a
       ClusterPolicy that differs.
     - The image carries the next release of the sibling distributions CPAN
-      does not have yet (Crypt::Age 0.006, File::SOPS 0.006, Rex::Rancher
-      0.005, WWW::Hetzner 0.103), built from source.
+      does not have yet (IO::K8s 1.114, Kubernetes::REST 1.115, Crypt::Age
+      0.006, File::SOPS 0.006, Rex::Rancher 0.005, WWW::Hetzner 0.103),
+      built from source.
     - A Hetzner API error now names the HTTP status and the API's error
       code, e.g. "Could not read the Hetzner catalogue: Hetzner API error:
       unable to authenticate (401 unauthorized) — keeping the defaults".
