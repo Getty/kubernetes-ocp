@@ -92,7 +92,7 @@ subtest 'a release of the other distribution is one line' => sub {
         . 'write a release of k3s (like v1.36.4+k3s1), or set kubernetes.dist to rke2' ],
         'a pre-release with a revision of two digits';
     is_deeply [ errors_for({ dist => 'rke2', version => 'v1.36.4+k3s1', cni => 'cilium' }) ],
-        [ $K3S_UNDER_RKE2, 'kubernetes.cni: unknown key (must be dist or version)' ],
+        [ $K3S_UNDER_RKE2, 'kubernetes.cni: unknown key (must be dist, version, or etcd)' ],
         'beside a key nothing reads: a line each, in validate()\'s order';
 };
 

@@ -100,7 +100,7 @@ my @AT = (
     [ 'kubernetes'                => sub { +{ control_planes => $cp->(), kubernetes => $_[0] } } ],
     (map { my $k = $_;
         [ "kubernetes.$k"         => sub { +{ control_planes => $cp->(), kubernetes => { $k => $_[0] } } } ],
-     } qw( dist version distribution )),    # distribution: no key of kubernetes' (k355)
+     } qw( dist version etcd distribution )),    # distribution: no key of kubernetes' (k355); etcd: k490
     [ 'ssh'                       => sub { +{ control_planes => $cp->(), ssh => $_[0] } } ],
     (map { my $k = $_;
         [ "ssh.$k"                => sub { +{ control_planes => $cp->(), ssh => { $k => $_[0] } } } ],

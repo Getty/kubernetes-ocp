@@ -166,7 +166,10 @@ sub robo_ssh_key_name { 'ocp-' . shift->name . '-robo' }
 # refuses one under gpu: (k331). kubernetes: { distribution: k3s } -- the
 # name the Rex tasks and robocop give it -- was read by nothing, and the
 # cluster was RKE2.
-our @KUBERNETES_KEYS = qw( dist version );
+#
+# etcd (k490): whether the cluster's datastore is etcd. RKE2 always runs on
+# it; K3s runs on SQLite unless etcd: true (maintainer decision 2026-12-09).
+our @KUBERNETES_KEYS = qw( dist version etcd );
 
 # The distributions OCP installs: OCP::Rex picks the k3s tasks for k3s and the
 # RKE2 ones for anything else, so dist: rke3 installed RKE2 -- and went out to
@@ -251,6 +254,22 @@ sub _dist_error {
         . ' (must be ' . OCP::Choices::or_list(@DISTRIBUTIONS) . ')';
 }
 
+# kubernetes.etcd's line, or undef (k490): a switch, true or false in the
+# words of the others (_switch_error), absent for the distribution's default.
+# Under rke2 -- dist: rke2, or no dist -- false is refused: RKE2 has no such
+# choice, it always runs on etcd. true there says what is the case anyway and
+# passes. Beside a dist that is none, the dist's own line says what is wrong.
+sub _etcd_error {
+    my ($etcd, $dist) = @_;
+    my $err = _switch_error('kubernetes.etcd', $etcd);
+    return $err if defined $err;
+    return undef if !defined $etcd || $etcd;
+    return undef if defined $dist && !_is_choice($dist, 'rke2');
+    return 'kubernetes.etcd: ' . _shown_value($etcd) . ', but kubernetes.dist is rke2'
+        . (defined $dist ? '' : ' (not set, the default)')
+        . ', which always runs on etcd; remove kubernetes.etcd, or set kubernetes.dist to k3s to run on SQLite';
+}
+
 # Every line under kubernetes:, at its path (k400).
 sub _kubernetes_lines {
     my ($k8s) = @_;
@@ -258,6 +277,7 @@ sub _kubernetes_lines {
     return _tagged(kubernetes =>
         _dist_error($k8s->{dist}) // (),
         _version_error($k8s->{version}, $k8s->{dist}) // (),
+        _etcd_error($k8s->{etcd}, $k8s->{dist}) // (),
         _kubernetes_unknown_keys($k8s),
     );
 }
@@ -372,6 +392,19 @@ sub version {
     my $k8s = $self->kubernetes;
     _refuse(_version_error($k8s->{version}, $k8s->{dist}));
     return $k8s->{version} // '';
+}
+
+# Whether the cluster runs on etcd (k490), 0 or 1: always 1 under rke2, which
+# has no other datastore; under k3s kubernetes.etcd, 0 when absent -- SQLite,
+# what a K3s cluster got before the key existed. Refused in validate()'s words,
+# as distribution is: the install of the first server and the drift check
+# read it, and neither may read the one ocp.yaml another way.
+sub etcd {
+    my ($self) = @_;
+    my $k8s = $self->kubernetes;
+    _refuse(_dist_error($k8s->{dist}), _etcd_error($k8s->{etcd}, $k8s->{dist}));
+    return 1 unless $self->distribution eq 'k3s';
+    return $k8s->{etcd} ? 1 : 0;
 }
 
 # RKE2 keeps its registration endpoint on a supervisor port of its own,

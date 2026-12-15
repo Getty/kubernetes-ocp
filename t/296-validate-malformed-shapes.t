@@ -1232,7 +1232,7 @@ subtest 'a system.timezone or system.locale that is no string' => sub {
 # --- 27. kubernetes: and kubernetes.dist -----------------------------------------------------------
 
 subtest 'kubernetes: is a mapping, and kubernetes.dist rke2 or k3s' => sub {
-    my $is = 'kubernetes: must be a mapping (dist, version), not ';
+    my $is = 'kubernetes: must be a mapping (dist, version, etcd), not ';
     for my $case ([ 'rke2', "'rke2'; write kubernetes: { dist: rke2 }" ], [ 'k3s', "'k3s'; write kubernetes: { dist: k3s }" ],
                   [ 'foo', "'foo'" ], [ [ 'rke2' ], 'a list' ], [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]) {
         my ($v, $shown) = @$case;
@@ -1459,7 +1459,7 @@ subtest 'a key of a control plane that is none of those read' => sub {
 
 # --- 31. the keys of kubernetes: and ssh: ------------------------------------------------------------
 
-my $K8S_KEYS = 'dist or version';
+my $K8S_KEYS = 'dist, version, or etcd';
 my $SSH_KEYS = 'private_key or public_key';
 
 subtest 'a key under kubernetes: or ssh: that is none of its own' => sub {
