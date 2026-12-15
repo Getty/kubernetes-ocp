@@ -81,6 +81,8 @@ local *OCP::Cmd::Status::rex_prober = sub { undef };
 # k480: the OCP release line reads the cluster object; not this test's claim
 # (t/482 holds it).
 local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
+# The missing-server check (k486) is t/486-status-missing-server.t's claim.
+local *OCP::Cmd::Status::_missing_servers = sub { ([], []) };
 
 # not deployed
 {
@@ -118,6 +120,7 @@ local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => 
               ['cilium|cilium: a', 'cilium|cilium: b', 'distribution|distribution: API failed'], 'drift sorted');
     is_deeply([map { $_->{fixable} ? 1 : 0 } @{ $d->{drift} }], [0, 1, 0], 'fixable flag');
     is($d->{drift}[2]{kind}, 'error', 'error drift entry kept');
+    is_deeply($d->{missing_servers}, [], 'missing_servers: there, empty when none is missing (k486)');
     unlike($out, qr/\d{4}-\d\d-\d\dT|\d+[smhd] ago/, 'no timestamps');
     my (undef, $again) = run_status($cfg);
     is($again, $out, 'second run is byte-identical');

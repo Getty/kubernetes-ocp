@@ -28,6 +28,7 @@ use warnings;
 use Test::More;
 
 use File::Temp qw(tempdir);
+use JSON::MaybeXS qw( decode_json );
 use MIME::Base64 qw( encode_base64 );
 use Path::Tiny qw(path);
 
@@ -97,7 +98,7 @@ package Local::FakeApi {
 package Local::FakeK8s {
     sub new              { my ($c, $api) = @_; bless { api => $api }, $c }
     sub api              { $_[0]{api} }
-    sub list_nodes       { [ { metadata => { name => 'police1' } } ] }
+    sub list_nodes       { die "connection refused\n" if $main::NODES_DOWN; [ { metadata => { name => 'police1' } } ] }
     sub node_name        { $_[1]{metadata}{name} }
     sub node_ready       { 1 }
     sub node_roles       { 'control-plane' }
@@ -122,7 +123,7 @@ package Local::RefusingIO {
 
 package main;
 
-our ($API, $IO, %TOKENS, $FROM_CR);
+our ($API, $IO, %TOKENS, $FROM_CR, $NODES_DOWN);
 
 my $real_from_cr = \&OCP::Provider::from_cr;
 
@@ -189,9 +190,9 @@ sub server {
 
 # Runs ocp status as MooX::Cmd does. Returns (rc, stdout, stderr, died).
 sub run_status {
-    my ($file) = @_;
+    my ($file, %opt) = @_;
     local $FROM_CR = 0;
-    my $cmd = OCP::Cmd::Status->new(command_chain => [ Local::FakeOCP->new(config => "$file") ]);
+    my $cmd = OCP::Cmd::Status->new(%opt, command_chain => [ Local::FakeOCP->new(config => "$file") ]);
     my ($out, $err) = ('', '');
     open my $o, '>', \$out or die;
     open my $e, '>', \$err or die;
@@ -410,6 +411,85 @@ subtest 'no OCPNode CRD (404): nothing to check, nothing said' => sub {
     is $rc, 0, 'exit 0';
     is $err, '', 'nothing on STDERR';
     unlike $out, qr/Missing servers/, 'no section';
+};
+
+#### --json: missing_servers (k486, the maintainer's option a)
+
+# The fixture of 'server missing' above, with a third node whose lookup is
+# refused: on a provider whose token the API refuses.
+sub missing_fixture {
+    return (
+        lists => {
+            OCPNode => [
+                ocpnode('worker-1', id => '4711'),
+                ocpnode('police1', role => 'control-plane'),
+                ocpnode('worker-2', id => '1'),
+                ocpnode('w-ssh', ref => 'ssh-default'),
+            ],
+            OCPNodeProvider => [ provider('hetzner-default', 'hetzner'), provider('ssh-default', 'ssh') ],
+        },
+    );
+}
+
+subtest '--json: the missing servers, sorted, server_id null when none' => sub {
+    local %TOKENS;
+    local $IO  = OCPTest::HetznerIO->new(collections => { servers => [ server(1, 'worker-2') ] });
+    local $API = Local::FakeApi->new(missing_fixture());
+
+    my ($rc, $out, $err, $died) = run_status(project('json-missing'), json => 1);
+    is $died, undef, 'does not die';
+    is $rc, 0, 'exit 0';
+    is $err, '', 'nothing on STDERR';
+    my $d = decode_json($out);
+    is_deeply $d->{missing_servers}, [
+        { name => 'police1',  role => 'control-plane', provider => 'hetzner-default', server_id => undef },
+        { name => 'worker-1', role => 'worker',        provider => 'hetzner-default', server_id => '4711' },
+    ], 'one entry per missing server, by name; the one that is there and the ssh node are not in it';
+    is scalar(@{ $IO->requests }), 3, 'one lookup per Hetzner node, as the text form';
+    unlike $out, qr/Missing servers|ocp node rm/, 'no text section in the JSON';
+};
+
+subtest '--json: nothing missing is []' => sub {
+    local %TOKENS;
+    local $IO  = OCPTest::HetznerIO->new(collections => { servers => [ server(1, 'worker-1') ] });
+    local $API = Local::FakeApi->new(lists => {
+        OCPNode         => [ ocpnode('worker-1', id => '1'), ocpnode('w-ssh', ref => 'ssh-default') ],
+        OCPNodeProvider => [ provider('hetzner-default', 'hetzner'), provider('ssh-default', 'ssh') ],
+    });
+
+    my ($rc, $out, $err) = run_status(project('json-none'), json => 1);
+    is $rc, 0, 'exit 0';
+    is $err, '', 'nothing on STDERR';
+    my $d = decode_json($out);
+    ok exists $d->{missing_servers}, 'the key is there';
+    is_deeply $d->{missing_servers}, [], 'an empty list';
+};
+
+subtest '--json: a lookup that fails is not in it, its WARNING on STDERR' => sub {
+    local %TOKENS;
+    local $IO  = Local::RefusingIO->new;
+    local $API = Local::FakeApi->new(missing_fixture());
+
+    my ($rc, $out, $err) = run_status(project('json-refused'), json => 1);
+    is $rc, 0, 'exit 0, as the text form';
+    is_deeply decode_json($out)->{missing_servers}, [], 'no node reported missing';
+    like $err, qr/\AWARNING: Cannot check whether the Hetzner server of worker-1, police1, worker-2 still exists: .*unable to authenticate.*\n\z/,
+        'one WARNING on STDERR, as the text form';
+    ok !exists decode_json($out)->{error}, 'no error field: the report is complete, the check is not';
+};
+
+subtest '--json: no missing_servers when the cluster API did not answer' => sub {
+    local %TOKENS;
+    local $NODES_DOWN = 1;
+    local $IO  = OCPTest::HetznerIO->new(collections => { servers => [] });
+    local $API = Local::FakeApi->new(missing_fixture());
+
+    my ($rc, $out) = run_status(project('json-down'), json => 1);
+    is $rc, 1, 'exit 1, as before';
+    my $d = decode_json($out);
+    ok exists $d->{error}, 'the error field says why';
+    ok !exists $d->{missing_servers}, 'no missing_servers: nothing was checked';
+    is_deeply $IO->requests, [], 'and no Hetzner request';
 };
 
 # The provider path must not pull OCP::Rex in (t/391, t/395).

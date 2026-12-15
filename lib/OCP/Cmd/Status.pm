@@ -339,6 +339,18 @@ sub _collect_json {
     my @amd_nodes = grep { $self->_amd_gpu_node($_) } @$nodes;
     $out->{amd_gpu} = $self->_amd_gpu_json($config, $k8s, \@amd_nodes) if @amd_nodes;
 
+    # The text form's missing-server section (k486), there whenever the API
+    # answered: [] when no server is missing. A node that could not be
+    # checked is not in it -- its WARNING is on STDERR, as in the text form.
+    $out->{missing_servers} = [ map {
+        +{
+            name      => $_->{name},
+            role      => $_->{role},
+            provider  => $_->{provider},
+            server_id => $_->{server_id},
+        }
+    } sort { $a->{name} cmp $b->{name} } @{ $self->_missing_server_entries($config, $k8s->api) } ];
+
     my ($drift, $drift_error) = $self->_detect_drift($config, $k8s);
 
     $out->{drift} = [ sort { $a->{component} cmp $b->{component} || $a->{message} cmp $b->{message} } map {
@@ -581,9 +593,16 @@ my %BUILT_PHASES = map { $_ => 1 } qw( Installing Joining Ready );
 # the exit code is left alone, as for the other reads of this command.
 sub _missing_server_lines {
     my ($self, $config, $api) = @_;
+    return map { $self->_missing_server_line($_) } @{ $self->_missing_server_entries($config, $api) };
+}
+
+# The missing servers both forms report, after STDERR said what could not be
+# checked.
+sub _missing_server_entries {
+    my ($self, $config, $api) = @_;
     my ($missing, $unchecked) = $self->_missing_servers($config, $api);
     $self->_say_unchecked_servers($unchecked);
-    return map { $self->_missing_server_line($_) } @$missing;
+    return $missing;
 }
 
 sub _missing_server_line {

@@ -163,6 +163,8 @@ sub run_status {
         # k480: the OCP release line reads the cluster object; not this test's claim
         # (t/482 holds it).
         local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
+        # The missing-server check (k486) is t/486-status-missing-server.t's claim.
+        local *OCP::Cmd::Status::_missing_servers = sub { ([], []) };
         local *STDOUT = $o;
         local *STDERR = $e;
         $rc = $cmd->execute([], []);
@@ -212,6 +214,9 @@ sub ds {
         # k480: the OCP release the cluster object records (t/482); k487:
         # how it stands to this ocp's (t/487-status-release.t).
         ocp_release => { relation => 'same', state => 'recorded', version => '0.001' },
+        # k486: the servers gone at the provider, [] when none is
+        # (t/486-status-missing-server.t).
+        missing_servers => [],
         spec => {
             control_planes => { count => 1, provider => 'ssh', server_type => undef },
             distribution   => 'rke2',
@@ -221,7 +226,7 @@ sub ds {
             version        => 'v1.36.4+rke2r1',
             workers        => [],
         },
-    }), 'no AMD node: the pre-k258 object (plus k270\'s gpu_capacity, k359\'s spec.gpu, k480\'s ocp_release, k487\'s relation) to the byte, no amd_gpu key';
+    }), 'no AMD node: the pre-k258 object (plus k270\'s gpu_capacity, k359\'s spec.gpu, k480\'s ocp_release, k487\'s relation, k486\'s missing_servers) to the byte, no amd_gpu key';
     is $rc, 0, 'no AMD node: exit 0';
     is $err, '', 'no AMD node: nothing on STDERR';
     is_deeply [ grep { !/^list Node$/ } @{ $api->calls } ], [],
