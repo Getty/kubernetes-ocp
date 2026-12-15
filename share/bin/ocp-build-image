@@ -14,6 +14,13 @@
 #   latest
 #   $VERSION            — from ./VERSION file, --tag=…, or `git describe`
 #   <git-sha-short-7>   — from `git rev-parse --short=7 HEAD`
+#   <$OCP::VERSION>     — from ./lib/OCP.pm; build only, never pushed (k512)
+#
+# The last tag is the one a checkout without robocop.image deploys
+# (OCP::Robocop::Manifest, k496: raudssus/ocp:<$OCP::VERSION>, no :latest
+# fallback), so an image built here and imported into a node's containerd
+# matches the default. It is left out when it equals $VERSION. --push pushes
+# the first three only: publishing it stays the release's business.
 #
 # Image repo (and push target with --push): raudssus/ocp by default; override
 # via --repo= or $OCP_IMAGE_REPO.
@@ -39,10 +46,14 @@ Usage:
 Options:
   --repo=NAME         Image repo (default: raudssus/ocp, or $OCP_IMAGE_REPO)
   --tag=VERSION       Override VERSION (otherwise from ./VERSION or git describe)
-  --push              Push every tag to the registry (needs a docker login)
+  --push              Push latest, VERSION and the git sha (needs a docker login)
   --no-push           Build only, do not push (default)
   --dry-run           Print docker commands instead of running them
   -h, --help          Show this help
+
+Tags: latest, VERSION and the short git sha; the build also tags the
+$VERSION of ./lib/OCP.pm, the image a checkout deploys without
+robocop.image. --push never pushes that one.
 
 Environment:
   OCP_IMAGE_REPO        Default --repo value
@@ -52,6 +63,7 @@ Exit codes:
   1  build failed
   2  push failed (--push only)
   3  not logged in to a docker registry (--push only)
+  4  no $VERSION readable from ./lib/OCP.pm
 EOF
 }
 
@@ -99,6 +111,34 @@ get_version() {
     fi
 }
 
+# The version of the checkout being built: the first `our $VERSION = '...';`
+# in ./lib/OCP.pm, the line dzil's :MainModule version finder reads. Not git
+# describe: a checkout carries the coming release there (k496), and that is
+# the tag robocop's default image names. A missing file, a missing line or a
+# value docker refuses as a tag is fatal, before anything is built.
+OCP_PM="lib/OCP.pm"
+get_ocp_version() {
+    local line
+    local re='^[[:space:]]*our[[:space:]]+[$]VERSION[[:space:]]*=[[:space:]]*'\''([^'\'']*)'\''[[:space:]]*;'
+    if [[ ! -r "$OCP_PM" ]]; then
+        errl "cannot read ./$OCP_PM — run from the checkout root"
+        return 4
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ $re ]]; then
+            local v="${BASH_REMATCH[1]}"
+            if [[ ! "$v" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+                errl "\$VERSION '$v' in ./$OCP_PM is not a valid image tag"
+                return 4
+            fi
+            printf '%s' "$v"
+            return 0
+        fi
+    done < "$OCP_PM"
+    errl "no our \$VERSION = '...'; line in ./$OCP_PM"
+    return 4
+}
+
 # Verify docker login. `docker info` reports "Username: …" when authenticated
 # against Docker Hub; for other registries we look at ~/.docker/config.json.
 # Skipped entirely in --dry-run mode (the test sandbox has no docker login).
@@ -130,10 +170,10 @@ shq() {
 }
 
 # Print the docker commands --dry-run would have run: one build, then one
-# push per tag.
+# push per pushed tag.
 dry_run_lines() {
     printf '[dry-run] docker build'
-    for tag in "${TAGS[@]}"; do
+    for tag in "${BUILD_TAGS[@]}"; do
         printf ' -t %s' "$(shq "$REPO:$tag")"
     done
     printf ' .\n'
@@ -148,7 +188,7 @@ dry_run_lines() {
 # a failing build; docker's own output goes straight to the terminal.
 run_build() {
     local -a cmd=( docker build )
-    for tag in "${TAGS[@]}"; do
+    for tag in "${BUILD_TAGS[@]}"; do
         cmd+=( -t "$REPO:$tag" )
     done
     cmd+=( . )
@@ -159,7 +199,7 @@ run_build() {
     fi
 }
 
-# Push every tag. Separate step from the build, so a failure here is
+# Push the tag triple. Separate step from the build, so a failure here is
 # unambiguously a push failure (exit 2) and never a build failure.
 run_push() {
     for tag in "${TAGS[@]}"; do
@@ -178,14 +218,21 @@ else
     GIT_SHA="unknown"
 fi
 
+OCP_VERSION="$(get_ocp_version)" || exit 4
+
 # Tag order is part of the contract: the script's docs and the test suite
-# rely on this exact triple.
+# rely on this exact triple. TAGS is what --push pushes; BUILD_TAGS adds the
+# checkout's own version, which only the local build gets.
 TAGS=( "latest" "$VERSION" "$GIT_SHA" )
+BUILD_TAGS=( "${TAGS[@]}" )
+if [[ "$OCP_VERSION" != "$VERSION" ]]; then
+    BUILD_TAGS+=( "$OCP_VERSION" )
+fi
 
 # ---- Main --------------------------------------------------------------------
 main() {
     log "repo=$REPO push=$PUSH"
-    log "tags=${TAGS[*]}"
+    log "tags=${BUILD_TAGS[*]}"
 
     if [[ "$PUSH" -eq 1 ]]; then
         if ! check_login; then
@@ -204,7 +251,7 @@ main() {
 
     log "done"
     log "tags:"
-    for tag in "${TAGS[@]}"; do
+    for tag in "${BUILD_TAGS[@]}"; do
         printf '  %s:%s\n' "$REPO" "$tag"
     done
 }

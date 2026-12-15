@@ -14,7 +14,8 @@
 #
 # The build is NOT reimplemented here. share/bin/ocp-build-image owns it: it
 # builds for this machine's architecture and writes the latest/version/git-sha
-# tag triple. This script only prepares the container for it.
+# tags it pushes, plus the build-only lib/OCP.pm version tag. This script only
+# prepares the container for it.
 #
 # Environment SimpiCI supplies (build phase): CICD_IMAGE_REPOSITORY, CICD_REF,
 # CICD_BRANCH, CICD_TAG, CICD_COMMIT, CICD_PHASE, CICD_JOB, CICD_WORKSPACE,

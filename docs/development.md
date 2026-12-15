@@ -304,6 +304,15 @@ the very same `action/run.sh`. There is one contract, not two.
 time. `make build-image` and `share/bin/ocp-build-image` only build; the script
 pushes only when it is given `--push`.
 
+The script tags the image `latest`, the version (`./VERSION`, `--tag=` or
+`git describe`) and the short git sha, and `--push` pushes exactly those three.
+The build also tags it with the `$VERSION` in `lib/OCP.pm`, the coming
+release, which is the image a checkout without `robocop.image` deploys
+(`raudssus/ocp:<version>`, k496). That tag is never pushed: an image built
+here and imported into a node's containerd matches robocop's default as it is.
+Run the script from the checkout root; without a readable `$VERSION` in
+`./lib/OCP.pm` it exits 4 before building anything.
+
 `dzil release`, `make docker-push`, `make docker-release` and
 `share/bin/ocp-build-image --push` require the maintainer's explicit go-ahead,
 every time, even when a plan lists "release" as the obvious next step.

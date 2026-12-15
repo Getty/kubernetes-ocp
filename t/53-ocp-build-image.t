@@ -39,6 +39,14 @@ sub run_ocp_build {
     my $cwd = tempdir(CLEANUP => 1);
     path($cwd)->child('VERSION')->spew($opts{version})
         if defined $opts{version};
+    # The script reads the checkout's version from ./lib/OCP.pm and refuses
+    # to run without it (k512). Every sandbox gets one, at a version no other
+    # fixture uses, unless the caller passes its own text or no_ocp_pm.
+    unless ($opts{no_ocp_pm}) {
+        my $pm = path($cwd)->child('lib', 'OCP.pm');
+        $pm->parent->mkpath;
+        $pm->spew($opts{ocp_pm} // "package OCP;\nour \$VERSION = '7.654';\n1;\n");
+    }
     if ($opts{git_init}) {
         system('git', '-C', $cwd, 'init', '-q') == 0
             or die "git init failed in $cwd: $?";
@@ -256,6 +264,114 @@ subtest 'missing VERSION file falls back, does not crash' => sub {
         'version falls back to "develop" when neither VERSION nor git describe works';
 };
 
+# k512: since k496 a checkout without robocop.image deploys
+# raudssus/ocp:<$OCP::VERSION>, so the build also tags the image with the
+# version in ./lib/OCP.pm. That tag is build only: --push keeps pushing the
+# triple and nothing else.
+sub build_tags_of {
+    my ($stdout) = @_;
+    my ($line) = $stdout =~ /^\[dry-run\] docker build ([^\n]*)$/m;
+    return [ ($line // '') =~ /-t '([^']*)'/g ];
+}
+
+subtest 'the build tags the version of ./lib/OCP.pm, after the triple' => sub {
+    my $r = run_ocp_build(version => '1.2.3');
+    is $r->{exit}, 0, 'dry-run exits 0';
+    my $tags = build_tags_of($r->{stdout});
+    is scalar(@$tags), 4, 'four tags on the build line';
+    is_deeply [ @$tags[0, 1, 3] ],
+        [ 'raudssus/ocp:latest', 'raudssus/ocp:1.2.3', 'raudssus/ocp:7.654' ],
+        'latest, VERSION, sha, then the lib/OCP.pm version';
+    like $r->{stdout}, qr/^\s*raudssus\/ocp:7\.654$/m,
+        'the lib/OCP.pm version is in the summary';
+
+    my $real = run_ocp_build(version => '1.2.3', no_dry_run => 1);
+    is $real->{exit}, 0, 'the real code path exits 0 against the mock docker';
+    like $real->{docker_log}, qr/^raudssus\/ocp:7\.654$/m,
+        'docker build got the lib/OCP.pm version tag';
+};
+
+subtest 'the lib/OCP.pm version tag is never pushed' => sub {
+    my $r = run_ocp_build(version => '1.2.3', args => ['--push']);
+    is $r->{exit}, 0, 'dry-run exits 0';
+    my @pushed = $r->{stdout} =~ /^\[dry-run\] docker push '([^']*)'$/mg;
+    is_deeply [ @pushed[0, 1] ], [ 'raudssus/ocp:latest', 'raudssus/ocp:1.2.3' ],
+        'latest and VERSION are pushed';
+    is scalar(@pushed), 3, 'the triple and nothing more';
+    ok !(grep { $_ eq 'raudssus/ocp:7.654' } @pushed),
+        'no push of the lib/OCP.pm version';
+
+    my $real = run_ocp_build(
+        version => '1.2.3', args => ['--push'], no_dry_run => 1,
+    );
+    is $real->{exit}, 0, 'the real code path exits 0 against the mock docker';
+    my @calls = split /^(?=\S*docker$)/m, $real->{docker_log};
+    my @push_calls = grep { /^\S*docker\npush\n/ } @calls;
+    is scalar(@push_calls), 3, 'docker push ran three times';
+    ok !(grep { /raudssus\/ocp:7\.654/ } @push_calls),
+        'docker push never got the lib/OCP.pm version';
+};
+
+subtest 'a lib/OCP.pm version equal to VERSION is tagged once' => sub {
+    my $r = run_ocp_build(args => ['--tag=7.654']);
+    is $r->{exit}, 0, 'dry-run exits 0';
+    my @same = grep { $_ eq 'raudssus/ocp:7.654' } @{ build_tags_of($r->{stdout}) };
+    is scalar(@same), 1, 'one -t for the shared version';
+};
+
+subtest 'the tag follows --repo=' => sub {
+    my $r = run_ocp_build(version => '1.0.0', args => ['--repo=other/x']);
+    like $r->{stdout}, qr/-t 'other\/x:7\.654'/,
+        'the lib/OCP.pm version tag uses the overridden repo';
+};
+
+subtest 'the version is read from the our $VERSION line' => sub {
+    for my $case (
+        [ "package OCP;\n# ABSTRACT: x\n\nour \$VERSION = '0.001';\n1;\n", '0.001' ],
+        [ "package OCP;\n  our \$VERSION='0.001_01';\nour \$VERSION = '9.9';\n", '0.001_01' ],
+        [ "package OCP;\nour \$VERSION = '1.110';", '1.110' ],
+    ) {
+        my ($text, $want) = @$case;
+        my $r = run_ocp_build(version => '1.0.0', ocp_pm => $text);
+        is $r->{exit}, 0, "exits 0 for $want";
+        is build_tags_of($r->{stdout})->[3], "raudssus/ocp:$want",
+            "tags $want (the first \$VERSION line)";
+    }
+
+    # The real module, parsed independently, gives the tag the script writes.
+    require ExtUtils::MakeMaker;
+    my $real_pm = $root->child('lib', 'OCP.pm');
+    my $want    = MM->parse_version("$real_pm");
+    ok defined $want && $want ne 'undef', "lib/OCP.pm carries a version ($want)";
+    my $r = run_ocp_build(version => '1.0.0', ocp_pm => $real_pm->slurp_raw);
+    is build_tags_of($r->{stdout})->[3], "raudssus/ocp:$want",
+        'the checkout\'s own lib/OCP.pm becomes the tag';
+};
+
+subtest 'an unreadable lib/OCP.pm version fails before anything runs' => sub {
+    for my $case (
+        [ 'no lib/OCP.pm',     { no_ocp_pm => 1 },
+          qr/cannot read \.\/lib\/OCP\.pm/ ],
+        [ 'no $VERSION line',  { ocp_pm => "package OCP;\n1;\n" },
+          qr/no our \$VERSION = '\.\.\.'; line in \.\/lib\/OCP\.pm/ ],
+        [ 'a $VERSION docker refuses', { ocp_pm => "our \$VERSION = 'a b';\n" },
+          qr/\$VERSION 'a b' in \.\/lib\/OCP\.pm is not a valid image tag/ ],
+    ) {
+        my ($name, $opts, $diag) = @$case;
+        for my $dry (1, 0) {
+            my $r = run_ocp_build(
+                version => '1.0.0', args => ['--push'], %$opts,
+                ($dry ? () : (no_dry_run => 1)),
+            );
+            my $mode = $dry ? 'dry-run' : 'real';
+            is $r->{exit}, 4, "$name ($mode): exit 4";
+            like $r->{stderr}, $diag, "$name ($mode): stderr says why";
+            is $r->{stdout}, '', "$name ($mode): nothing on stdout";
+            ok !$r->{docker_invoked}, "$name ($mode): docker never ran";
+        }
+    }
+};
+
 subtest 'OCP_IMAGE_REPO env beats default but not --repo=' => sub {
     my $r = run_ocp_build(
         version  => '1.0.0',
@@ -299,6 +415,10 @@ subtest '--help exits 0 and documents exit codes' => sub {
         'mentions push-fail exit code 2';
     like $r->{stdout}, qr/\b3\b.*not logged in/s,
         'mentions no-login exit code 3';
+    like $r->{stdout}, qr/^\s*4\s.*lib\/OCP\.pm/m,
+        'mentions exit code 4 for an unreadable lib/OCP.pm version';
+    like $r->{stdout}, qr/never pushes/,
+        'says the lib/OCP.pm version tag is never pushed';
     like $r->{stdout}, qr/^\s*--no-push\b.*\(default\)/m,
         'documents build-only as the default';
     unlike $r->{stdout}, qr/^\s*--push\b.*\(default\)/m,
