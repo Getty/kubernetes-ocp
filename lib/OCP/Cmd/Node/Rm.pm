@@ -301,7 +301,7 @@ sub _provider {
     # no PIN2. Never for a CR from `ocp provider add` (k181).
     my $provider = eval {
         OCP::Provider->from_cr($prov_cr, k8s => $api, %key,
-            OCP::Cmd::Apply::CR::local_provider_token($self, $prov_cr,
+            OCP::Provider->local_token($prov_cr,
                 sub { OCP::Secrets->new(project_dir => $self->_config->project_dir) }));
     };
     die "Cannot build provider '$provider_name': $@"

@@ -193,12 +193,12 @@ silent; any other failure is an C<[!!]> on STDERR with the cause, counted in
 C<{_failed_components}>, and the next object is still tried. With
 C<< dry_run =E<gt> 1 >> it only reads and says C<would remove>.
 
-C<local_provider_token> is the token for L<OCP::Provider/from_cr> to stand in
-for that Secret when it is absent: C<< (token => $t) >> from the local
-L<OCP::Secrets/hetzner_token>, only for the C<hetzner-default> CR, never for
-a CR from C<ocp provider add> (k181); an empty list otherwise. C<$secrets>
-may be a code ref returning the L<OCP::Secrets>, called only for that CR.
-C<cli_reconcile_workers>, C<ocp node add> and C<ocp node rm> hand it in.
+C<local_provider_token> forwards to L<OCP::Provider/local_token>, which holds
+the rule: the token for L<OCP::Provider/from_cr> to stand in for that Secret
+when it is absent, from the local L<OCP::Secrets/hetzner_token>, only for the
+C<hetzner-default> CR, never for a CR from C<ocp provider add> (k181).
+C<cli_reconcile_workers> calls L<OCP::Provider/local_token> itself; the
+forwarder stays for C<ocp node add>.
 
 L<OCP::Cmd::Apply> re-exports the helpers called through it as thin
 C<_method> forwarders — the existing test surface (t/20-apply-refactor.t,
@@ -502,7 +502,7 @@ sub ensure_provider_cr {
         # runs there (k482): robocop.run cluster, or the cluster an older OCP
         # turned robocop on for (robocop_mode 'legacy'). Off or external, the
         # CLI hands from_cr the token it decrypts from secrets.yaml
-        # (local_provider_token) and nothing in the cluster needs it.
+        # (OCP::Provider->local_token) and nothing in the cluster needs it.
         #
         # A Secret an earlier apply wrote is not removed here: with robocop
         # off or external, remove_robocop takes it out together with the
@@ -1683,7 +1683,7 @@ sub robocop_removal_wanted {
 # (robocop_removal_wanted; maintainer decision on k482): Deployment
 # ocp-system/robocop, Secret robocop-credentials and the provider token
 # Secret hetzner-api-token-hetzner -- the token stays in secrets.yaml, where
-# the CLI reads it (local_provider_token). One STDOUT line per object removed;
+# the CLI reads it (OCP::Provider->local_token). One STDOUT line per object removed;
 # a 404 is said by nothing; any other failure is an [!!] on STDERR with the
 # cause, counted in {_failed_components}, and the next object is still tried.
 #
@@ -1730,23 +1730,11 @@ sub remove_robocop {
 }
 
 # The token the CLI decrypted from secrets.yaml, as from_cr's token argument
-# (k482): the stand-in for a hetzner-api-token-hetzner Secret that is not in
-# the cluster because robocop does not run there. Only for hetzner-default,
-# the CR ensure_provider_cr derives from secrets.yaml -- never for a CR from
-# `ocp provider add`, which may hold another project's token (k181). An empty
-# list when there is none to hand in; from_cr then says the Secret's 404.
-# $secrets may be a code ref returning the OCP::Secrets, asked only for
-# hetzner-default -- ocp node rm builds none for another provider.
+# (k482, k181). The rule lives in OCP::Provider->local_token; this forwarder
+# stays for the callers that still name it here (ocp node add).
 sub local_provider_token {
     my ($self, $prov, $secrets) = @_;
-    return () unless $secrets
-        && ($prov->{spec}{type} // '') eq 'hetzner'
-        && ($prov->{metadata}{name} // '') eq 'hetzner-default';
-    my $token = eval {
-        $secrets = $secrets->() if ref $secrets eq 'CODE';
-        $secrets->hetzner_token;
-    };
-    return defined $token && length $token ? (token => $token) : ();
+    return OCP::Provider->local_token($prov, $secrets);
 }
 
 # Drive worker reconcile. Either poll CR phases (if robocop is running)
@@ -1935,7 +1923,7 @@ sub cli_reconcile_workers {
             $prov_struct = ref($prov_cr) eq 'HASH'
                 ? $prov_cr : $api->k8s->object_to_struct($prov_cr);
             OCP::Provider->from_cr($prov_struct, k8s => $api,
-                local_provider_token($self, $prov_struct, $secrets));
+                OCP::Provider->local_token($prov_struct, $secrets));
         };
         if ($@ || !$provider) {
             push @results, { name => $name, phase => 'Failed',

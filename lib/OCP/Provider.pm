@@ -245,6 +245,31 @@ sub from_cr {
     return $class->_build(\%args);
 }
 
+# from_cr's token argument for a CR the CLI reads (k482): the token decrypted
+# from secrets.yaml, standing in for a hetzner-api-token-hetzner Secret that is
+# not in the cluster because robocop does not run there. Only for
+# hetzner-default, the CR ensure_provider_cr derives from secrets.yaml -- never
+# for a CR from `ocp provider add`, which may hold another project's token
+# (k181). The one home of that rule: ocp apply, ocp node add|rm and ocp status
+# all ask here.
+#
+# $secrets is the OCP::Secrets, or a code ref returning it, called only for
+# hetzner-default -- so a caller that has none built yet opens secrets.yaml
+# only when the rule says the token is wanted. Taken from the caller rather
+# than built here: this factory loads neither OCP::Secrets nor anything that
+# pulls in Rex, and ocp status must stay that way (t/391, t/395).
+sub local_token {
+    my ($class, $cr, $secrets) = @_;
+    return () unless $secrets
+        && ($cr->{spec}{type} // '') eq 'hetzner'
+        && ($cr->{metadata}{name} // '') eq 'hetzner-default';
+    my $token = eval {
+        $secrets = $secrets->() if ref $secrets eq 'CODE';
+        $secrets->hetzner_token;
+    };
+    return defined $token && length $token ? (token => $token) : ();
+}
+
 # A read the API answered with 404 -- the Kubernetes::REST::APIError the
 # client throws for it. Read off the code, not the text: a 500 whose message
 # happens to quote "404" is not an absent Secret.
@@ -464,7 +489,7 @@ A caller passes C<token> B<only> for the C<< <type>-default >> CR that
 C<ocp apply> derives from the project's own F<secrets.yaml> -- never for a
 provider added with C<ocp provider add>: that CR names its own Secret and may
 hold another project's token, and the local token must not stand in for it
-(k181).
+(k181).  L</local_token> applies that rule; pass its list straight in.
 
 For C<ssh>, C<ssh_key_path> is the private key the adapter logs in with.  The
 CR carries no key (ADR 0027), so the caller that holds one passes it, as
@@ -506,6 +531,31 @@ C<for_spec> sets none of them, and that is the point rather than an omission:
 it is the bootstrap path, there is no provider CR in it, and the control
 plane's server type comes out of C<ocp.yaml> as a named C<create_server>
 argument — rank 1, which beats every rank below.
+
+=method local_token
+
+    my $prov = OCP::Provider->from_cr($cr, k8s => $api,
+        OCP::Provider->local_token($cr, $secrets));
+
+    OCP::Provider->local_token($cr,
+        sub { OCP::Secrets->new(project_dir => $dir) });
+
+The C<token> argument L</from_cr> takes for C<$cr> on the CLI side:
+C<< (token => $t) >> with L<OCP::Secrets/hetzner_token> from the project's
+F<secrets.yaml>, to stand in for the token Secret that is in the cluster only
+while robocop runs there (k482).  Only for the C<hetzner-default> CR -- the
+one C<ocp apply> derives from that same F<secrets.yaml> -- and never for a
+provider from C<ocp provider add>, which names its own Secret and may hold
+another project's token (k181).  Any other CR, no C<$secrets>, or no token to
+read (empty, or reading it dies) gives an empty list, and L</from_cr> then
+dies with the Secret's C<404>.
+
+C<$secrets> is an L<OCP::Secrets>, or a code ref returning one, called only
+for C<hetzner-default>: a caller that has none at hand opens F<secrets.yaml>
+only when the token is wanted.  The caller builds it because this factory
+loads neither L<OCP::Secrets> nor L<OCP::Rex>, and C<ocp status> relies on
+that.  C<ocp apply>, C<ocp node add>, C<ocp node rm> and C<ocp status> all
+take the token from here.
 
 =seealso
 
