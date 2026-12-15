@@ -1967,6 +1967,154 @@ and their reasons are under L</Teardown>.
 
 =cut
 
+# --- Rebuild (k486) --------------------------------------------------------
+#
+# Back to Pending, so the node is built again through the normal path: the
+# user says a node is gone or broken, nobody watches for it (robocop does no
+# monitoring). Only from Ready and Failed -- the phases in which nobody works
+# on the node: Failed is terminal for every reconciler, Ready is only
+# verified. Any other phase is a build or a teardown under way.
+#
+# What the old machine left goes with it, so the new one starts as a node
+# that was never built:
+#
+#   - the status fields that describe the machine (@REBUILD_CLEARS), the
+#     pinned host keys among them: a new machine presents new keys, and a
+#     reimaged ssh host would otherwise fail every contact with "host key
+#     changed" until ocp node trust-host;
+#   - the Kubernetes Node object. RKE2/K3s drop the node's node-password
+#     Secret with it, and a server's etcd member: without that a new machine
+#     of the same name is refused at the join.
+#
+# No drain: the node is gone or broken, which is why it is rebuilt, and pods
+# bound to a deleted Node are garbage-collected.
+#
+# delete_server => ID deletes that server through the provider first, under
+# the same lease: a Hetzner server still standing would otherwise be found by
+# its labels and reused by create_server. Whether to delete it is the
+# caller's decision (ocp node rebuild asks a person first); this class never
+# asks anyone. Deleted before the Node object, so a kubelet still running on
+# it cannot register the Node again.
+our @REBUILD_PHASES = qw( Ready Failed );
+our @REBUILD_CLEARS = qw(
+    providerId publicIP address privateIP nodeIP kubernetesNodeName
+    hostKeys conditions joinedAt
+);
+
+sub rebuild_refusal {
+    my ($class, $cr) = @_;
+    my $name = $cr->{metadata}{name} // '';
+
+    return "Node $name is observational: it joined the cluster outside OCP, which "
+         . "only records it, so OCP has no machine to build it on again. Nothing was "
+         . "changed.\n"
+        if (($cr->{metadata}{annotations} // {})->{'ocp.internal/synthetic'} // '') eq 'true';
+
+    my $phase = ($cr->{status} // {})->{phase} // 'Pending';
+    return undef if grep { $_ eq $phase } @REBUILD_PHASES;
+
+    return "Node $name is $phase: only a Ready or a Failed node is rebuilt. "
+         . ($phase eq 'Terminating'
+             ? "It is being removed."
+             : "It is being built now; ocp node ls shows how far it got.")
+         . " Nothing was changed.\n";
+}
+
+=method rebuild_refusal
+
+    my $why = OCP::Node->rebuild_refusal($cr);
+
+Class method on an OCPNode as a plain hash.  Why L</rebuild> refuses it, as a
+line ending in a newline, or undef when it does not: an observational OCPNode
+(the C<ocp.internal/synthetic> annotation, a node that joined outside OCP) and
+every phase but C<Ready> and C<Failed> are refused.
+
+=cut
+
+sub rebuild {
+    my ($self, %opt) = @_;
+    my $name = $self->name;
+
+    if (defined(my $why = $self->rebuild_refusal($self->cr))) { die $why }
+    die "Rebuild of node $name: delete_server needs the node's provider\n"
+        if defined $opt{delete_server} && !$self->provider;
+
+    eval { $self->_acquire_lease; 1 } or do {
+        my $err = $@;
+        chomp $err;
+        die "Rebuild of node $name not started, nothing was changed: $err\n";
+    };
+
+    # Under the lease, from the CR as stored now: another reconciler may have
+    # moved the node on since the caller read it.
+    if (defined(my $why = $self->rebuild_refusal($self->cr))) {
+        eval { $self->_release_lease };
+        die $why;
+    }
+
+    my $was    = $self->phase;
+    my $status = $self->cr->{status} // {};
+    my $server = $opt{delete_server};
+    my $ok = eval {
+        $self->provider->delete_server($server,
+            name => $name,
+            host => $status->{publicIP} // $self->cr->{spec}{host},
+        ) if defined $server;
+
+        # Unlike teardown's best-effort delete: a Node object left standing
+        # keeps the old node-password, and the new machine's join is refused.
+        my $k8s_name = $status->{kubernetesNodeName} // $name;
+        eval { $self->k8s->delete('Node', $k8s_name); 1 } or do {
+            my $err = $@;
+            die "the Node object $k8s_name could not be deleted: $err"
+                unless $self->_api_status_is($err, 404);
+        };
+
+        $self->_patch_status(
+            phase   => 'Pending',
+            message => "Rebuild requested; it was $was"
+                     . (defined $server ? ", and its server $server was deleted" : ''),
+            map { $_ => undef } @REBUILD_CLEARS,
+        );
+        1;
+    };
+    my $err = $@;
+
+    # Best-effort, as everywhere: a lease left behind stands until its TTL.
+    eval { $self->_release_lease };
+
+    unless ($ok) {
+        $err = "unknown error\n" unless length($err // '');
+        $err .= "\n" unless $err =~ /\n\z/;
+        die "Rebuild of node $name stopped, the node stays $was: $err";
+    }
+    return 1;
+}
+
+=method rebuild
+
+    $node->rebuild;
+    $node->rebuild(delete_server => $server_id);
+
+Puts a C<Ready> or C<Failed> node back to C<Pending>, so the next
+L</reconcile> builds it again through the normal path.  Under the reconciler
+lease: it deletes the Kubernetes Node object (C<status.kubernetesNodeName>,
+else the OCPNode's name; a 404 is fine) and clears the status fields of the
+old machine -- C<providerId>, C<publicIP>, C<address>, C<privateIP>,
+C<nodeIP>, C<kubernetesNodeName>, C<hostKeys>, C<conditions>, C<joinedAt> --
+writing C<phase: Pending> with a message that says what it was.  No drain.
+
+C<delete_server> deletes that server through the node's C<provider> first
+(C<< provider->delete_server >>), under the same lease; whether to is the
+caller's decision.
+
+Returns 1.  Dies, changing nothing, when L</rebuild_refusal> refuses the node
+(asked again under the lease) or the lease is held by someone else.  Dies with
+the phase unchanged when the server delete or the Node delete fails; running
+it again retries.
+
+=cut
+
 # Delete one object, best-effort but never silently.
 #
 # Teardown must not fail over a delete: by the time it runs the server is gone,
@@ -2466,7 +2614,8 @@ nothing and leaves the TTL as the only way out.
 
 C<teardown> takes the same lease before it starts and renews it after the
 drain, so C<ocp node rm> and robocop never tear down the same node at once,
-nor one the other is provisioning.
+nor one the other is provisioning.  C<rebuild> takes it too, and asks again
+under it whether the node is still C<Ready> or C<Failed>.
 
 =head2 Key Attributes
 

@@ -114,6 +114,7 @@ $PUBFILE->spew("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK400secondkey second\n");
 my ($NEW_AGE) = Crypt::Age->generate_keypair;
 my %ARGS_OF = (
     'OCP::Cmd::Node::Add'           => [ 'w1' ],
+    'OCP::Cmd::Node::Rebuild'       => [ 'w1' ],
     'OCP::Cmd::Keys::Operator::Add' => [ '--name', 'second', '--ssh-pubkey', "$PUBFILE", '--age', $NEW_AGE ],
     'OCP::Cmd::Keys::Operator::Rm'  => [ 'leitstand' ],
 );

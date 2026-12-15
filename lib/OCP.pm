@@ -401,7 +401,7 @@ Commands:
   destroy         Destroy cluster
   kubeconfig      Print kubeconfig (-e merges it into ~/.kube/config)
   ssh             SSH into a cluster node
-  node            Manage nodes: ls, add, rm, trust-host
+  node            Manage nodes: ls, add, rm, rebuild, trust-host
   provider        Manage providers: ls, add, rm
   version         Show OCP and component versions
   update          Update components to the bundled versions
@@ -525,7 +525,7 @@ SSH into a cluster node using the admin key, or run a command on it
 
 =item B<node>
 
-Manage nodes as C<OCPNode> CRs: C<ls>, C<add NAME>, C<rm NAME>, C<trust-host NAME>.
+Manage nodes as C<OCPNode> CRs: C<ls>, C<add NAME>, C<rm NAME>, C<rebuild NAME>, C<trust-host NAME>.
 
 =item B<provider>
 

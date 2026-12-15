@@ -1,6 +1,13 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp node rebuild NAME` builds a Ready or Failed node again. It goes
+      back to Pending, with its Node object and the old machine's status
+      (host keys included) cleared. A Hetzner server that still stands is
+      deleted after --yes or a yes at a terminal. robocop then builds the
+      node, or the command builds it as `ocp node add` does. The first
+      control plane, and a control plane without another Ready one, are
+      refused.
     - `ocp keys secure --drop-bootstrap` and `ocp keys operator add|rm` now
       reach a control plane with `address: private` at its `private_ip`, as
       `ocp apply` does, instead of its public address, which is closed to

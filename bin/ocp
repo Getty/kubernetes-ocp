@@ -44,6 +44,7 @@ __END__
     ocp node add worker-1 --role worker
     ocp node rm worker-1
     ocp node rm worker-1 --keep-machine   # remove it, leave its machine alone
+    ocp node rebuild worker-1             # build a Ready or Failed node again
     ocp provider ls
     ocp provider add --name hetzner-fsn1 --type hetzner --token-file token.txt
 

@@ -311,6 +311,7 @@ my @closed_port = (
     [ 'provider ls' ],
     [ 'node add',        'w-k399' ],
     [ 'node rm',         'w-k399' ],
+    [ 'node rebuild',    'w-k399' ],
     [ 'node trust-host', 'w-k399' ],
     [ 'provider add',    '--name', 'p-k399', '--type', 'ssh' ],
     [ 'provider rm',     'p-k399' ],

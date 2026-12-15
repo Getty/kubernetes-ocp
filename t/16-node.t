@@ -2045,7 +2045,7 @@ subtest 'reconcile_until_ready has one budget for every caller' => sub {
             'the default comes from $OCP::Node::READY_TIMEOUT';
     }
 
-    for my $file (qw(lib/OCP/Cmd/Node/Add.pm lib/OCP/Cmd/Apply/CR.pm)) {
+    for my $file (qw(lib/OCP/Role/Cmd/DriveNode.pm lib/OCP/Cmd/Apply/CR.pm)) {
         my $src = Path::Tiny::path(__FILE__)->parent->parent->child($file)->slurp_utf8;
         my @calls = $src =~ /->reconcile_until_ready\(([^)]*)/g;
         ok scalar @calls, "$file drives a node to Ready";
@@ -2117,7 +2117,7 @@ subtest 'the join-token path is one constant, not one per caller' => sub {
     # Neither former call site spells the literal. Since k501 both reach the
     # path through OCP::Role::Cmd::JoinToken (the joins read secrets.yaml
     # first), the one reader left, which references the constants.
-    for my $file (qw(lib/OCP/Cmd/Node/Add.pm lib/OCP/Cmd/Apply/CR.pm)) {
+    for my $file (qw(lib/OCP/Role/Cmd/DriveNode.pm lib/OCP/Cmd/Apply/CR.pm)) {
         my $src = Path::Tiny::path(__FILE__)->parent->parent->child($file)->slurp_utf8;
         unlike $src, qr{/var/lib/rancher/k3s/server/node-token},
             "$file does not name the k3s token path as a literal";

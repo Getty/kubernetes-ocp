@@ -1,11 +1,12 @@
 package OCPTest::FakeClusterLock;
 # The cluster lock (OCP::ClusterLock, k481) as a test of ocp apply or ocp
 # update (and ocp node add / node rm, k494; ocp deploy-robocop /
-# deploy-image, k495) sees it: no Lease, no API, no forked renewer. Loading
-# this module makes OCP::Cmd::Apply, OCP::Cmd::Update, OCP::Cmd::Node::Add,
-# OCP::Cmd::Node::Rm, OCP::Cmd::DeployRobocop and OCP::Cmd::DeployImage take
-# this class instead (their _cluster_lock_class, from
-# OCP::Role::Cmd::ClusterLock), for the whole test file:
+# deploy-image, k495; ocp node rebuild, k486) sees it: no Lease, no API, no
+# forked renewer. Loading this module makes OCP::Cmd::Apply, OCP::Cmd::Update,
+# OCP::Cmd::Node::Add, OCP::Cmd::Node::Rm, OCP::Cmd::Node::Rebuild,
+# OCP::Cmd::DeployRobocop and OCP::Cmd::DeployImage take this class instead
+# (their _cluster_lock_class, from OCP::Role::Cmd::ClusterLock), for the
+# whole test file:
 #
 #   use lib 't/lib';
 #   use OCPTest::FakeClusterLock;
@@ -22,6 +23,7 @@ use OCP::Cmd::Apply ();
 use OCP::Cmd::Update ();
 use OCP::Cmd::Node::Add ();
 use OCP::Cmd::Node::Rm ();
+use OCP::Cmd::Node::Rebuild ();
 use OCP::Cmd::DeployRobocop ();
 use OCP::Cmd::DeployImage ();
 
@@ -32,7 +34,7 @@ sub import {
     no strict 'refs';
     no warnings 'redefine';
     *{$_.'::_cluster_lock_class'} = sub { __PACKAGE__ } for qw(
-        OCP::Cmd::Apply OCP::Cmd::Update OCP::Cmd::Node::Add OCP::Cmd::Node::Rm
+        OCP::Cmd::Apply OCP::Cmd::Update OCP::Cmd::Node::Add OCP::Cmd::Node::Rm OCP::Cmd::Node::Rebuild
         OCP::Cmd::DeployRobocop OCP::Cmd::DeployImage
     );
     return;

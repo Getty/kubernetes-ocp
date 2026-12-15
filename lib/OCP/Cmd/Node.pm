@@ -11,7 +11,7 @@ with 'OCP::Role::Cmd';
 
 sub execute {
     my ($self, $args, $chain) = @_;
-    die "subcommand required: ocp node [add|rm|ls|trust-host]\n";
+    die "subcommand required: ocp node [add|rm|rebuild|ls|trust-host]\n";
 }
 
 1;
@@ -22,15 +22,18 @@ __END__
 
     ocp node add NAME --role worker
     ocp node rm  NAME
+    ocp node rebuild NAME
     ocp node ls
 
 =head1 DESCRIPTION
 
 Entry point for the C<ocp node> subcommand group.  Dispatches to
-L<OCP::Cmd::Node::Add>, L<OCP::Cmd::Node::Rm>, and L<OCP::Cmd::Node::Ls>.
+L<OCP::Cmd::Node::Add>, L<OCP::Cmd::Node::Rm>, L<OCP::Cmd::Node::Rebuild>,
+L<OCP::Cmd::Node::Ls> and L<OCP::Cmd::Node::TrustHost>.
 
 =head1 SEE ALSO
 
-L<OCP::Cmd::Node::Add>, L<OCP::Cmd::Node::Rm>, L<OCP::Cmd::Node::Ls>
+L<OCP::Cmd::Node::Add>, L<OCP::Cmd::Node::Rm>, L<OCP::Cmd::Node::Rebuild>,
+L<OCP::Cmd::Node::Ls>
 
 =cut

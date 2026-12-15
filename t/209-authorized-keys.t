@@ -273,7 +273,7 @@ subtest 'who passes which purpose' => sub {
 
     # The CLI paths hold an OCP::ClusterKey: admin in secure mode, the
     # bootstrap key (no purpose) in dev mode.
-    for my $file (qw( lib/OCP/Cmd/Node/Add.pm lib/OCP/Cmd/Apply/CR.pm )) {
+    for my $file (qw( lib/OCP/Role/Cmd/DriveNode.pm lib/OCP/Cmd/Apply/CR.pm )) {
         like path($file)->slurp_utf8,
             qr/\$key && \$key->origin eq 'admin' \? \(ssh_key_purpose => 'admin'\) : \(\)/,
             "$file: admin when the key is the admin key";
