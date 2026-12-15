@@ -82,10 +82,12 @@ How the record is read and written (k338, k348; ADR 0022 amendment k392). Writer
   the name from: of the blocks whose zone covers it, the most specific, the root zone
   covering every name. `address_of` reads the record there; a record in another block does
   not count. Only plain DNS on port 53 answers (`on_cluster_port`).
-- **`coredns-custom` on k3s.** When the Corefile has a top-level `import` from
-  `/etc/coredns/custom/` (`corefile_imports_custom`; k3s's stock Corefile does, RKE2's does
-  not), both sides also read `kube-system/coredns-custom` and take its `*.server` snippets
-  as server blocks. `*.override` files are not read (k3s imports them inside the root block).
+- **`coredns-custom` on k3s.** When the Corefile has an `import` from
+  `/etc/coredns/custom/`, at the top level or inside a server block (`corefile_imports_custom`,
+  k505; k3s's stock Corefile has both, RKE2's neither), both sides also read
+  `kube-system/coredns-custom`. A top-level import takes its `*.server` snippets as server
+  blocks. The `*.override` snippets an import inside a block names are read only to count
+  that block's `hosts` plugins (k439), never to answer a name.
 - **A snippet that maps the name to the control plane counts as solved**: no drift, the
   writer does nothing. Since k393 that holds only for a Corefile CoreDNS loads: a server
   block running the `hosts` plugin twice, in any block or snippet, is reported first

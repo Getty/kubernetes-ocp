@@ -253,8 +253,8 @@ Their content never answers a name. A `registry.local` record in an override
 snippet is never the answer: `address_of` does not see it. The writer still
 writes only into the root block's own `hosts` plugin. The snippets are read
 only where the Corefile has a top-level `import` from `/etc/coredns/custom`
-(`OCP::Drift::corefile_imports_custom`, unchanged). Stock k3s has one, and
-RKE2's chart has none.
+(`OCP::Drift::corefile_imports_custom`, unchanged) *(amended 2026-12-15, see
+below)*. Stock k3s has one, and RKE2's chart has none.
 
 **The deviation from the decided build.** The card's plan was to expand the
 import inside the root block into the parsed Corefile
@@ -275,7 +275,7 @@ record in an override never answers. The card records that `make test` passed
 on the suites around it and that four mutations each fail t/338. Nothing was
 run against a live cluster.
 
-One gap stays open. `corefile_imports_custom` looks only at top-level imports.
+One gap stays open *(closed 2026-12-15, see below)*. `corefile_imports_custom` looks only at top-level imports.
 A Corefile that imports `*.override` inside a block but has no top-level
 `*.server` import reads no `coredns-custom` at all, so a `hosts` plugin in its
 overrides is still not seen. Stock k3s has both imports, so the stock case is
@@ -285,3 +285,14 @@ The decision did not move. OCP still writes the record in one place, and the
 snippets are still the operator's: OCP reads them and does not write them.
 What changed is what OCP reads, and the reason it reads it. Recorded under
 k439.
+
+## Amendment 2026-12-15 (k505)
+
+The gap the amendment of 2026-12-10 left open is closed. `corefile_imports_custom`
+now also reads the imports inside a server block
+(`OCP::Corefile::block_import_patterns`), so an `import` of
+`/etc/coredns/custom/*.override` there is enough for the writer and the probe to
+read `kube-system/coredns-custom`, with or without a top-level import. What is
+read from it did not change: without a top-level import no `*.server` snippet is
+expanded or answers, and the overrides only count `hosts` plugins. Stock k3s and
+RKE2 read as before. The decision did not move. Recorded under k505.
