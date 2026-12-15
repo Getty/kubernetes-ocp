@@ -1,0 +1,17 @@
+---
+class: standard
+created: 2026-12-15T09:46:13Z
+id: 514
+priority: medium
+status: backlog
+tags:
+- apply
+- safety
+title: ocp apply without kubeconfig.yaml bootstraps a second cluster next to a running
+  one
+updated: 2026-12-15T14:14:39Z
+---
+
+Found 2026-12-15 (read-only apply-lane check during k486). cluster_exists is only a file test on kubeconfig.yaml (OCP::Config). If the file is missing (deleted, moved, a fresh checkout without it) while the cluster still runs, ocp apply takes the first-deploy path: the Hetzner label lookup finds no police1 server (gone) or reuses it, the install gets no server: URL and no token, OCP::Rex mints a fresh token, and Bootstrap then overwrites kubeconfig.yaml and the join token in secrets.yaml. The project files then point at a new, separate cluster while the old one keeps running on police2+. rke2, k3s with etcd, and k3s on SQLite all end that way. Also noted: OCP talks to the API only at police1s address (OCP::Kubeconfig rebuilds the client from it even with api_endpoint), so with police1 gone every ocp command fails, which is the client-HA question of k137. Done when: the first-deploy path refuses, or asks, when there are signs of a running cluster (for example Hetzner servers carrying this clusters labels for other control planes, or a join token already in secrets.yaml), with a line that says what it found; t/ covers it. Needs a maintainer decision on the signal and on refuse vs ask.
+
+2026-12-15 14:14 MAINTAINER DECISION 2026-12-15 (via hub): refuse. ocp apply does not take the first-deploy path when a running cluster is recognisable -- Hetzner servers carrying this cluster's labels, or a join token already in secrets.yaml; one line says what was found. No --yes way out.
