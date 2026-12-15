@@ -1,0 +1,77 @@
+{"action":"move","agent":"ocp-release-1106","detail":"in-progress","task_id":441,"ts":"2026-11-07T04:07:53Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"in-progress","task_id":441,"ts":"2026-11-07T04:08:03Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"todo","task_id":421,"ts":"2026-11-07T04:08:12Z"}
+{"action":"move","agent":"ocp-release-1106","detail":"in-progress","task_id":421,"ts":"2026-11-07T04:08:21Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"in-progress","task_id":421,"ts":"2026-11-07T04:08:32Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"todo","task_id":444,"ts":"2026-11-07T04:08:41Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":444,"ts":"2026-11-07T04:08:51Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"in-progress","task_id":441,"ts":"2026-11-07T04:13:57Z"}
+{"action":"handoff","agent":"ocp-release-1106","detail":"review","task_id":441,"ts":"2026-11-07T04:14:06Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"review","task_id":441,"ts":"2026-11-07T04:14:33Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"review","task_id":441,"ts":"2026-11-07T04:14:41Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"done","task_id":441,"ts":"2026-11-07T04:14:48Z"}
+{"action":"move","agent":"ocp-release-1106","detail":"in-progress","task_id":444,"ts":"2026-11-07T04:16:20Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"in-progress","task_id":421,"ts":"2026-11-07T04:21:16Z"}
+{"action":"handoff","agent":"ocp-release-1106","detail":"review","task_id":421,"ts":"2026-11-07T04:21:26Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"review","task_id":421,"ts":"2026-11-07T04:22:14Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"review","task_id":421,"ts":"2026-11-07T04:22:20Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"done","task_id":421,"ts":"2026-11-07T04:22:26Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":445,"ts":"2026-11-07T04:31:13Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"todo","task_id":445,"ts":"2026-11-07T04:31:21Z"}
+{"action":"move","agent":"ocp-release-1106","detail":"in-progress","task_id":445,"ts":"2026-11-07T04:31:36Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"in-progress","task_id":444,"ts":"2026-11-07T04:47:29Z"}
+{"action":"handoff","agent":"ocp-release-1106","detail":"review","task_id":444,"ts":"2026-11-07T04:47:38Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"review","task_id":444,"ts":"2026-11-07T04:48:12Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"review","task_id":444,"ts":"2026-11-07T04:48:19Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"done","task_id":444,"ts":"2026-11-07T04:48:26Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"in-progress","task_id":445,"ts":"2026-11-07T05:23:46Z"}
+{"action":"handoff","agent":"ocp-release-1106","detail":"review","task_id":445,"ts":"2026-11-07T05:23:57Z"}
+{"action":"edit","agent":"ocp-release-1106","detail":"review","task_id":445,"ts":"2026-11-07T05:24:36Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"review","task_id":445,"ts":"2026-11-07T05:24:46Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"done","task_id":445,"ts":"2026-11-07T05:24:53Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":446,"ts":"2026-11-07T05:25:15Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":447,"ts":"2026-11-07T05:25:21Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":448,"ts":"2026-11-07T05:25:28Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":449,"ts":"2026-11-07T05:25:34Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":409,"ts":"2026-11-08T01:07:20Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":422,"ts":"2026-11-08T01:07:26Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":439,"ts":"2026-11-08T01:07:32Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":412,"ts":"2026-11-08T01:07:38Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":415,"ts":"2026-11-08T01:07:44Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":417,"ts":"2026-11-08T01:07:49Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":430,"ts":"2026-11-08T01:07:55Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":431,"ts":"2026-11-08T01:08:01Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":437,"ts":"2026-11-08T01:08:06Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":450,"ts":"2026-11-08T01:08:29Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":451,"ts":"2026-11-14T05:56:11Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":492,"ts":"2026-12-09T19:30:11Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":498,"ts":"2026-12-10T02:34:08Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"backlog","task_id":498,"ts":"2026-12-10T02:34:45Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":479,"ts":"2026-12-10T02:34:51Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-12T20:59:56Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-12T21:21:25Z"}
+{"action":"move","agent":"ocp-k483-astra","detail":"in-progress","task_id":483,"ts":"2026-12-12T22:26:30Z"}
+{"action":"move","agent":"ocp-k492-astra","detail":"in-progress","task_id":492,"ts":"2026-12-12T22:26:40Z"}
+{"action":"edit","agent":"ocp-k483-astra","detail":"in-progress","task_id":483,"ts":"2026-12-12T22:28:37Z"}
+{"action":"move","agent":"ocp-k490-astra","detail":"in-progress","task_id":490,"ts":"2026-12-12T22:28:46Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-12T23:47:54Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-12T23:48:26Z"}
+{"action":"move","agent":"ocp-k483-astra","detail":"todo","task_id":483,"ts":"2026-12-13T00:03:51Z"}
+{"action":"edit","agent":"ocp-k483-astra","detail":"todo","task_id":483,"ts":"2026-12-13T00:04:01Z"}
+{"action":"move","agent":"ocp-k490-astra","detail":"todo","task_id":490,"ts":"2026-12-13T00:04:10Z"}
+{"action":"edit","agent":"ocp-k490-astra","detail":"todo","task_id":490,"ts":"2026-12-13T00:04:18Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"backlog","task_id":492,"ts":"2026-12-13T00:04:27Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"backlog","task_id":492,"ts":"2026-12-13T00:04:36Z"}
+{"action":"needs","agent":"Torsten Raudssus","detail":"backlog","task_id":498,"ts":"2026-12-13T00:26:36Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"backlog","task_id":498,"ts":"2026-12-13T00:26:50Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-13T04:49:27Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-14T23:34:21Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":482,"ts":"2026-12-15T02:16:08Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":480,"ts":"2026-12-15T02:16:18Z"}
+{"action":"edit","agent":"ocp-k490-astra","detail":"todo","task_id":490,"ts":"2026-12-15T02:18:29Z"}
+{"action":"edit","agent":"ocp-k483-astra","detail":"todo","task_id":483,"ts":"2026-12-15T02:18:36Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":484,"ts":"2026-12-15T02:19:05Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"todo","task_id":485,"ts":"2026-12-15T02:19:12Z"}
+{"action":"move","agent":"kubernetes-ocp","detail":"in-progress","task_id":486,"ts":"2026-12-15T02:19:52Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":486,"ts":"2026-12-15T02:19:59Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"backlog","task_id":455,"ts":"2026-12-15T02:21:22Z"}
