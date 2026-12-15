@@ -1,0 +1,28 @@
+---
+class: standard
+completed: 2026-12-15T08:24:00Z
+created: 2026-12-10T20:05:16Z
+id: 510
+priority: low
+started: 2026-12-15T05:18:59Z
+status: done
+tags:
+- keys
+- choices
+title: 'ocp keys: _machines SSHes to host//public_ip even under address: private'
+updated: 2026-12-15T08:24:00Z
+---
+
+Found by the k493 worker (2026-12-10). OCP::Role::Cmd::Machines _machines records every control plane under host, else public_ip, even when the entry has address: private. So ocp keys secure --drop-bootstrap and ocp keys operator add|rm would SSH to the public address of a cluster that is meant to be reached privately (cluster_status already reads private_ip there). Decide which address the key commands use under address: private, then align _machines with cluster_status. Done: the choice is written down, _machines follows it, t/ pins it.
+
+2026-12-15 02:21 2026-12-15: needs a maintainer decision, asked via the hub: under address: private, should the key commands (_machines) SSH to private_ip like cluster_status does (the obvious alignment), or keep host//public_ip?
+
+2026-12-15 05:07 MAINTAINER DECISION 2026-12-15: under address: private the key commands SSH to private_ip, as cluster_status does.
+
+2026-12-15 05:23 Worker findings: OCPNode-backed workers need no change. Under address: private OCP::Node::_resolve_host hands spec.address/spec.network to wait_for_running, so status.publicIP already holds the node's address in the Hetzner network (the CRD calls publicIP 'Address OCP connects to'); status.privateIP is in the CRD but nothing writes it. police1's OCPNode gets node_address (ExternalIP else InternalIP; InternalIP = node-ip = private IP under private). Change: _machines takes private_ip // host for an ocp.yaml control plane on address: private (host // public_ip otherwise, unchanged); machines_spec_paths now declares control_planes[*].address and the private_ip of every private control plane, since the walk reads them. Dedup unchanged (OCPNodes first, by address or name). Tests: new t/510, two cases in t/346.
+
+2026-12-15 05:32 Code and tests done, host prove green (t/510, t/485); 5 mutants all killed (old walk, private falling back to public_ip, condition inverted -> t/510; first-CP-only private_ip, first-CP-only address -> t/346). Binding make test NOT run: the image rebuild ended EXIT 2 (vendor Rex-Rancher-0.005 failed, its deps IO::K8s and Kubernetes::REST failed to install), so the worker stopped per brief. Card stays in-progress until make test runs on a working image.
+
+2026-12-15 06:15 Binding run green on the rebuilt image (build-vendor-2 EXIT 0): DOCKER_BUILDKIT=0 make test TESTS="t/510-machines-private-address.t t/346-keys-machines-shapes.t t/485-machines-no-status-file.t t/306-machines-spec-errors.t" TEST_TIMEOUT=0 -> Files=4, Tests=35, Result: PASS. Ready for review; card left in-progress per brief.
+
+2026-12-15 08:23 Committed in caf4efc2.
