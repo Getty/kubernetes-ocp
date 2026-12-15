@@ -14,6 +14,7 @@ use OCP::Config;
 use OCP::Drift;
 use OCP::ErrorLine ();
 use OCP::Kubernetes;
+use OCP::Provider;
 use OCP::Robocop::Manifest ();
 use OCP::Secrets;
 use OCP::Versions;
@@ -198,6 +199,14 @@ sub execute {
             print '  '.$k8s->node_name($gnode).': '.$self->_nvidia_gpu_count($k8s, $gnode)."\n";
         }
         $self->_print_amd_gpu($config, $k8s, \@amd_nodes) if @amd_nodes;
+    }
+
+    # Hetzner servers the provider no longer has (k486): part of the report,
+    # one line each; a lookup that failed goes to STDERR, never as missing.
+    my @missing = $self->_missing_server_lines($config, $k8s->api);
+    if (@missing) {
+        print "\n=== Missing servers ===\n";
+        print "$_\n" for @missing;
     }
 
     # Drift between what ocp.yaml/the version manifest say and what runs.
@@ -548,6 +557,152 @@ sub _drift_lines {
             ? '  [drift] could not be checked: '.$_->{message}
             : OCP::Drift->format_lines([ $_ ])
     } @$drift;
+}
+
+#
+# Servers gone at the provider (k486)
+#
+
+# The phases in which an OCPNode stands on a server it was built on. Pending
+# and Provisioning have none yet, Terminating is on its way out; a Failed
+# node has one only when it recorded a providerId (_server_expected).
+my %BUILT_PHASES = map { $_ => 1 } qw( Installing Joining Ready );
+
+# The missing-server section's lines, one per OCPNode whose Hetzner server
+# the provider no longer has. robocop does no monitoring and ocp status only
+# reports (k486): nothing is changed, and the line names the way out there
+# is, `ocp node rm` (`ocp node rebuild`, k486's other half, is not built
+# yet; the line names no command that is not there). One provider lookup per Hetzner node
+# -- by its ocp-cluster/ocp-node labels, OCP::Provider::Hetzner's
+# server_exists, the lookup create_server keeps itself idempotent with --, so
+# the first control plane counts too, whose OCPNode records no providerId.
+# ssh and local nodes are not looked up at all. Whatever could not be checked
+# is said on STDERR with its cause, never as missing; the report goes on and
+# the exit code is left alone, as for the other reads of this command.
+sub _missing_server_lines {
+    my ($self, $config, $api) = @_;
+    my ($missing, $unchecked) = $self->_missing_servers($config, $api);
+    $self->_say_unchecked_servers($unchecked);
+    return map { $self->_missing_server_line($_) } @$missing;
+}
+
+sub _missing_server_line {
+    my ($self, $m) = @_;
+    my $name = $m->{name};
+    return '  '.$name.' ('.$m->{role}.'): its Hetzner server'
+        .(defined $m->{server_id} ? ' '.$m->{server_id} : '')
+        .' no longer exists at provider '.$m->{provider}
+        ."; remove it: ocp node rm $name";
+}
+
+# One WARNING per cause, naming every node it kept from being checked: a
+# token the API refuses fails every lookup of its provider the same way.
+sub _say_unchecked_servers {
+    my ($self, $unchecked) = @_;
+    my (@order, %nodes);
+    for my $u (@$unchecked) {
+        push @order, $u->{why} unless $nodes{ $u->{why} };
+        push @{ $nodes{ $u->{why} } }, $u->{name};
+    }
+    print STDERR 'WARNING: Cannot check whether the Hetzner server of '
+        .join(', ', @{ $nodes{$_} }).' still exists: '.$_."\n" for @order;
+    return;
+}
+
+# ([ { name, role, provider, server_id } ], [ { name, why } ]): the nodes
+# whose server is gone, and the ones that could not be checked.
+sub _missing_servers {
+    my ($self, $config, $api) = @_;
+
+    my @nodes = grep { $self->_server_expected($_) } $self->_status_ocpnodes($api);
+    return ([], []) unless @nodes;
+
+    my @providers = $self->provider_crs($api, unread => \my $unread);
+    if (defined $unread) {
+        return ([], [ map { +{ name => $_->{metadata}{name}, why => $unread } } @nodes ]);
+    }
+    my %provider = map { $_->{metadata}{name} => $_ } @providers;
+
+    my (%adapter, @missing, @unchecked);
+    for my $node (@nodes) {
+        my $name   = $node->{metadata}{name};
+        my $status = $node->{status} // {};
+        my $id     = $status->{providerId};
+        $id = undef unless defined $id && length $id;
+        my $ref    = $node->{spec}{providerRef};
+        next unless defined $ref && length $ref;
+
+        # A provider that is gone says nothing of its type: a node that
+        # recorded a server id stood on a cloud server, as ocp node rm reads
+        # it; any other is left alone.
+        my $cr = $provider{$ref};
+        unless ($cr) {
+            push @unchecked, { name => $name, why => "its OCPNodeProvider $ref does not exist" }
+                if defined $id;
+            next;
+        }
+        next unless ($cr->{spec}{type} // 'hetzner') eq 'hetzner';
+
+        $adapter{$ref} //= $self->_server_provider($config, $api, $cr);
+        my ($prov, $why) = @{ $adapter{$ref} };
+        unless ($prov) {
+            push @unchecked, { name => $name, why => $why };
+            next;
+        }
+
+        my $server = eval { $prov->server_exists($name) };
+        if (my $err = $@) {
+            push @unchecked, { name => $name, why => OCP::ErrorLine::cause_line($err) };
+            next;
+        }
+        push @missing, {
+            name      => $name,
+            role      => $node->{spec}{role} // 'worker',
+            provider  => $ref,
+            server_id => $id,
+        } unless $server;
+    }
+    return (\@missing, \@unchecked);
+}
+
+# An OCPNode that stands on a server: built (Installing, Joining, Ready), or
+# Failed with a providerId it recorded.
+sub _server_expected {
+    my ($self, $node) = @_;
+    my $status = $node->{status} // {};
+    my $phase  = $status->{phase} // '';
+    return 1 if $BUILT_PHASES{$phase};
+    return $phase eq 'Failed' && defined $status->{providerId} && length $status->{providerId} ? 1 : 0;
+}
+
+# The OCPNodes as plain hashes. No OCPNode CRD (a 404) is none -- the drift
+# section names the CRD; any other failed list is said on STDERR, and none
+# is checked.
+sub _status_ocpnodes {
+    my ($self, $api) = @_;
+    my $list = eval { $api->list('OCPNode', namespace => 'ocp-system') };
+    if (my $err = $@) {
+        return if OCP::ErrorLine::api_status_is($err, 404);
+        print STDERR 'WARNING: Cannot check whether the Hetzner servers of the cluster still exist: '
+            .'could not list OCPNode in ocp-system: '.OCP::ErrorLine::cause_line($err)."\n";
+        return;
+    }
+    my $items = $self->_dig($list, 'items');
+    return map { ref $_ eq 'HASH' ? $_ : $api->k8s->object_to_struct($_) }
+           @{ ref $items eq 'ARRAY' ? $items : [] };
+}
+
+# [ the Hetzner adapter of an OCPNodeProvider CR ], or [ undef, why ]. The
+# token as ocp node rm takes it: the CR's Secret, else OCP::Provider->local_token.
+sub _server_provider {
+    my ($self, $config, $api, $cr) = @_;
+    my $prov = eval {
+        OCP::Provider->from_cr($cr, k8s => $api, OCP::Provider->local_token($cr,
+            sub { OCP::Secrets->new(project_dir => $config->project_dir) }));
+    };
+    return [ $prov ] if $prov;
+    return [ undef, 'provider '.$cr->{metadata}{name}.': '
+        .OCP::ErrorLine::cause_line($@ || 'no adapter') ];
 }
 
 #

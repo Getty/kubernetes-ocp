@@ -100,6 +100,8 @@ local *OCP::Cmd::Version::reach_cluster_api = $reach;
 local *OCP::Cmd::Status::reach_cluster_api  = $reach;
 local *OCP::Drift::detect               = sub { [] };
 local *OCP::Cmd::Status::rex_prober     = sub { undef };
+# The missing-server check (k486) is t/486-status-missing-server.t's claim.
+local *OCP::Cmd::Status::_missing_servers = sub { ([], []) };
 use warnings 'redefine';
 
 my $ocp = OCP->new;

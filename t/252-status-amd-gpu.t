@@ -168,6 +168,8 @@ sub run_status {
         # k480: the OCP release line reads the cluster object; not this test's claim
         # (t/482 holds it).
         local *OCP::Cmd::Status::_ocp_release = sub { { state => 'recorded', version => '0.001' } };
+        # The missing-server check (k486) is t/486-status-missing-server.t's claim.
+        local *OCP::Cmd::Status::_missing_servers = sub { ([], []) };
         local *STDOUT = $o;
         local *STDERR = $e;
         $rc = $cmd->execute([], []);

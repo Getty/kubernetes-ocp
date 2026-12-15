@@ -1,6 +1,10 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp status` lists every Hetzner node whose server no longer exists at
+      the provider, the first control plane included, with `ocp node rm` as
+      the way out. A lookup that fails is a WARNING on STDERR, never a
+      missing server, and ssh/local nodes are not looked up.
     - `ocp.yaml` takes `api_endpoint`, the one name or address clients reach
       the API server at (round-robin DNS or your own load balancer; OCP
       creates none). Every control plane's certificate carries it, and
