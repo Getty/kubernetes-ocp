@@ -59,40 +59,22 @@ without `--push` only build, and CI publishes only from a release tag.
 - **`ocp apply`/`ocp destroy` against a real project dir touches real infrastructure**
   (creates/deletes paid Hetzner servers). Only ever run `ocp` inside tests' temp dirs or on
   explicit instruction with a named target.
-- **Toolchain is Docker-first** — never `carton install`/`cpm` on the host; snapshot via
-  `make snapshot`, missing Docker targets get added, not worked around. Host runs pollute host
-  CPAN state and produce inconsistent results.
-- **No kubectl in any code path** — K8s access is Kubernetes::REST/IO::K8s only; kubectl in the
-  image is for human debugging.
+- **Toolchain is Docker-first** — never `carton install`/`cpm` on the host; missing Docker
+  targets get added, not worked around. Invariant 2 in skill `ocp-core` ("Hard invariants").
+- **No kubectl in any code path** — K8s access is Kubernetes::REST/IO::K8s only. Invariant 1
+  in skill `ocp-core` ("Hard invariants").
 - **Encrypted files are meant to be committed** (`keys.yaml`, `secrets.yaml`, `age.key.enc`,
   `kubeconfig.yaml` — SOPS/age). `.ocp/` (decrypted state) is gitignored and must stay out.
 
-Both invariants behind the middle two bullets are written down in skill `ocp-core` ("Hard
-invariants").
-
 ## Output channels — STDOUT vs STDERR
 
-Every `ocp` command has two output channels with separate jobs. Mixing them breaks the pipe —
-that is exactly why the rule exists.
+- **STDOUT is the payload or the progress report; STDERR is everything that went wrong, with
+  its diagnosis.** Machine-readable commands (`keys show`, `kubeconfig`) print only the payload
+  on STDOUT.
+- Exceptions go in a ticket with a justification, never in a silent exception. Rationale and
+  precedent (k84): skill `ocp-core`, "Output channels".
 
-- **STDOUT is the payload** (the result) or the **progress report** (rollout, apply narrative)
-  that a human reads or a machine processes further.
-- **STDERR is everything that went wrong**, with its diagnosis. An error message without a
-  diagnosis violates the rule just as much as a diagnosis without an error (maintenance noise
-  on STDOUT).
-- **Machine-readable commands** (`keys show`, `kubeconfig`, future machine interfaces) print
-  **only** the payload on STDOUT; diagnostics strictly on STDERR. Otherwise the output cannot be
-  piped cleanly into `authorized_keys` or a parser.
+## Perl specifics
 
-Precedent: since k84 `ocp keys show` deliberately separates them — key material on STDOUT,
-everything else on STDERR. This rule generalizes that.
-
-Exceptions and disputed cases belong in a ticket, not in a silent exception. Every deviation
-needs a justification.
-
-## Perl specifics — reference, don't restate
-
-Module loading, Moo patterns, cpanfile pinning and house style live in skills `getty-perl-core`
-/ `getty-perl-moo` (force-loaded for `ocp-*` agents). The split between the CLI and robocop,
-the stack decisions and the hard invariants live in skill `ocp-core`. Do not duplicate that
-content here.
+House style lives in skills `getty-perl-core` / `getty-perl-moo`; the CLI/robocop split, stack
+decisions and hard invariants in skill `ocp-core`. Do not duplicate them here.

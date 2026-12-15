@@ -76,6 +76,26 @@ on `ocp apply`; no block plus an older Deployment keeps it with a `[WARN]`.
    with a bare `eq` against a value that may be a reference: refuse refs first,
    as `OCP::Config::_is_choice` does (k305, k314).
 
+## Output channels — STDOUT vs STDERR
+
+Every `ocp` command has two output channels with separate jobs. Mixing them
+breaks the pipe — that is exactly why the rule exists.
+
+- **STDOUT is the payload** (the result) or the **progress report** (rollout,
+  apply narrative) that a human reads or a machine processes further.
+- **STDERR is everything that went wrong**, with its diagnosis. An error
+  message without a diagnosis violates the rule just as much as a diagnosis
+  without an error (maintenance noise on STDOUT).
+- **Machine-readable commands** (`keys show`, `kubeconfig`, future machine
+  interfaces) print **only** the payload on STDOUT; diagnostics strictly on
+  STDERR. Otherwise the output cannot be piped cleanly into `authorized_keys`
+  or a parser.
+
+Precedent: since k84 `ocp keys show` deliberately separates them — key
+material on STDOUT, everything else on STDERR. This rule generalizes that.
+Exceptions and disputed cases belong in a ticket, not in a silent exception.
+Every deviation needs a justification.
+
 ## Spec vs Status separation
 
 - **ocp.yaml (spec, git-versioned)** — everything the user *could* have set.
