@@ -2523,24 +2523,28 @@ Corefile's top-level imports read.
 
 =cut
 
-# Whether the Corefile imports server blocks from where k3s mounts
-# coredns-custom: the one question that decides whether the writer and the
-# probe read that ConfigMap (k348).
+# Whether the Corefile imports anything from where k3s mounts coredns-custom:
+# the one question that decides whether the writer and the probe read that
+# ConfigMap (k348). A top-level import reads server blocks from there, one
+# inside a server block the override snippets whose hosts plugins count for
+# that block (k439), so either one is a reason to read it (k505).
 sub corefile_imports_custom {
     my ($corefile) = @_;
     return 0 unless defined $corefile;
+    my $parsed = OCP::Corefile->new(text => $corefile);
     return ( grep { index($_, "$COREDNS_CUSTOM_DIR/") == 0 }
-             OCP::Corefile->new(text => $corefile)->import_patterns ) ? 1 : 0;
+             $parsed->import_patterns, $parsed->block_import_patterns ) ? 1 : 0;
 }
 
 =method corefile_imports_custom
 
     my $read = OCP::Drift::corefile_imports_custom($corefile);
 
-Whether the Corefile imports server blocks from C<$COREDNS_CUSTOM_DIR>
+Whether the Corefile imports from C<$COREDNS_CUSTOM_DIR>
 (C</etc/coredns/custom>), where k3s mounts C<$COREDNS_CUSTOM_CONFIGMAP>
-(C<coredns-custom>). The writer of the C<registry.local> record and
-L</registry_dns_drift> read that ConfigMap only then.
+(C<coredns-custom>): server blocks at the top level, or snippets inside a
+server block (k3s' C<*.override>). The writer of the C<registry.local> record
+and L</registry_dns_drift> read that ConfigMap only then.
 
 =cut
 

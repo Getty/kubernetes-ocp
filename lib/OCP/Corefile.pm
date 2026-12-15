@@ -344,6 +344,17 @@ sub import_patterns {
     grep { $depth->[$_] == 0 && !defined $origin->[$_] } 0 .. $#$lines;
 }
 
+# The patterns of the imports inside a server block of the text, plugin lines
+# CoreDNS runs in that block (k3s' root block: /etc/coredns/custom/*.override).
+# What they read counts for imported_hosts_count and nothing else (k439); a
+# Corefile with only such an import still reads from there (k505).
+sub block_import_patterns {
+  my ( $self ) = @_;
+  my ( $lines, $depth, $origin ) = ( $self->lines, $self->depth, $self->origin );
+  return map { $lines->[$_] =~ /^\s*import\s+(\S+)/ ? $1 : () }
+    grep { $depth->[$_] == 1 && !defined $origin->[$_] } 0 .. $#$lines;
+}
+
 1;
 
 __END__
@@ -521,5 +532,11 @@ imports.
 =method import_patterns
 
 The patterns of the text's top-level C<import> lines.
+
+=method block_import_patterns
+
+The patterns of the C<import> lines inside the text's server blocks (k3s' root
+block imports C</etc/coredns/custom/*.override>). What they read counts for
+L</imported_hosts_count> only.
 
 =cut

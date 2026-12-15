@@ -660,7 +660,7 @@ sub configure_registry_dns {
     # it is: a server block in it that runs the hosts plugin twice, any block,
     # stays one CoreDNS rejects. The probe says so too (k393).
     if (!$ours and my $twice = $answers->doubled_hosts_block) {
-        die _hosts_twice_error($cm_name, $twice, 0);
+        die _hosts_twice_error($cm_name, $twice, 0, $answers);
     }
     if ($block && !$ours) {
         my $at = $answers->address_of('registry.local');
@@ -684,7 +684,7 @@ sub configure_registry_dns {
     # other block that does, snippets included (k393).
     my $result = OCP::Corefile->new(text => $patched, imports => $files);
     if (my $twice = $result->doubled_hosts_block) {
-        die _hosts_twice_error($cm_name, $twice, 1);
+        die _hosts_twice_error($cm_name, $twice, 1, $result);
     }
 
     # Already resolves to this node
@@ -703,11 +703,17 @@ sub configure_registry_dns {
 }
 
 # What configure_registry_dns dies with over a server block that runs the
-# hosts plugin twice, named as OCP::Drift's probe names it (k393).
+# hosts plugin twice, named as OCP::Drift's probe names it (k393). When an
+# override snippet the block imports ($corefile's imported_hosts_count) holds
+# one of them, it points at coredns-custom, as the probe's manual step does
+# (k439, k505).
 sub _hosts_twice_error {
-    my ($cm_name, $block, $writes) = @_;
+    my ($cm_name, $block, $writes, $corefile) = @_;
     my ($where, $tail) = OCP::Drift::corefile_hosts_twice($block, $writes);
-    return "ConfigMap kube-system/$cm_name: its Corefile's $where runs the hosts plugin more than once,"
+    my $snippets = $corefile->imported_hosts_count($block)
+        ? " (counting the snippets it imports from ConfigMap kube-system/$OCP::Drift::COREDNS_CUSTOM_CONFIGMAP)"
+        : '';
+    return "ConfigMap kube-system/$cm_name: its Corefile's $where runs the hosts plugin more than once$snippets,"
         . ' which CoreDNS rejects (' . OCP::Drift::corefile_rejected() . "); $tail\n";
 }
 

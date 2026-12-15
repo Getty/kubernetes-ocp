@@ -23,9 +23,11 @@ Revision history for OCP
       `ocp node add` wait up to 15 minutes).
     - registry.local DNS: a hosts plugin in a k3s coredns-custom *.override
       snippet, next to the root block's own, is now reported as the doubled
-      hosts plugin CoreDNS rejects; `ocp apply` refuses to write and
-      `ocp status` names coredns-custom. A record in such a snippet never
-      counts as the registry.local answer.
+      hosts plugin CoreDNS rejects; `ocp apply` refuses to write and names
+      coredns-custom, `ocp status` does too. This also holds for a Corefile
+      that imports *.override from /etc/coredns/custom only inside a server
+      block. A record in such a snippet never counts as the registry.local
+      answer.
     - Fixed: control planes and workers joined after the first one, by
       `ocp apply`, `ocp node add` or robocop, now get the registry mirrors
       from `ocp.yaml`'s `registry:` block (`cache`, `upstream`, `name`)

@@ -534,6 +534,8 @@ subtest 'k348 imports: the files a top-level import reads' => sub {
     my $own = OCP::Corefile->new(text => $text);
     is_deeply [ $own->import_patterns ], ['/etc/coredns/custom/*.server'],
         'import_patterns: the top-level import, not the one inside the root block';
+    is_deeply [ $own->block_import_patterns ], ['/etc/coredns/custom/*.override'],
+        'k505 block_import_patterns: the one inside the root block, not the top-level one';
     is join("\n", @{ $own->lines }), $text, 'no imports given: the lines are the text';
 
     my $cf = OCP::Corefile->new(text => $text, imports => \%files);
@@ -565,6 +567,7 @@ sub with_override_import {
 }
 
 my $OVERRIDE_HOSTS = "hosts {\n    $OLD registry.local\n    fallthrough\n}\n";
+my $FROM_CUSTOM    = qr{snippets it imports from ConfigMap kube-system/coredns-custom};
 
 subtest 'k439: a hosts plugin in an override snippet the root block imports is counted' => sub {
     my $text  = with_override_import(with_host($ROOT, $CP));
@@ -601,8 +604,53 @@ subtest 'k439: a hosts plugin in an override snippet the root block imports is c
     my $p = probe($text, %cm);
     is probe_verdict($p), 'not closed by ocp apply', 'and so does the probe';
     like $p->{message}, $TWO_HOSTS, 'naming it too';
-    like $p->{manual_step}, qr{snippets it imports from ConfigMap kube-system/coredns-custom},
-        'and pointing at coredns-custom, where the second one lives';
+    like $p->{manual_step}, $FROM_CUSTOM, 'and pointing at coredns-custom, where the second one lives';
+    like $w->{died}, $FROM_CUSTOM, 'k505: the writer points there as well';
+};
+
+# k505: a Corefile that imports *.override inside a block and has no
+# top-level *.server import reads coredns-custom all the same -- the hosts
+# count is all it reads it for, so a *.server snippet still answers nothing.
+subtest 'k505: an override import alone reads coredns-custom' => sub {
+    (my $text = with_override_import(with_host($ROOT, $CP))) =~ s/\Q$IMPORT\E//;
+    unlike $text, qr/^import/m, 'control: no top-level import';
+    ok OCP::Drift::corefile_imports_custom($text), 'corefile_imports_custom: yes';
+    ok OCP::Drift::corefile_imports_custom($K3S), 'the stock k3s Corefile still does';
+    ok !OCP::Drift::corefile_imports_custom(with_host($ROOT, $CP)), 'one that imports nothing does not';
+    (my $elsewhere = $text) =~ s{/etc/coredns/custom/}{/etc/coredns/other/};
+    ok !OCP::Drift::corefile_imports_custom($elsewhere), 'nor one whose import reads another directory';
+
+    my %cm = ('coredns-custom' => { 'registry.override' => $OVERRIDE_HOSTS });
+    my $w = writer($text, %cm);
+    ok +(grep { $_ eq 'coredns-custom' } @{ $w->{reads} }), 'the writer reads coredns-custom';
+    is writer_verdict($w), 'not closed by ocp apply', 'and refuses the doubled hosts plugin';
+    like $w->{died}, $TWO_HOSTS, 'naming it';
+    like $w->{died}, $FROM_CUSTOM, 'and pointing at coredns-custom';
+    is $w->{written}, undef, 'nothing was written';
+
+    my @reads;
+    my $p = probe($text, %cm, reads => \@reads);
+    ok +(grep { $_ eq 'coredns-custom' } @reads), 'the probe reads it too';
+    is probe_verdict($p), 'not closed by ocp apply', 'and reports it';
+    like $p->{message}, $TWO_HOSTS, 'naming it';
+    like $p->{manual_step}, $FROM_CUSTOM, 'and pointing at coredns-custom';
+
+    my %server = ('coredns-custom' => { 'registry.server' => block_for_name('registry.local:53', $OLD) });
+    is writer_verdict(writer($text, %server)), 'nothing to do',
+        'a *.server snippet without a top-level import answers nothing for the writer';
+    is probe($text, %server), undef, 'nor for the probe';
+};
+
+subtest 'k505: the writer names coredns-custom only when a snippet holds a hosts plugin' => sub {
+    my $w = writer(with_other_hosts(with_host($ROOT, $CP)));
+    like $w->{died}, $TWO_HOSTS, 'a second hosts plugin of the operator\'s in the root block';
+    unlike $w->{died}, qr/coredns-custom/, 'is not put on coredns-custom';
+
+    my $text = with_override_import(with_host($ROOT, $CP));
+    my $other = writer(with_other_hosts($text),
+        'coredns-custom' => { 'registry.override' => "    log\n" });
+    like $other->{died}, $TWO_HOSTS, 'nor is one with an override snippet that runs no hosts plugin';
+    unlike $other->{died}, qr/coredns-custom/, 'which the message leaves out';
 };
 
 subtest 'k439: a registry.local record in an override snippet never answers' => sub {
