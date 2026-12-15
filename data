@@ -1,0 +1,25 @@
+---
+class: standard
+completed: 2026-12-15T05:15:33Z
+created: 2026-12-09T19:30:11Z
+id: 492
+priority: low
+started: 2026-12-12T22:26:40Z
+status: done
+tags:
+- claude-setup
+title: 'Claude setup: ocp-rules.md is 98 lines, over the per-turn limit of about 90'
+updated: 2026-12-15T05:15:33Z
+---
+
+Found by the hub house check (fleet-housecheck) on 2026-12-09.
+
+`.claude/rules/ocp-rules.md` has 98 lines. Rules files load on every turn; the house limit is about 90 lines. Move reference material into the core skill (or a reference file it links) and keep the rules to lanes, delegation, karr and the release lock.
+
+Done when: fleet-housecheck reports no error for kubernetes-ocp.
+
+2026-12-13 00:04 Claim of the stopped Astra campaign session released by the hub; back to backlog, nothing was changed.
+
+2026-12-15 02:23 2026-12-15: ocp-rules.md 98 -> 80 lines (ocp-doc-writer). STDOUT/STDERR rationale + k84 precedent moved to skill ocp-core section 'Output channels'; Docker-first/kubectl hazards point at ocp-core 'Hard invariants' 1/2 (which already carry the full wording); Perl section compressed. No rule dropped (reviewed). fleet-housecheck is not available in this checkout, so the done-criterion is checked by line count only. Commit pending with the next release-manager batch.
+
+2026-12-15 05:15 Committed as e971c360
