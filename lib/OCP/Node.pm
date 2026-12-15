@@ -522,12 +522,39 @@ sub _external_robocop_gone {
         return Scalar::Util::blessed($err) && $err->can('code') && ($err->code // 0) == 404 ? 1 : 0;
     }
     return 0 unless $obj;
-    my $spec = $self->_struct($obj)->{spec} // {};
+    my $fresh = $self->liveness_lease_fresh($self->_struct($obj)->{spec});
+    return defined $fresh && !$fresh ? 1 : 0;
+}
+
+# The one reading of the liveness Lease's times (k502), for this class and for
+# `ocp node add`, which asks whether an external robocop runs: if they read it
+# apart, the lease takeover and node add disagree on whether it is alive.
+# Fresh while renewTime (acquireTime when it has none) plus
+# leaseDurationSeconds is not past; undef when those cannot be read -- the
+# callers decide what not knowing means (here: not gone; node add: not fresh).
+sub liveness_lease_fresh {
+    my ($self, $spec) = @_;
+    return undef unless ref $spec eq 'HASH';
     my $renewed  = _microtime_epoch($spec->{renewTime} // $spec->{acquireTime});
     my $duration = $spec->{leaseDurationSeconds};
-    return 0 unless defined $renewed && defined $duration && !ref $duration && $duration =~ /\A\d+\z/;
-    return $renewed + $duration < time ? 1 : 0;
+    return undef unless defined $renewed && defined $duration && !ref $duration && $duration =~ /\A\d+\z/;
+    return $renewed + $duration >= time ? 1 : 0;
 }
+
+=method liveness_lease_fresh
+
+    my $fresh = OCP::Node->liveness_lease_fresh($lease->{spec});
+
+Whether the liveness Lease an external robocop renews
+(C<$OCP::Node::EXTERNAL_LIVENESS_NAMESPACE>/C<$OCP::Node::EXTERNAL_LIVENESS_LEASE>)
+is fresh, from its C<spec> as a plain hash: 1 while C<renewTime>
+(C<acquireTime> when it has none) plus C<leaseDurationSeconds> is not past, 0
+once it is.  C<undef> when that cannot be read -- no spec, no time, a time
+that is no Kubernetes Time or MicroTime, a duration that is no whole number of
+seconds.  The one reading for the lease takeover here and for C<ocp node add>,
+which asks it whether an external robocop drives the node.
+
+=cut
 
 # Epoch seconds of a Kubernetes Time or MicroTime (2026-12-10T02:00:00Z,
 # 2026-12-10T02:00:00.123456Z), undef for anything else.
