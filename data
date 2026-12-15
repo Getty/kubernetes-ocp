@@ -1,0 +1,18 @@
+---
+class: standard
+created: 2026-11-21T00:28:57Z
+id: 459
+priority: low
+status: backlog
+tags:
+- hetzner
+- routes
+title: 'Roll changed routes: out to nodes that are already Ready'
+updated: 2026-12-15T05:07:15Z
+---
+
+Follow-up to k456. routes: reaches a node only at its install: police1 gets it on every ocp apply, but a worker that is already Ready keeps the routes of its install when spec.routes or ocp.yaml routes: change. The live build does not need this (cai-admin 2026-11-21). Possible path: robocop/ocp apply re-runs only the routes part of the Rexfile (_ensure_routes) on Ready nodes whose spec.routes differ from the installed /etc/ocp/routes.
+
+2026-12-15 02:21 2026-12-15: design choice open, asked via the hub: should changed routes be rolled to Ready nodes at all (cai-admin 2026-11-21: live build does not need it), and if so by whom -- robocop re-running _ensure_routes on spec.routes change, or ocp apply over SSH?
+
+2026-12-15 05:07 MAINTAINER DECISION 2026-12-15: not to be built -- cai-admin does not need it. Stays in backlog.
