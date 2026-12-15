@@ -1,0 +1,39 @@
+---
+class: standard
+completed: 2026-12-15T08:24:28Z
+created: 2026-12-10T00:42:08Z
+id: 496
+priority: low
+started: 2026-12-15T05:18:51Z
+status: done
+tags:
+- release
+- versions
+title: 'Dev builds: OCP::Robocop::Manifest treats 0.001 as a dev placeholder, dist.ini
+  carries the next release'
+updated: 2026-12-15T08:24:28Z
+---
+
+Dev builds: which release number does a checkout carry?
+
+Found in the k487 design pass: OCP::Robocop::Manifest treats VERSION 0.001 as a dev placeholder, but dist.ini uses version_finder = :MainModule, so a checkout carries the next release number. Which one holds decides what a dev build stamps into the cluster object and which robocop image it deploys.
+
+MATTERS MORE SINCE k482: the robocop bundle carries ocpRelease and an external robocop refuses a cluster of another release, so the rule decides whether a dev CLI and a dev robocop accept each other.
+
+Needs a maintainer / release-manager decision. Backlog.
+
+2026-12-15 02:21 2026-12-15: needs a maintainer decision, asked via the hub: which release number does a checkout/dev build carry -- 0.001 as dev placeholder (OCP::Robocop::Manifest) or the next release from dist.ini (:MainModule) -- and must a dev CLI and a dev robocop accept each other despite the release refusal (k487/k482)?
+
+2026-12-15 05:06 MAINTAINER DECISION 2026-12-15: a dev build or checkout carries the coming version from dist.ini, not 0.001. A dev CLI and a dev robocop of the same state then accept each other on their own; no special rule against the release refusal.
+
+2026-12-15 05:21 ocp-robocop-worker, survey (no code changed, no tests run): every place that treats 0.001 / 'no version' as the dev marker is in lib/OCP/Robocop/Manifest.pm only ($DEV_VERSION, _release_version, _default_image -> :latest, image_notice [WARN]; callers Cmd::Apply::CR, Cmd::DeployRobocop, Cmd::Robocop::Bundle). Nothing in bin/, share/, Dockerfile, Makefile, share/bin/* uses the version as a dev marker (ocp-build-image tags latest + git describe + sha, Dockerfile ARG VERSION=develop; neither reads OCP.pm). Two of the three points already follow the decision: the cluster stamp (ClusterObject stamp_release / OCP->VERSION) and the bundle's ocpRelease (Bundle.pm: $OCP::VERSION), and the external robocop's _check_release compares against $OCP::VERSION. Only the image differs: a checkout without robocop.image deploys raudssus/ocp:latest, so today the bundle says ocpRelease 0.001 and image :latest. STOPPED on the question the brief reserved: the :latest fallback (main agent's choice in k227, not a maintainer requirement) exists because no image of the coming version is in any registry. Today OCP has no release tag, so the coming version IS 0.001; the placeholder and the coming release are the same number, and after the first release the checkout carries 0.002 and already deploys raudssus/ocp:0.002 (not pullable) with no warning. Options: (A) always raudssus/ocp:<$OCP::VERSION>, drop $DEV_VERSION, image_notice and the [WARN]; a dev checkout without robocop.image gets ImagePullBackOff until that release exists, the remedy is robocop.image (labs already set it). (B) A as the default, but keep a one-line notice that names the image and robocop.image, on every run without robocop.image (cannot tell dev from release any more, so it would also print on releases) -- not recommended. (C) keep a :latest fallback triggered by something other than the version (git checkout beside lib/) -- a second dev marker, contradicts the decision. (D) complement to A, build lane: ocp-build-image also tags the image with $OCP::VERSION from lib/OCP.pm, so a locally built and imported image matches the checkout's default tag. Recommendation: A (plus D on a separate card if wanted). Touches if A: Manifest.pm, t/227-robocop-image.t (two subtests assert the 0.001 -> :latest claim and the dev [WARN]; the decision replaces those claims), docs/robocop.md lines ~212-217, ADR 0037 open point Q8/F6, a Changes bullet.
+
+2026-12-15 05:53 MAINTAINER DECISION 2026-12-15 (via hub): option A + D. The default image is always raudssus/ocp:<$OCP::VERSION>; $DEV_VERSION, the :latest fallback and the dev [WARN] go. A checkout before its release without robocop.image ends in ImagePullBackOff; the remedy is robocop.image. D gets its own card (ocp-build-image also tags with the version from lib/OCP.pm).
+
+2026-12-15 05:57 ocp-robocop-worker, option A implemented (not committed): OCP::Robocop::Manifest->image is robocop.image, else raudssus/ocp:<$OCP::VERSION>, always; $DEV_VERSION, _release_version, _default_image and image_notice removed, Manifest now loads OCP itself so the version is always defined. The [WARN] calls in Cmd::Apply::CR, Cmd::DeployRobocop and Cmd::Robocop::Bundle are gone. t/227-robocop-image.t: the claims "0.001 runs :latest" and "a dev checkout gets one [WARN] from apply/deploy-robocop" are replaced by "0.001 deploys :0.001, no [WARN]"; new subtest k496 asserts no version (0.001, 0.002, 1.000, 0.001_01) yields :latest and image_notice/$DEV_VERSION stay gone. Mutants (restore the 0.001->latest fallback; always :latest) both turn t/227 red. Host prove of 17 caller-covering files green (not binding); binding make test pending the image rebuild.
+
+2026-12-15 06:13 Binding run: DOCKER_BUILDKIT=0 make test TESTS="t/227-robocop-image.t t/00-load.t t/129 t/186 t/311 t/330 t/367 t/482-robocop-bundle-cmd t/482-robocop-bundle-start t/482-node-robocop-modes t/495-deploy-robocop-release t/487-apply-release t/54-deploy-image" -> Files=13, Tests=196, PASS (image rebuilt, EXIT 0). Docs left alone as briefed; now wrong: docs/robocop.md 213-217 (dev checkout falls back to raudssus/ocp:latest with a [WARN]); Changes 1249-1251 (parenthetical: a development checkout falls back to :latest with a [WARN]), under {{$NEXT}}; ADR 0037 196-199 open point Q8/F6 is now decided (k496, option A). Not wrong but related: share/robocop/deployment.yaml 68 keeps image raudssus/ocp:latest as a placeholder that for_config always overwrites.
+
+2026-12-15 06:13 Option A done, commit-ready: Manifest.pm image = robocop.image else raudssus/ocp:<$OCP::VERSION>; $DEV_VERSION, :latest fallback, image_notice and the dev [WARN] removed from Manifest, Cmd::Apply::CR, Cmd::DeployRobocop, Cmd::Robocop::Bundle. t/227 claims replaced + k496 regression subtest; two mutants red; binding make test on 13 files PASS. Doc lines that are now wrong are listed in the previous note.
+
+2026-12-15 08:24 Committed in 9d8efc05.
