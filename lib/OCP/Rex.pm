@@ -368,7 +368,6 @@ sub install_server {
     my ($self, %opts) = @_;
 
     my $distribution = $opts{distribution} || 'rke2';
-    my $version = $opts{version} || '';
     # Never rotate the token a control plane is already sealed with. RKE2/K3s
     # derive the datastore encryption key from this token at bootstrap and only
     # re-check it at the NEXT start, so minting a fresh one into config.yaml on a
@@ -379,35 +378,6 @@ sub install_server {
     my $token = $opts{token}
         || $self->_existing_server_token($distribution)
         || $self->_generate_token();
-    # tls_san may be a LIST (every control-plane address, for HA -- k137) or a
-    # single value; both travel through run_task's JSON blob unchanged, and the
-    # Rexfile emits one "  - <addr>" line per entry. Absent (or an empty list)
-    # falls back to the single advertised address, so a lone control plane is
-    # exactly as before.
-    my $tls_san = $opts{tls_san};
-    $tls_san = undef if ref $tls_san eq 'ARRAY' && !@$tls_san;
-    $tls_san ||= $self->advertised_host;
-    my $node_name = $opts{node_name} || '';
-
-    my $registry_cache    = $opts{registry_cache}    || '';
-    my $registry_upstream = $opts{registry_upstream}  || '';
-    my $registry_name     = $opts{registry_name}      || '';
-
-    my $hostname = $opts{hostname} || '';
-    my $domain   = $opts{domain}   || '';
-    my $timezone = $opts{timezone} || 'UTC';
-    my $locale   = $opts{locale}   || 'en_US.UTF-8';
-    my $ntp      = $opts{ntp}      // 1;
-
-    # Defaults match the Rexfile's own: absent means "do the GPU work".
-    my $gpu        = $opts{gpu}        // 1;
-    my $gpu_driver = $opts{gpu_driver} || 'host';
-    # gpu.toolkit (k223): false has install_nvidia write the CDI specs no
-    # operator toolkit writes. Absent means true, as in the Rexfile.
-    my $gpu_toolkit = $opts{gpu_toolkit} // 1;
-    # gpu.amd.integrated (k253): true has install_amd set up an integrated
-    # AMD GPU too. Absent means false, as in the Rexfile.
-    my $gpu_amd_integrated = $opts{gpu_amd_integrated} // 0;
 
     # network.pod_cidr (k182): the server's cluster-cidr and Cilium's pool,
     # both from this one value. Empty leaves the Rexfile's fallback in charge.
@@ -420,28 +390,7 @@ sub install_server {
 
     my $task = $distribution eq 'k3s' ? 'install_k3s_server' : 'install_rke2_server';
 
-    $self->run_task($task,
-        _node_ip_param($opts{node_ip}),
-        _clean_cilium_residue_param($opts{clean_cilium_residue}),
-        _routes_param($opts{routes}),
-        token             => $token,
-        version           => $version,
-        tls_san           => $tls_san,
-        node_name         => $node_name,
-        registry_cache    => $registry_cache,
-        registry_upstream => $registry_upstream,
-        registry_name     => $registry_name,
-        hostname          => $hostname,
-        domain            => $domain,
-        timezone          => $timezone,
-        locale            => $locale,
-        ntp               => $ntp,
-        gpu               => $gpu ? 1 : 0,
-        gpu_driver        => $gpu_driver,
-        gpu_toolkit       => $gpu_toolkit ? 1 : 0,
-        gpu_amd_integrated => $gpu_amd_integrated ? 1 : 0,
-        pod_cidr          => $pod_cidr,
-    );
+    $self->run_task($task, $self->_server_task_params($token, %opts));
 
     # Get kubeconfig directly via SSH (more reliable than parsing Rex output)
     my $kubeconfig = $self->fetch_kubeconfig_ssh($distribution);
@@ -488,6 +437,7 @@ sub install_server {
         node_ip      => '10.230.30.50',  # optional; or "v4,v6"
         clean_cilium_residue => 1,       # optional; clear Cilium leftovers
         routes       => [ { to => '10.230.30.0/24', via => '10.200.0.1' } ],  # optional
+        etcd         => 1,       # optional; OCP::Config->etcd (kubernetes.etcd)
     );
 
 Install Kubernetes control plane. Detects NVIDIA hardware and installs the
@@ -533,6 +483,14 @@ Rexfile as the task parameter of that name, which writes the routes into the
 node's network configuration before RKE2/K3s start. An empty list removes the
 routes an earlier install set; no list leaves the node's routes alone.
 
+C<etcd> (k490, C<OCP::Config-E<gt>etcd>) true has the first K3s server run
+on embedded etcd (C<cluster-init>) instead of SQLite. It goes to the Rexfile
+as the task parameter of that name, as C<1> or C<0>, and only when given.
+RKE2 runs on etcd anyway and gets no C<cluster-init>. A K3s server already set
+up on SQLite is not converted: the task says so in a C<[WARN]> and leaves it
+on SQLite (L</convert_server_datastore> converts). False or omitted writes
+nothing, and a server on etcd keeps its C<cluster-init>.
+
 The tls-san (unless C<tls_san> is given) and the returned kubeconfig's
 C<server> are C<advertised_host>. On k3s Cilium reaches the API server at
 C<node_api_host> instead, the address agents join the control plane at; it
@@ -545,6 +503,142 @@ token at bootstrap and re-check it at the next start, so rotating it on a
 re-apply would arm a fatal reconcile failure on the following restart.
 
 Returns hashref with C<token> and C<kubeconfig>.
+
+=cut
+
+# The server task's parameters, from install_server's options: one list for
+# install_server and convert_server_datastore, which runs the same install
+# (config.yaml is written whole, so a conversion that left an option out would
+# drop it from there).
+sub _server_task_params {
+    my ($self, $token, %opts) = @_;
+
+    # tls_san may be a LIST (every control-plane address, for HA -- k137) or a
+    # single value; both travel through run_task's JSON blob unchanged, and the
+    # Rexfile emits one "  - <addr>" line per entry. Absent (or an empty list)
+    # falls back to the single advertised address, so a lone control plane is
+    # exactly as before.
+    my $tls_san = $opts{tls_san};
+    $tls_san = undef if ref $tls_san eq 'ARRAY' && !@$tls_san;
+    $tls_san ||= $self->advertised_host;
+
+    return (
+        _node_ip_param($opts{node_ip}),
+        _clean_cilium_residue_param($opts{clean_cilium_residue}),
+        _routes_param($opts{routes}),
+        # kubernetes.etcd (k490), as OCP::Config->etcd gives it: only when the
+        # caller says, as 1 or 0. The Rexfile writes cluster-init for the first
+        # K3s server only, and never converts one on SQLite.
+        (defined $opts{etcd} ? (etcd => $opts{etcd} ? 1 : 0) : ()),
+        token             => $token,
+        version           => $opts{version} || '',
+        tls_san           => $tls_san,
+        node_name         => $opts{node_name} || '',
+        registry_cache    => $opts{registry_cache}    || '',
+        registry_upstream => $opts{registry_upstream} || '',
+        registry_name     => $opts{registry_name}     || '',
+        hostname          => $opts{hostname} || '',
+        domain            => $opts{domain}   || '',
+        timezone          => $opts{timezone} || 'UTC',
+        locale            => $opts{locale}   || 'en_US.UTF-8',
+        ntp               => $opts{ntp}      // 1,
+        # Defaults match the Rexfile's own: absent means "do the GPU work".
+        gpu               => ($opts{gpu} // 1) ? 1 : 0,
+        gpu_driver        => $opts{gpu_driver} || 'host',
+        # gpu.toolkit (k223): false has install_nvidia write the CDI specs no
+        # operator toolkit writes. Absent means true, as in the Rexfile.
+        gpu_toolkit       => ($opts{gpu_toolkit} // 1) ? 1 : 0,
+        # gpu.amd.integrated (k253): true has install_amd set up an integrated
+        # AMD GPU too. Absent means false, as in the Rexfile.
+        gpu_amd_integrated => ($opts{gpu_amd_integrated} // 0) ? 1 : 0,
+        # network.pod_cidr (k182). Empty leaves the Rexfile's fallback in charge.
+        pod_cidr          => $opts{pod_cidr} || '',
+    );
+}
+
+# What share/Rexfile's detect_server_datastore prints before the datastore --
+# the two cannot import from each other (the Rexfile runs in its own rex
+# process), so a change here has to change there too.
+our $DATASTORE_MARKER = 'OCP-DATASTORE';
+
+sub server_datastore {
+    my ($self, %opts) = @_;
+    my $distribution = $opts{distribution} or croak "distribution required (rke2 or k3s)";
+    my $result = $self->run_task('detect_server_datastore', distribution => $distribution);
+    return $self->datastore_from_output($result->{stdout});
+}
+
+sub datastore_from_output {
+    my ($class, $out) = @_;
+    my ($datastore) = ($out // '') =~ /^\s*\Q$DATASTORE_MARKER\E\s+(etcd|sqlite|none)\s*$/m;
+    die "detect_server_datastore printed no $DATASTORE_MARKER line; "
+      . "the Rexfile and OCP::Rex do not match\n"
+        unless defined $datastore;
+    return $datastore eq 'none' ? undef : $datastore;
+}
+
+sub convert_server_datastore {
+    my ($self, %opts) = @_;
+    my $distribution = $opts{distribution} || 'rke2';
+    die "Only a K3s server converts its datastore; $distribution always runs on embedded etcd\n"
+        unless $distribution eq 'k3s';
+    die "convert_server_datastore is for the first K3s server, not one joining $opts{server}\n"
+        if $opts{server};
+
+    # The token the server is sealed with, never a fresh one: the conversion
+    # restarts the server, and a new token in config.yaml would fail that
+    # restart (k150).
+    my $token = $opts{token} || $self->_existing_server_token($distribution)
+        or die "No cluster token on " . $self->host . " (neither config.yaml nor server/token "
+             . "holds one); a K3s server on SQLite would have one. Nothing was changed.\n";
+
+    $self->run_task('convert_k3s_datastore', $self->_server_task_params($token, %opts));
+    return 1;
+}
+
+=method server_datastore
+
+    my $datastore = $rex->server_datastore(distribution => 'k3s');
+    # 'etcd', 'sqlite' or undef
+
+Which datastore the server on C<host> runs on, read only (k490): runs the
+Rexfile's C<detect_server_datastore>, which asks
+L<Rex::Rancher::Server/server_datastore>. C<undef> when no server is set up
+there. RKE2 never answers C<sqlite>. C<distribution> is required. Dies when
+the task fails, or when its output carries no answer.
+
+=method datastore_from_output
+
+    my $datastore = OCP::Rex->datastore_from_output($result->{stdout});
+
+The answer in the output of a C<detect_server_datastore> run: C<etcd>,
+C<sqlite>, or C<undef> for no server. For a caller that runs the task itself,
+such as a drift prober (L<OCP::Role::Cmd/rex_prober>) that hands back
+C<run_task>'s result. Dies when the output has no C<OCP-DATASTORE> line
+(C<$OCP::Rex::DATASTORE_MARKER>).
+
+=method convert_server_datastore
+
+    $rex->convert_server_datastore(
+        distribution => 'k3s',
+        # every other option as install_server got it at the bootstrap
+    );
+
+Converts the first K3s server on C<host> from SQLite to embedded etcd: the
+Rexfile's C<convert_k3s_datastore>, which runs the server install with
+C<cluster_init =E<gt> 1> against the SQLite server, K3s' own conversion at
+the restart that follows (L<Rex::Rancher::Server/install_server>). It cannot
+be undone, and the API server is down while K3s restarts. No confirmation is
+asked here; that is the caller's. A server on embedded etcd already is left
+alone; a host with no K3s server set up fails the task.
+
+Takes the options of L</install_server> and hands the server task the same
+parameters (Cilium is not touched): the install writes C<config.yaml> whole,
+so every option the bootstrap passed -- C<tls_san>, C<node_name>, C<node_ip>
+and the rest -- has to be passed again, or C<config.yaml> loses it. The token
+is C<token> or the one the server is sealed with, never a fresh one; with
+neither it dies before anything runs. Dies for any C<distribution> but
+C<k3s> and with C<server>. Returns C<1>.
 
 =cut
 

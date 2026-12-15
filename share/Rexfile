@@ -596,8 +596,66 @@ task "install_k3s_agent", sub {
     say "K3s agent joined cluster";
 };
 
-# A control plane: the first server (cluster-init), or with `server` another
-# one joining its embedded etcd (k8, RKE2 only -- OCP::Node refuses a k3s one).
+# Which datastore the server on this host runs on (k490), read only, for
+# OCP::Drift's check of kubernetes.etcd: one "OCP-DATASTORE <etcd|sqlite|none>"
+# line, `none` for no server set up here. Rex::Rancher's server_datastore
+# answers (`test` over the exec channel); RKE2 never says sqlite. The marker is
+# the one OCP::Rex parses ($OCP::Rex::DATASTORE_MARKER) -- keep the two in step.
+desc "Report the datastore of the server on this host: etcd, sqlite or none (read-only)";
+task "detect_server_datastore", sub {
+    my $params = task_params(shift);
+    my $distribution = $params->{distribution}
+        or die "distribution required (rke2 or k3s)\n";
+    my $datastore = Rex::Rancher::Server::server_datastore(distribution => $distribution);
+    say "OCP-DATASTORE " . ($datastore // 'none');
+};
+
+# The first K3s server from SQLite to embedded etcd (k490): K3s' own
+# conversion, done by a restart with cluster-init -- install_server with
+# cluster_init => 1 against the SQLite server (rex-rancher k126), which warns
+# of it. There is no way back, and the server is down while it restarts.
+#
+# The one path that converts: the install tasks never do (see
+# _cluster_init_opt). The confirmation is the caller's (`ocp update`). It runs
+# the whole server install, because install_server writes config.yaml whole:
+# it takes the same parameters as install_k3s_server -- token, tls_san,
+# node_name and the rest, as the bootstrap passed them -- or config.yaml loses
+# what is left out.
+#
+# Refuses a joining server (`server`), and a host with no K3s server set up.
+# A server on etcd already is left alone, successfully: nothing to convert.
+desc "Convert the first K3s server from SQLite to embedded etcd (restart with cluster-init; cannot be undone)";
+task "convert_k3s_datastore", sub {
+    my $params = task_params(shift);
+    die "convert_k3s_datastore is for the first K3s server; a joining server (server: "
+      . "$params->{server}) takes the datastore of the cluster it joins\n"
+        if $params->{server};
+
+    my $datastore = Rex::Rancher::Server::server_datastore(distribution => 'k3s');
+    if (defined $datastore && $datastore eq 'etcd') {
+        say "[STEP] The K3s server here runs on embedded etcd already; nothing to convert";
+        return;
+    }
+    die "No K3s server is set up on this host (neither an etcd directory nor state.db "
+      . "under /var/lib/rancher/k3s/server/db); nothing to convert\n"
+        unless defined $datastore && $datastore eq 'sqlite';
+
+    say "[STEP] Converting the K3s server from SQLite to embedded etcd (restart with cluster-init)";
+    _install_server('k3s', { %$params, etcd => 1 }, convert => 1);
+
+    # Said only once the host shows it.
+    my $after = Rex::Rancher::Server::server_datastore(distribution => 'k3s') // 'none';
+    die "The K3s server restarted with cluster-init but runs on $after, not embedded etcd; "
+      . "see journalctl -u k3s on the host\n"
+        unless $after eq 'etcd';
+    say "[STEP] The K3s server runs on embedded etcd";
+};
+
+# A control plane: the first server, or with `server` another one joining its
+# embedded etcd (k8, RKE2 only -- OCP::Node refuses a k3s one). The first RKE2
+# server always starts an embedded etcd; the first K3s server does only with
+# kubernetes.etcd: true (cluster-init, k490) and runs on SQLite otherwise --
+# see _cluster_init_opt.
 #
 # What Rex::Rancher::Server::install_server guarantees, and OCP relies on:
 #   - the token goes into config.yaml only, never onto the installer line or
@@ -635,7 +693,7 @@ task "install_k3s_agent", sub {
 # pre-download was that the install script's silent `curl -s` looked like a
 # hung channel. K3s keeps the install script, as before.
 sub _install_server {
-    my ($distribution, $params) = @_;
+    my ($distribution, $params, %how) = @_;
 
     # First: a node_ip this Rex::Rancher cannot set dies before anything on
     # the host is read or changed (k254, see _node_ip_opt).
@@ -670,6 +728,8 @@ sub _install_server {
         _server_opts($distribution, $params, \@tls_sans),
         cluster_cidr => (defined $running_cidr && length $running_cidr) ? $running_cidr : $wanted_cidr,
         @node_ip,
+        # Before the checks: preflight_server asks the datastore with it too.
+        _cluster_init_opt($distribution, $params, $how{convert}),
     );
 
     # Cilium datapath state from a previous cluster on a host without
@@ -711,6 +771,40 @@ sub _install_server {
     _remove_legacy_cluster_cidr_dropin($distribution, $opts{cluster_cidr});
 
     _wait_for_api($distribution);
+}
+
+# cluster-init for the first K3s server (k490): with `etcd` true
+# (kubernetes.etcd, OCP::Config->etcd) it runs on embedded etcd instead of
+# SQLite. OCP::Config->etcd is 1 under rke2 always, so `etcd` arrives true
+# there too: RKE2 runs on etcd whatever is passed, has no such key, and
+# Rex::Rancher dies on a true cluster_init for it. A joining server (`server`)
+# takes the datastore of the cluster it joins and dies on one as well.
+#
+# Passed only where it changes no datastore (Rex::Rancher's server_datastore,
+# read-only):
+#   - no server set up here yet: a fresh first server, on etcd from the start;
+#   - a server on etcd already: the value its config.yaml holds anyway;
+#   - a server on SQLite: NOT passed. install_server would convert it -- K3s
+#     moves its data to etcd at the restart with cluster-init, and there is
+#     no way back -- and an install never converts silently. The run says so
+#     and the server stays on SQLite; OCP::Drift reports the gap, and only
+#     convert_k3s_datastore (`ocp update`, after confirmation) converts, by
+#     handing $convert.
+# `etcd` false or absent passes nothing: a server on etcd keeps the
+# cluster-init its config.yaml holds (install_server keeps it), since K3s
+# cannot go back to SQLite.
+sub _cluster_init_opt {
+    my ($distribution, $params, $convert) = @_;
+    return () unless $distribution eq 'k3s' && $params->{etcd} && !$params->{server};
+
+    my $datastore = Rex::Rancher::Server::server_datastore(distribution => $distribution);
+    return (cluster_init => 1)
+        if !defined $datastore || $datastore eq 'etcd' || $convert;
+
+    say "[WARN] kubernetes.etcd is true, but the K3s server here runs on $datastore; "
+      . "not converted (the conversion restarts the server and cannot be undone; "
+      . "ocp update does it after confirmation)";
+    return ();
 }
 
 # The install_server options for OCP's task parameters. Empty values become

@@ -54,6 +54,14 @@ our $SERVER = '203.0.113.7';
 # Distribution::established_cluster_cidr); undef = no server set up here yet.
 our $ESTABLISHED_CIDR;
 
+# What Rex::Rancher::Server::server_datastore answers for the host (k490):
+# 'etcd', 'sqlite', or undef for no server set up here. A code ref is called
+# with the options instead, for an answer that changes between two reads.
+# Every ask lands in @DATASTORE_ASKED (its options, as a hashref), not in
+# @CALLS, like the cluster-cidr read above.
+our $DATASTORE;
+our @DATASTORE_ASKED;
+
 # Tasks do_task -- or a call of the task as a function -- runs for real
 # instead of only recording (by name).
 our %FOLLOW;
@@ -137,12 +145,17 @@ sub load {
     };
   }
 
-  # Not recorded (it is a read): answered from $ESTABLISHED_CIDR, so the real
-  # library does not reach for a host through the stubbed run().
+  # Not recorded (they are reads): answered from $ESTABLISHED_CIDR and
+  # $DATASTORE, so the real library does not reach for a host through the
+  # stubbed run().
   {
     no strict 'refs';
     no warnings 'redefine';
     *Rex::Rancher::Distribution::established_cluster_cidr = sub { $ESTABLISHED_CIDR };
+    *Rex::Rancher::Server::server_datastore = sub {
+      push @DATASTORE_ASKED, { @_ };
+      return ref $DATASTORE eq 'CODE' ? $DATASTORE->(@_) : $DATASTORE;
+    };
   }
 
   # Raw bytes, as rex reads it: the Rexfile has no `use utf8`.
@@ -222,6 +235,7 @@ sub reset {
   %CAT = ();
   %CAN_RUN = ();
   %FOLLOW = ();
+  @DATASTORE_ASKED = ();
   return;
 }
 

@@ -66,6 +66,9 @@ subtest 'the Rexfile declares the tasks OCP runs, and no others' => sub {
         # OCP::Drift's read-only probe and its remedy
         detect_legacy_containerd_template  => 1,
         cleanup_legacy_containerd_template => 1,
+        # OCP::Rex::server_datastore (kubernetes.etcd drift) and
+        # OCP::Rex::convert_server_datastore (`ocp update`'s conversion, k490)
+        detect_server_datastore => 1, convert_k3s_datastore => 1,
         # inside the install tasks: do_task (prepare_node, install_nvidia), or
         # called as a function where the value has to come back (detect_gpu,
         # install_amd: the GPU node labels, k249)
