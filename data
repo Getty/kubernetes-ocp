@@ -1,0 +1,28 @@
+---
+class: standard
+completed: 2026-12-15T05:16:28Z
+created: 2026-12-10T10:57:34Z
+id: 505
+priority: low
+started: 2026-12-15T02:22:09Z
+status: done
+tags:
+- registry
+- drift
+title: 'registry.local DNS: two leftovers from k439 (override-only import; writer
+  error hint)'
+updated: 2026-12-15T05:16:28Z
+---
+
+Found by the k439 worker (2026-12-10).
+1. OCP::Corefile corefile_imports_custom / import_patterns look only at top-level imports. A Corefile that imports *.override from /etc/coredns/custom inside a block, but has no top-level *.server import, never reads coredns-custom, so a hosts plugin in such an override is still missed. The stock k3s Corefile has both imports, so stock clusters are covered.
+2. The writer refusal (_hosts_twice_error in lib/OCP/Cmd/Apply/Network.pm) does not point at ConfigMap kube-system/coredns-custom the way the probe manual step does since k439.
+Done: both covered with t/ (extend t/338 for 1, the Network writer test for 2).
+
+2026-12-15 02:58 Worker (ocp-infra-worker), both items done, tree commit-ready, not committed.
+1) OCP::Corefile gains block_import_patterns (imports inside a server block of the text, depth 1). OCP::Drift::corefile_imports_custom now asks import_patterns AND block_import_patterns, so a Corefile whose only /etc/coredns/custom import is `import .../*.override` inside a block reads coredns-custom on both sides (writer configure_registry_dns, probe registry_dns_drift). import_patterns is unchanged (top level only; its t/338 claim stands). What is read stays as k439 decided: without a top-level import no *.server snippet is expanded or answers; the overrides only count hosts plugins. Stock k3s (both imports) and RKE2 (none) unchanged.
+2) Network.pm _hosts_twice_error takes the parsed Corefile; when imported_hosts_count of the doubled block is > 0 the refusal adds "(counting the snippets it imports from ConfigMap kube-system/coredns-custom)", matching the probe manual_step wording. Still a die; callers print it as [WARN] on STDERR.
+Tests: t/338 extended (block_import_patterns; k439 subtest asserts the writer names coredns-custom; new subtests: override-only import reads coredns-custom on both sides, refuses/reports, a *.server snippet still answers nothing; writer names coredns-custom only when a snippet holds a hosts plugin). make test (Docker) on t/338, t/393, t/440, t/39: Files=4, Tests=122, Result: PASS. Mutants (Rex loaded first, %INC at the mutant lib): depth==0 in block_import_patterns KILLED; corefile_imports_custom without block_import_patterns KILLED; writer snippet hint never added KILLED; hint always added KILLED.
+Also: skill ocp-registry bullet updated. ADR 0022 k439 amendment still says the gap "stays open" and that corefile_imports_custom looks only at top-level imports; it needs a short follow-up line (ocp-adr-auditor), no decision moved.
+
+2026-12-15 05:16 Committed as fc5ff73c (code) and 62a4647c (docs/ADR)
