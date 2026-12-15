@@ -1,0 +1,20 @@
+---
+class: standard
+completed: 2026-12-15T05:15:55Z
+created: 2026-12-10T06:58:03Z
+id: 502
+priority: low
+started: 2026-12-15T02:24:57Z
+status: done
+tags:
+- state
+- cleanup
+title: 'Node/Add.pm: use OCP::Node''s lease-time parse instead of its own copy'
+updated: 2026-12-15T05:15:55Z
+---
+
+Found in k482 wave C. lib/OCP/Cmd/Node/Add.pm judges the liveness Lease ocp-system/robocop-external with its own copy of the renewTime + leaseDurationSeconds parse that OCP::Node keeps private. Two copies can drift apart, and then node add and the lease takeover disagree on whether an external robocop is alive. Done: OCP::Node exposes one helper (state lane), Node/Add.pm calls it, and t/482-lease-holder-external.t and t/482-node-robocop-modes.t stay green.
+
+2026-12-15 02:55 ocp-state-worker: done, commit-ready, card not moved. OCP::Node gains the public class method liveness_lease_fresh($spec) (with POD): 1 while renewTime (acquireTime when there is none) + leaseDurationSeconds has not passed, 0 once it has, undef when the times cannot be read. OCP::Node::_external_robocop_gone returns 'read and not fresh'. Node/Add.pm _external_robocop_fresh calls the helper; its own _lease_epoch copy and the 'use Time::Piece' that only that copy needed are removed. No other Add.pm change. New t/502-liveness-lease-fresh.t, with the clock fixed: the helper on 15 lease shapes, including the last second, which counts as fresh; node add and the lease takeover agree on every shape; Add.pm keeps no parse of its own. make test (Docker) on t/00-load t/16-node t/18b-node-add t/482-lease-holder-external t/482-node-robocop-modes t/482-robocop-bundle-start t/502: Files=7, Tests=187, Result: PASS. Mutants, each in a fresh copy with Rex loaded first and %INC asserted, after an unmutated control copy passed: '>=' to '>' was killed by t/502 only (the boundary); acquireTime fallback dropped was killed by t/502 and t/482-lease-holder-external; unreadable treated as gone was killed by t/502 and t/482-lease-holder-external; node add treating stale as fresh was killed by t/502 and t/482-node-robocop-modes. All 4 killed. Pre-existing, not from this change: t/482-node-robocop-modes.t warns 4x 'uninitialized $a{name}' at its line 46; the same happens at HEAD.
+
+2026-12-15 05:15 Committed as c639a117
