@@ -10,8 +10,8 @@
 #
 #   * what the machine lookup reads -- control_planes and workers in their
 #     shapes, each control plane's host, a pool's nodes and an ssh pool's
-#     host as the pool reads them, the first control plane's address and,
-#     under address: private, its private_ip (k493) -- is refused with validate()'s own line
+#     host as the pool reads them, each control plane's address and,
+#     under address: private, its private_ip (k493, k510) -- is refused with validate()'s own line
 #     for it, every line at once in validate()'s order, before PIN1: no
 #     prompt, no SSH, no cluster call, no file written, nothing on STDOUT;
 #     from bin/ocp on STDERR, exit 1
@@ -234,6 +234,14 @@ my @SHAPES = (
       qr/\Acontrol_planes\[1\]: address must be public or private/ ],
     [ 'address: privat'  => { control_planes => { %HZ_CP, address => 'privat' } },
       qr/\Acontrol_planes\[1\]: address must be public or private/ ],
+    # k510: the walk reaches every control plane on address: private at its
+    # private_ip, not only the first: a second one's is read, and its address.
+    [ 'a second control plane on address: private, private_ip: a list' => {
+          control_planes => [ {%HZ_CP}, { %HZ_CP, address => 'private', private_ip => [ '10.0.0.3' ] } ] },
+      qr/\Acontrol_planes\[2\]\.private_ip: must be a string/ ],
+    [ 'a second control plane, address: privat' => {
+          control_planes => [ {%HZ_CP}, { %HZ_CP, address => 'privat' } ] },
+      qr/\Acontrol_planes\[2\]: address must be public or private/ ],
 );
 
 for my $case (@SHAPES) {

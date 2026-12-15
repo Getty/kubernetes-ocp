@@ -37,11 +37,12 @@ has k8s => (is => 'rw');
 # Only what is read, as ocp destroy has it (k323, k326, k335): the shape of
 # control_planes and of each entry; each entry's host, public_ip and name,
 # whatever the provider -- its address is its host, else its public_ip, and
-# cluster_status reads the first one's public_ip before its host -- its
-# private_ip instead under address: private (k453), so the first one's address
-# and, under private, its private_ip; nobody else's, and no private_ip under
-# public (k493: a list there died in cluster_status after PIN1, and an address
-# that is no choice was taken for public without a word); the name
+# cluster_status reads the first one's public_ip before its host; each
+# entry's address, and under address: private (k453) its private_ip, which
+# takes public_ip's part there, for the walk as for cluster_status (k510); no
+# private_ip under public (k493: a list there died in cluster_status after
+# PIN1, and an address that is no choice was taken for public without a
+# word); the name
 # is the machine's (k306: a list in either became the machine ARRAY(0x...),
 # or died in cluster_status after PIN1); the shape of workers and of each
 # pool, and in a pool whose provider OCP knows the nodes as worker_ocpnodes
@@ -66,22 +67,27 @@ sub machines_spec_paths {
                  && ref $w->{nodes} ne 'ARRAY' } 1 .. @$workers
         : ();
 
-    # The first control plane's private_ip, where cluster_status reads it.
-    my @private = OCP::Config->uses_private_address($config->control_planes->[0])
-        ? ('control_planes[1].private_ip') : ();
+    # The private_ip of each control plane on address: private, where the
+    # walk and cluster_status read it (k493, k510).
+    my $cps = $config->control_planes;
+    my @private = map  { "control_planes[$_].private_ip" }
+                  grep { $config->uses_private_address($cps->[$_ - 1]) } 1 .. @$cps;
 
     return (
-        'control_planes', 'control_planes[*]', map({ "control_planes[*].$_" } qw( host public_ip name )),
-        'control_planes[1].address', @private,
+        'control_planes', 'control_planes[*]', map({ "control_planes[*].$_" } qw( host public_ip name address )),
+        @private,
         'workers', 'workers[*]', map({ "workers[*].$_" } qw( nodes labels taints )), @ssh_hosts,
     );
 }
 
 # Every machine of this cluster that exists, as { name, address, role }: the
 # OCPNodes when the cluster can be asked (every role -- status.publicIP, else
-# spec.host, the address OCP installed them over; the control planes' too),
-# the control planes of ocp.yaml with a known address, and the first one at
-# the address cluster_status finds for it. The OCPNodes go first, so their
+# spec.host, the address OCP installed them over; the control planes' too;
+# under address: private that is the node's address in its Hetzner network,
+# which OCP::Node resolves from spec.address), the control planes of ocp.yaml
+# with a known address -- under address: private their private_ip (k510), as
+# cluster_status reads it --, and the first one at the address cluster_status
+# finds for it. The OCPNodes go first, so their
 # addresses win. Nothing is read of .ocp/status.yaml: its nodes: list had no
 # control-plane writer since February 2026 (k480).
 #
@@ -119,7 +125,12 @@ sub _machines {
             // ( $provider eq 'ssh' && $cp->{host}
                  ? (OCP::Cmd::Apply::Bootstrap::host_name_parts($cp->{host}))[0]
                  : $provider eq 'hetzner' ? 'police'.++$hetzner : undef );
-        $add->($name, $cp->{host} // $cp->{public_ip}, 'control-plane');
+        # Under address: private (k453) its public address is closed to OCP:
+        # it is reached at its private_ip, as cluster_status reaches it (k510).
+        my $address = $config->uses_private_address($cp)
+            ? $cp->{private_ip} // $cp->{host}
+            : $cp->{host} // $cp->{public_ip};
+        $add->($name, $address, 'control-plane');
     }
     # The first control plane where ocp.yaml names no address for it (a
     # Hetzner one without a pinned public_ip, no OCPNode to say it): the host
@@ -359,8 +370,8 @@ share.
 
 C<machines_spec_paths> returns the key paths of F<ocp.yaml> C<_machines>
 reads: C<control_planes> and C<workers>, each entry and pool,
-each control plane's host, C<public_ip> and C<name>, the first one's
-C<address> and, under C<address: private>, its C<private_ip>, a pool's
+each control plane's host, C<public_ip>, C<name> and C<address> and, under
+C<address: private>, its C<private_ip>, a pool's
 C<nodes>, C<labels> and C<taints>, and an ssh pool's host where no C<nodes>
 list stands beside it. A consumer returns them from its
 L<OCP::Role::Cmd/spec_paths>, and L<OCP::Role::Cmd/refuse_spec_errors>
@@ -370,7 +381,9 @@ before the age key, a PIN or the cluster.
 C<_machines> lists every machine of the cluster as C<< { name, address, role } >>:
 each OCPNode in C<ocp-system> when the cluster can be asked (at
 C<status.publicIP>, else C<spec.host>), plus the control planes of
-F<ocp.yaml>, the first one at the address L<OCP::Config/cluster_status>
+F<ocp.yaml> (at their host, else C<public_ip>; under C<address: private> at
+their C<private_ip>, else host, as L<OCP::Config/cluster_status> reaches
+them), the first one at the address L<OCP::Config/cluster_status>
 finds for it (with the API handle, so a Hetzner control plane without a
 pinned C<public_ip> is found at the kubeconfig's API server), deduplicated by
 name or address. F<.ocp/status.yaml> is not read. Its second

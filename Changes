@@ -1,6 +1,11 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp keys secure --drop-bootstrap` and `ocp keys operator add|rm` now
+      reach a control plane with `address: private` at its `private_ip`, as
+      `ocp apply` does, instead of its public address, which is closed to
+      OCP. They also check every control plane's address, and its
+      `private_ip` under `address: private`, before PIN1.
     - `ocp status` lists every Hetzner node whose server no longer exists at
       the provider, the first control plane included, with `ocp node rm` as
       the way out. A lookup that fails is a WARNING on STDERR, never a
