@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-15T08:26:06Z
+id: 513
+priority: low
+status: backlog
+tags:
+- build
+- release
+title: Drop the vendored IO::K8s and Kubernetes::REST once 1.114/1.115 are on CPAN
+updated: 2026-12-15T08:26:06Z
+---
+
+Since 02b95db8 (k490) the image vendors IO::K8s 1.114 and Kubernetes::REST 1.115 from sibling checkouts (Makefile VENDOR), because Rex::Rancher 0.005 requires them and CPAN has 1.113/1.114. Once both are on CPAN (check fastapi.metacpan.org/v1/download_url/<Module>): make snapshot so cpanfile.snapshot carries them, drop io-k8s-p5 and kubernetes-rest from VENDOR, keep the cpanfile pins; t/222-vendor.t then holds VENDOR to the remaining siblings. Done: image builds without vendoring them, make test green. Requested by the maintainer via the hub, 2026-12-15.
