@@ -54,12 +54,40 @@ subtest 'control plane on a name: hostname set as before' => sub {
     ok identity('cortex')->{set_hostname}, 'a short name too';
 };
 
+# Since k490 the bootstrap's install_server options come from one builder,
+# server_install_opts; that the bootstrap hands install_server what it built is
+# t/182-pod-cidr.t's (source) and t/490-etcd-bootstrap-update.t's (driven).
+sub install_opts {
+    my ($host) = @_;
+    my $dir = path(tempdir(CLEANUP => 1));
+    $dir->child('.ocp')->mkpath;
+    $dir->child('ocp.yaml')->spew(YAML::XS::Dump({ name => 'lab',
+        control_planes => { provider => 'ssh', host => $host } }));
+    return { OCP::Cmd::Apply::Bootstrap::server_install_opts(
+        OCP::Config->new(file => $dir->child('ocp.yaml')->stringify), advertised => $host) };
+}
+
 subtest 'the bootstrap gates hostname and domain on set_hostname' => sub {
-    my $boot = path('lib/OCP/Cmd/Apply/Bootstrap.pm')->slurp_utf8;
-    my ($call) = $boot =~ /(\$rex->install_server\(.*?\);)/s;
-    like $call, qr/node_name\s*=>\s*\$cp_name\b/, 'node_name is the CP name, unconditionally';
-    like $call, qr/hostname\s*=>\s*\$cp_id->\{set_hostname\}\s*\?/, 'hostname only with set_hostname';
-    like $call, qr/domain\s*=>\s*\$cp_id->\{set_hostname\}\s*\?/,   'domain likewise';
+    my $ip = install_opts('10.230.30.212');
+    is $ip->{node_name}, '10-230-30-212', 'on an IP: node_name is the CP name';
+    is $ip->{hostname}, '', 'hostname not set';
+    is $ip->{domain},   '', 'domain likewise';
+
+    my $fqdn = install_opts('cp1.lab.example');
+    is $fqdn->{node_name}, identity('cp1.lab.example')->{name}, 'on a name: node_name is the CP name too';
+    is $fqdn->{hostname}, 'cp1',         'hostname set';
+    is $fqdn->{domain},   'lab.example', 'domain likewise';
+
+    # The gate itself: an IP host has no domain to drop, so the builder is
+    # handed an identity that names both and says not to set them.
+    my $real = \&OCP::Cmd::Apply::Bootstrap::cp_identity;
+    no warnings 'redefine';
+    local *OCP::Cmd::Apply::Bootstrap::cp_identity = sub {
+        +{ %{ $real->(@_) }, hostname => 'agent-lab-2', domain => 'ai.example', set_hostname => 0 };
+    };
+    my $gated = install_opts('cp1.lab.example');
+    is $gated->{hostname}, '', 'set_hostname 0: no hostname, whatever the identity names';
+    is $gated->{domain},   '', 'set_hostname 0: no domain either';
 };
 
 #

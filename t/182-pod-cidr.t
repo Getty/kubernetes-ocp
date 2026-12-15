@@ -346,10 +346,20 @@ subtest 'OCP::Rex::install_server passes pod_cidr to the server and to Cilium' =
     }
 };
 
+# Since k490 the bootstrap builds install_server's options in one place,
+# server_install_opts (ocp update's K3s datastore conversion takes them from
+# there too): the configured CIDR is in what it builds, and the bootstrap's
+# install_server call is handed what it built.
 subtest 'the bootstrap hands install_server the configured pod CIDR' => sub {
+    require OCP::Cmd::Apply::Bootstrap;
+    my $config = config_for({ %$local, network => { pod_cidr => '172.20.0.0/16' } });
+    my %install = OCP::Cmd::Apply::Bootstrap::server_install_opts($config, advertised => '203.0.113.7');
+    is $install{pod_cidr}, '172.20.0.0/16', 'server_install_opts: pod_cidr is network.pod_cidr';
+
     my $boot = $root->child('lib/OCP/Cmd/Apply/Bootstrap.pm')->slurp_utf8;
-    my ($call) = $boot =~ /(\$rex->install_server\(.*?\);)/s;
-    like $call, qr/pod_cidr\s*=>\s*\$config->pod_cidr/, 'pod_cidr => $config->pod_cidr';
+    like $boot, qr/my\s+%install\s*=\s*server_install_opts\(\$config\b/,
+        'the bootstrap builds its options with server_install_opts';
+    like $boot, qr/\$rex->install_server\(\s*%install\s*\)/, 'and hands install_server those';
 };
 
 # --- 5. drift -----------------------------------------------------------------

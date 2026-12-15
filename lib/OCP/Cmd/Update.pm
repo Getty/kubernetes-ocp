@@ -6,6 +6,7 @@ use MooX::Cmd;
 use MooX::Options;
 use OCP::Choices;
 use OCP::ClusterObject ();
+use OCP::Cmd::Apply::Bootstrap ();
 use OCP::Cmd::Apply::K8s ();
 use OCP::Config;
 use OCP::Drift;
@@ -39,6 +40,14 @@ option force => (
     doc     => 'Force update even if versions match',
 );
 
+# The conversion of a K3s server from SQLite to embedded etcd (k490) is asked
+# at a terminal; --yes answers that question from a script. It answers no
+# other: manual steps still need a person at a terminal (k303).
+option yes => (
+    is  => 'ro',
+    doc => 'Convert a K3s server from SQLite to embedded etcd without asking',
+);
+
 # What update reads of ocp.yaml, declared as its spec_paths: OCP::Role::Cmd
 # refuses their lines, validate()'s own, before the plan is printed and
 # before any component runs (k400). Each accessor refused on its own when it
@@ -53,13 +62,33 @@ option force => (
 # first_control_plane_spec_paths, k401) and hand Cilium its values (cilium:)
 # and the pod network (network.pod_cidr). Not network.lb_pool or network.l2,
 # which update does not read.
+#
+# On a K3s cluster, without --component, update reads the datastore and may
+# convert it (k490): the conversion runs the server install again with the
+# bootstrap's options (OCP::Cmd::Apply::Bootstrap::server_install_opts), which
+# read every control plane (the tls-san), registry:, system: and api_endpoint
+# besides.
 sub spec_paths {
-    my ($self) = @_;
+    my ($self, $config) = @_;
     return (
         'name', 'kubernetes', 'nocert', 'gpu',
         $self->first_control_plane_spec_paths,
         'cilium', 'network', 'network.pod_cidr',
+        ($self->_reads_datastore($config)
+            ? ('control_planes[*]', 'registry', 'system', 'api_endpoint') : ()),
     );
+}
+
+# Whether this run reads the datastore of the first server (k490): a K3s
+# cluster, as the raw ocp.yaml says -- spec_paths runs before validate()'s
+# lines are refused, and never dies on a shape --, and no --component, which
+# limits the run to that one component.
+sub _reads_datastore {
+    my ($self, $config) = @_;
+    return 0 if ref $self && $self->component;
+    my $k8s  = $config ? $config->spec->{kubernetes} : undef;
+    my $dist = ref $k8s eq 'HASH' ? $k8s->{dist} : undef;
+    return defined $dist && !ref $dist && $dist eq 'k3s' ? 1 : 0;
 }
 
 sub execute {
@@ -96,7 +125,14 @@ sub execute {
     print "Current OCP Version: $current_version\n";
     print "Target OCP Version:  $target_version\n\n";
 
-    if ($relation eq 'same' && !$self->force) {
+    # The K3s datastore (k490), read on the first server before the plan: on
+    # SQLite with kubernetes.etcd: true it is a conversion this run plans; on
+    # embedded etcd with kubernetes.etcd: false the run is refused here.
+    my $convert = $self->_datastore_conversion($config);
+
+    # Components move only between releases, or with --force.
+    my $components = !($relation eq 'same' && !$self->force);
+    unless ($components || $convert) {
         print "✓ Already up to date.\n";
         return 0;
     }
@@ -134,7 +170,7 @@ sub execute {
     die OCP::Choices::unknown('component', $selected, [ sort keys %$target_comps ])
         if $selected && !exists $target_comps->{$selected};
 
-    for my $comp (sort keys %$target_comps) {
+    for my $comp ($components ? sort keys %$target_comps : ()) {
         # Skip if specific component requested and this isn't it
         next if $selected && $comp ne $selected;
 
@@ -151,8 +187,8 @@ sub execute {
     }
 
     unless (@updates) {
-        print "✓ All components up to date.\n";
-        return 0;
+        print $components ? "✓ All components up to date.\n" : "✓ Components already up to date.\n";
+        return 0 unless $convert;
     }
 
     # Decide every component's outcome before anything runs (k165), so the
@@ -161,21 +197,32 @@ sub execute {
     $_->{plan} = $self->_plan_component($config, $_, \%planned) for @updates;
 
     # Show update plan
-    print "Updates planned:\n";
-    for my $update (@updates) {
-        printf("  %-20s %s -> %s  (%s)\n",
-            $update->{component},
-            $update->{from},
-            $self->_paint(\*STDOUT, $update->{to}, 'green'),
-            $self->_plan_label($update->{plan}),
-        );
+    if (@updates) {
+        print "Updates planned:\n";
+        for my $update (@updates) {
+            printf("  %-20s %s -> %s  (%s)\n",
+                $update->{component},
+                $update->{from},
+                $self->_paint(\*STDOUT, $update->{to}, 'green'),
+                $self->_plan_label($update->{plan}),
+            );
+        }
+        print "\n";
     }
-    print "\n";
+
+    # The conversion, with what it costs (k490).
+    if ($convert) {
+        print "Datastore conversion planned (kubernetes.etcd: true):\n";
+        printf("  %-20s SQLite -> %s\n", $convert->{name},
+            $self->_paint(\*STDOUT, 'embedded etcd', 'green'));
+        print $self->_paint(\*STDOUT, '  '.$self->_datastore_outage."\n", 'yellow'), "\n";
+    }
 
     # The breaking changes of every release between the cluster's and this
     # one, oldest first, each with its manual steps (k487). Only for a
-    # cluster behind this release: there is nothing between otherwise.
-    my @between = $relation eq 'older'
+    # cluster behind this release, and only when its components move: there
+    # is nothing between otherwise.
+    my @between = $relation eq 'older' && @updates
         ? OCP::Versions->breaks_between($current_version, $target_version)
         : ();
     # Grouped per release, each break's manual steps under it.
@@ -229,6 +276,23 @@ sub execute {
         }
     }
 
+    # The conversion cannot be undone and takes the API down while K3s
+    # restarts (k490): a yes at a terminal, or --yes. Without either nothing
+    # is read from STDIN and nothing changes.
+    if ($convert) {
+        unless ($self->yes || $self->confirmed(
+            question => 'The K3s server '.$convert->{name}.' runs on SQLite; kubernetes.etcd: true'
+                      . " converts it to embedded etcd.\n"
+                      . $self->_datastore_outage."\n"
+                      . 'Convert it now?',
+            action   => 'converting the K3s server '.$convert->{name}.' to embedded etcd',
+            switch   => '--yes',
+        )) {
+            print STDERR "Aborted; nothing was changed.\n";
+            return 1;
+        }
+    }
+
     # The cluster lock (k481) before the first write, held until execute
     # ends. After the dry run, which changes nothing, and after the question:
     # a person reading the manual steps keeps nobody else waiting. A run that
@@ -246,6 +310,26 @@ sub execute {
 
     # Perform updates
     print "\nStarting updates...\n\n";
+
+    # The conversion first: the component updates after it find the API up
+    # again (the conversion waits for it), and a failed one stops the run
+    # before any component moved.
+    if ($convert) {
+        print 'Converting the K3s server '.$convert->{name}." to embedded etcd...\n";
+        unless (eval { $self->_convert_datastore($config); 1 }) {
+            print STDERR $self->_paint(\*STDERR, '✗ ', 'red')
+                . 'Failed to convert the K3s server '.$convert->{name}.' to embedded etcd: '
+                . OCP::ErrorLine::cause_line($@)."\n"
+                . (@updates ? "No component was updated.\n" : '');
+            return 1;
+        }
+        print $self->_paint(\*STDOUT, '✓ The K3s server '.$convert->{name}." runs on embedded etcd.\n", 'green');
+        unless (@updates) {
+            print "\n";
+            print $self->_paint(\*STDOUT, "✓ All updates completed successfully.\n", 'green bold');
+            return 0;
+        }
+    }
 
     for my $update (@updates) {
         eval {
@@ -495,24 +579,92 @@ sub _recorded_release {
 sub _update_via_rex {
     my ($self, $config, $component, $version, $task) = @_;
 
-    # The API handle the stamp read built: a Hetzner control plane with no
-    # public_ip in ocp.yaml is found at the kubeconfig's API server address
-    # (k480).
-    my $cp_status = $config->cluster_status(api => $self->_k8s_api($config));
-    my $host = $cp_status->{public_ip} or die "No control plane IP found\n";
+    # Same params the drift remedy passes for this task (k163): before, only
+    # the version travelled, so cert-manager on k3s ran RKE2's kubectl.
+    $self->_first_server_rex($config)->run_task($task,
+        %{ OCP::Drift->remedy_params($config, $component, $version) },
+    );
+}
 
-    # --verbose shows the task's log, as it does for `ocp apply`: a task that
-    # succeeded writes none otherwise (k226).
-    my $rex = OCP::Rex->new(
-        host     => $host,
+# The address of the first control plane, where the Rex tasks run. The API
+# handle the stamp read built: a Hetzner control plane with no public_ip in
+# ocp.yaml is found at the kubeconfig's API server address (k480).
+sub _first_server_host {
+    my ($self, $config) = @_;
+    my $cp_status = $config->cluster_status(api => $self->_k8s_api($config));
+    return $cp_status->{public_ip} || die "No control plane IP found\n";
+}
+
+# OCP::Rex on the first control plane, with the key it trusts. --verbose shows
+# the task's log, as it does for `ocp apply`: a task that succeeded writes none
+# otherwise (k226).
+sub _first_server_rex {
+    my ($self, $config) = @_;
+    return OCP::Rex->new(
+        host     => $self->_first_server_host($config),
         key_file => $self->cluster_ssh_key($config, reason => 'ocp update')->path,
         verbose  => eval { $self->ocp->verbose } || 0,
     );
+}
 
-    # Same params the drift remedy passes for this task (k163): before, only
-    # the version travelled, so cert-manager on k3s ran RKE2's kubectl.
-    $rex->run_task($task,
-        %{ OCP::Drift->remedy_params($config, $component, $version) },
+#### The K3s datastore (k490)
+
+# What the conversion costs, in the plan and in the question.
+sub _datastore_outage {
+    return 'The K3s server restarts with cluster-init: the API is down briefly while it does,'
+         . ' and the conversion cannot be undone.';
+}
+
+# Which datastore the first K3s server runs on: 'etcd', 'sqlite', or undef for
+# none set up there (OCP::Rex server_datastore, read only). The override point
+# for tests.
+sub _first_server_datastore {
+    my ($self, $config) = @_;
+    return $self->_first_server_rex($config)->server_datastore(distribution => 'k3s');
+}
+
+# What the run does about the datastore of the first K3s server, decided before
+# the plan: a conversion, as { name => NODE }, when it runs on SQLite and
+# kubernetes.etcd is true; nothing when the two agree, on RKE2 (always etcd)
+# and with --component. kubernetes.etcd false against a server on embedded etcd
+# dies: K3s has no way back to SQLite, so the line it can only mean is the
+# wrong one.
+sub _datastore_conversion {
+    my ($self, $config) = @_;
+    return unless $self->_reads_datastore($config);
+
+    my $name = $config->control_plane_node_name(0);
+    my $datastore;
+    eval { $datastore = $self->_first_server_datastore($config); 1 } or do {
+        die "Could not read which datastore the K3s server $name runs on: "
+          . OCP::ErrorLine::cause_line($@)."\n"
+          . "Nothing was changed.\n";
+    };
+    return unless defined $datastore;
+
+    die "kubernetes.etcd is false, but the K3s server $name runs on embedded etcd, and a cluster"
+      . " cannot go back to SQLite: set kubernetes.etcd: true in ocp.yaml. Nothing was changed.\n"
+        if $datastore eq 'etcd' && !$config->etcd;
+
+    return unless $datastore eq 'sqlite' && $config->etcd;
+    return { name => $name };
+}
+
+# The conversion itself (OCP::Rex convert_server_datastore), with the options
+# the bootstrap installed the server with (server_install_opts): config.yaml
+# is written whole. The first control plane's address is both where Rex
+# connects and what it is advertised at, as cluster_status gives it. No
+# routes: they are the machine's network configuration, not config.yaml, and
+# a server install handed none leaves them as they are.
+sub _convert_datastore {
+    my ($self, $config) = @_;
+    my $rex  = $self->_first_server_rex($config);
+    my $host = $rex->host;
+    return $rex->convert_server_datastore(
+        OCP::Cmd::Apply::Bootstrap::server_install_opts($config,
+            advertised => $host,
+            cp_ip      => $host,
+        ),
     );
 }
 
@@ -533,6 +685,9 @@ __END__
 
     # Force update even if versions match
     ocp update --force
+
+    # Convert a K3s cluster to embedded etcd (kubernetes.etcd: true) from a script
+    ocp update --yes
 
 =head1 DESCRIPTION
 
@@ -587,6 +742,37 @@ STDIN) it reads nothing, says on STDERR that a person at a terminal is
 needed, changes nothing and exits 1.  A piped C<y> is not a
 confirmation, and there is no switch that confirms from a script.
 
+=head1 K3S DATASTORE
+
+A K3s cluster runs on SQLite unless F<ocp.yaml> sets C<kubernetes.etcd: true>
+(L<OCP::Config/etcd>); RKE2 always runs on embedded etcd.  On a K3s cluster,
+and without C<--component>, C<ocp update> reads which datastore the first
+server runs on (L<OCP::Rex/server_datastore>), before the plan and also for a
+C<--dry-run>:
+
+=over 4
+
+=item * SQLite, and C<kubernetes.etcd: true>: the plan lists the conversion
+to embedded etcd, and the run converts the server
+(L<OCP::Rex/convert_server_datastore>) before any component, under the
+cluster lock, also when the components are up to date.  The K3s server
+restarts with C<cluster-init>: the API is down briefly, and the conversion
+cannot be undone.  It is asked on a terminal, after the manual steps if
+there are any; C<--yes> answers it from a script.  Without a terminal and
+without C<--yes> it reads nothing from STDIN, says on STDERR that C<--yes>
+or a person at a terminal is needed, changes nothing and exits 1.  The
+server is installed again with the options C<ocp apply> installed it with
+(L<OCP::Cmd::Apply::Bootstrap/server_install_opts>), its static routes left
+as they are.  A failed conversion stops the run before any component.
+
+=item * embedded etcd, and C<kubernetes.etcd> false or not set: refused in
+one line on STDERR, nothing changed, exit 1.  A cluster cannot go back to
+SQLite; set C<kubernetes.etcd: true>.
+
+=item * anything else, or no server set up: nothing to do.
+
+=back
+
 =head1 SSH ACCESS
 
 Updates run over SSH on the control plane, so C<ocp update> needs the key
@@ -594,8 +780,10 @@ that machine trusts (see L<OCP::ClusterKey>).
 
 In a secure-mode project that is the PIN2-protected admin key, whatever the
 provider, and the first component to be updated prompts for PIN2 once.  A
-C<--dry-run>, an already-up-to-date cluster and a C<--nopassword> project
-never prompt: the first two reach no Rex task, and the last uses the
+C<--dry-run> and an already-up-to-date cluster never prompt on RKE2, nor with
+C<--component>: they reach no Rex task.  On K3s the datastore read (see
+L</K3S DATASTORE>) is the first, so there PIN2 is asked before the plan, for
+a C<--dry-run> too.  A C<--nopassword> project never prompts: it uses the
 unencrypted bootstrap key in F<.ocp/id_ed25519>.
 
 =head1 OPTIONS
@@ -611,6 +799,12 @@ Update only a specific component (e.g. cilium, cert_manager).
 =head2 --force, -f
 
 Force update even if versions already match.
+
+=head2 --yes
+
+Convert a K3s server from SQLite to embedded etcd without asking (see
+L</K3S DATASTORE>); the only way to convert it without a terminal.  It
+answers no other question: manual steps still need a person at a terminal.
 
 =head1 EXAMPLES
 

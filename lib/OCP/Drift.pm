@@ -821,7 +821,7 @@ sub detect {
         push @drift, $self->cert_manager_gateway_api_drift;
         push @drift, $self->api_server_cert_drift;
     }
-    push @drift, $self->rex_probe_drift if $self->rex_prober;
+    push @drift, $self->rex_probe_drift, $self->datastore_drift if $self->rex_prober;
 
     return \@drift;
 }
@@ -2282,6 +2282,144 @@ workers' drift is unknown rather than reported clean.
 
 =cut
 
+#
+# The K3s datastore (k490): the first server on SQLite or on embedded etcd
+#
+# ocp.yaml's kubernetes.etcd says which a K3s cluster runs on; the first
+# server's config.yaml (cluster-init) and its data directory say which it does.
+# The install never converts (share/Rexfile _cluster_init_opt), so the two can
+# disagree on a running cluster, and both ways are drift with a step, never a
+# remedy: false -> true is K3s' conversion, which `ocp update` makes after a
+# confirmation (API down while the server restarts, no way back); true -> false
+# does not exist, so the step is to say etcd in ocp.yaml. RKE2 always runs on
+# etcd and is never asked.
+#
+# The answer is share/Rexfile's detect_server_datastore line, parsed here and
+# not by OCP::Rex->datastore_from_output: OCP::Rex loads Rex, and `ocp status`
+# loads none (t/391, t/395). The two parse the same line, and t/490 holds them
+# to it; the marker is coupled to the Rexfile as $REX_DRIFT_MARKER is.
+our $DATASTORE_MARKER = 'OCP-DATASTORE';
+
+our %DATASTORE_STEP = (
+    # kubernetes.etcd true, the first server on SQLite
+    sqlite => "Run 'ocp update' to convert it to embedded etcd: it asks first, the API is down "
+            . 'while the first server restarts, and the conversion cannot be undone.',
+    # kubernetes.etcd false or not set, the first server on etcd
+    etcd   => 'Set kubernetes.etcd: true in ocp.yaml: a K3s cluster on embedded etcd cannot go back to SQLite.',
+);
+
+sub datastore_drift {
+    my ($self) = @_;
+
+    my $prober = $self->rex_prober or return;
+    my $config = $self->config;
+    my %entry  = (component => 'k3s_datastore', label => 'K3s datastore', expected => undef, actual => undef);
+
+    # Which datastore ocp.yaml expects. A dist or etcd OCP::Config refuses is
+    # drift unknown, as a refused skip_if is (k332). RKE2 is not asked.
+    my $want = eval {
+        $config->distribution ne 'k3s' ? '' : $config->etcd ? 'etcd' : 'sqlite';
+    };
+    unless (defined $want) {
+        my $line = OCP::ErrorLine::one_line($@);
+        carp 'OCP::Drift::datastore_drift: K3s datastore not checked: '.$line;
+        return { %entry, kind => 'error', remedy => undef,
+            message => 'K3s datastore: ocp.yaml does not say which datastore to expect, drift unknown: '.$line };
+    }
+    return unless length $want;
+
+    # The first server: the one that runs with cluster-init, or on SQLite.
+    my $host = $self->_cp_probe_address($config->control_planes->[0]);
+    return unless defined $host && length $host && $host ne '-';
+    $entry{host} = $host;
+
+    my ($result, $datastore);
+    my $read = eval {
+        $result = $prober->($host, 'detect_server_datastore', { distribution => 'k3s' });
+        $datastore = $self->datastore_from_output(ref $result eq 'HASH' ? $result->{stdout} : $result)
+            if $result;
+        1;
+    };
+    unless ($read) {
+        my $err = $@;
+        chomp $err;
+        carp "OCP::Drift: probe 'detect_server_datastore' on $host failed: $err";
+        my ($cause) = grep { /\S/ } split /\n/, "$err";
+        return { %entry, kind => 'error', remedy => undef,
+            message => 'K3s datastore: could not probe '.$host.', drift unknown: '.($cause // 'no reason given') };
+    }
+
+    # Skipped by the prober (the command says why), or no server set up yet.
+    return unless $result && defined $datastore;
+    return if $datastore eq $want;
+
+    my $setting = $want eq 'etcd' ? 'true' : 'false or not set';
+    my $runs    = $datastore eq 'etcd' ? 'embedded etcd' : 'SQLite';
+    return {
+        %entry,
+        kind        => 'rex_probe',
+        expected    => $want,
+        actual      => $datastore,
+        message     => 'K3s datastore on '.$host.': kubernetes.etcd is '.$setting
+                     . ', but the first server runs on '.$runs,
+        manual_step => $DATASTORE_STEP{$datastore},
+        remedy      => undef,
+    };
+}
+
+=method datastore_drift
+
+    my @entries = $detector->datastore_drift;
+
+Whether the first K3s server runs on the datastore F<ocp.yaml>'s
+C<kubernetes.etcd> asks for (k490). Needs L</rex_prober>; it runs the
+read-only C<detect_server_datastore> on the first control plane, at the
+address L</rex_probe_drift> probes it at. RKE2 always runs on etcd and is never
+probed.
+
+A mismatch is one C<kind =E<gt> 'rex_probe'> entry, component
+C<k3s_datastore>, with the C<host>, C<expected> and C<actual> datastore
+(C<etcd> or C<sqlite>) and a C<manual_step>, never a C<remedy>: C<ocp apply>
+does not convert. C<kubernetes.etcd: true> on SQLite: C<ocp update> converts,
+after a confirmation, with a brief API outage, and cannot be undone. False or
+not set on etcd: set it to true, since a cluster cannot go back to SQLite.
+
+No entry when the datastores agree, no K3s server is set up there yet, the
+prober skipped the host, or ocp.yaml names no address for the first control
+plane. A probe that throws, an answer without the C<OCP-DATASTORE> line, or a
+C<kubernetes.dist> or C<kubernetes.etcd> that L<OCP::Config> refuses is one
+C<kind =E<gt> 'error'> entry, drift unknown, its cause carped.
+
+=cut
+
+sub datastore_from_output {
+    my ($self, $out) = @_;
+    my ($datastore) = ($out // '') =~ /^\s*\Q$DATASTORE_MARKER\E\s+(etcd|sqlite|none)\s*$/m;
+    die 'detect_server_datastore printed no '.$DATASTORE_MARKER." line; the Rexfile and OCP::Drift do not match\n"
+        unless defined $datastore;
+    return $datastore eq 'none' ? undef : $datastore;
+}
+
+=method datastore_from_output
+
+    my $datastore = OCP::Drift->datastore_from_output($result->{stdout});
+
+The answer in a C<detect_server_datastore> run's output: C<etcd>, C<sqlite>,
+or C<undef> for no server. Dies when there is no C<OCP-DATASTORE> line
+(C<$OCP::Drift::DATASTORE_MARKER>). The same parse as
+L<OCP::Rex/datastore_from_output>, without loading Rex.
+
+=cut
+
+# A control plane's address for a host probe: private_ip under address:
+# private (k453), else public_ip; the host when neither is pinned.
+sub _cp_probe_address {
+    my ($self, $cp) = @_;
+    return unless ref $cp eq 'HASH';
+    my $ip = $self->config->uses_private_address($cp) ? $cp->{private_ip} : $cp->{public_ip};
+    return $ip // $cp->{host};
+}
+
 # The machines a host_selector names. 'control_planes': the CPs from ocp.yaml,
 # addressed by their pinned public_ip -- private_ip under address: private --
 # (or host). 'machines': those plus every
@@ -2308,10 +2446,7 @@ sub _probe_hosts {
 
     # Under address: private (k453) a control plane is reached at its
     # private_ip, as join_host, cluster_status and cp_tls_sans read it (k474).
-    for my $cp (@{ $self->config->control_planes }) {
-        my $ip = $self->config->uses_private_address($cp) ? $cp->{private_ip} : $cp->{public_ip};
-        $add->($ip // $cp->{host});
-    }
+    $add->($self->_cp_probe_address($_)) for @{ $self->config->control_planes };
 
     if ($selector eq 'machines') {
         $add->($_) for @{ $workers // [] };

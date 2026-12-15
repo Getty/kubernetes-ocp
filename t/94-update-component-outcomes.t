@@ -119,6 +119,10 @@ sub run_update {
             die "boom from $task\n" if $opt{fail_task} && $opt{fail_task} eq $task;
             return 1;
         };
+        # On k3s update reads the first server's datastore first (k490, its
+        # claims are t/490-etcd-bootstrap-update.t's): SQLite under the
+        # default kubernetes.etcd, nothing to convert, no Rex task here.
+        local *OCP::Cmd::Update::_first_server_datastore = sub { 'sqlite' };
         # cert-manager goes over the cluster API now (k198): no Rex task.
         local *OCP::Cmd::Update::_cluster_object = sub { $OBJECT{ $_[1]->file } };
         # No cluster handle: ocp.yaml pins the control plane, so cluster_status

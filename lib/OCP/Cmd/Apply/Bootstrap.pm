@@ -55,6 +55,16 @@ use OCP::Cmd::Apply::K8s ();
     # undef.
     my $node_ip = OCP::Cmd::Apply::Bootstrap::cp_node_ip($config);
 
+    # What OCP::Rex install_server gets for the first control plane: the
+    # bootstrap's install and `ocp update`'s K3s datastore conversion (k490)
+    # both take it from here.
+    my %install = OCP::Cmd::Apply::Bootstrap::server_install_opts($config,
+        advertised => $advertised,   # the tls-san's own address
+        cp_ip      => $cp_ip,        # the node-ip under address: private
+        routes     => $routes,       # optional, resolved (k456)
+        clean_cilium_residue => 1,   # optional (k406)
+    );
+
     # Dev mode (no keys.yaml): the age key the kubeconfig is encrypted to,
     # generated when the project has none -- said, not made, under --dry-run.
     OCP::Cmd::Apply::Bootstrap::ensure_dev_age_key($self, $secrets);
@@ -222,6 +232,79 @@ sub cp_node_ip {
     my ($config) = @_;
     my $ip = ($config->control_planes->[0] // {})->{node_ip};
     return defined $ip && length $ip ? $ip : undef;
+}
+
+# The options OCP::Rex install_server gets for the first control plane, from
+# ocp.yaml and what the run found out about the machine:
+#
+#   advertised            the address the cluster is told by (tls-san)
+#   cp_ip                 its address, the node-ip under address: private
+#   routes                its static routes, resolved (k456), when given
+#   clean_cilium_residue  --clean_cilium_residue (k406), when true
+#
+# One builder for two callers (k490): the bootstrap's install, and `ocp
+# update`'s conversion of a K3s server from SQLite to embedded etcd, which runs
+# the same server install again (OCP::Rex convert_server_datastore). The
+# install writes config.yaml whole, so an option the conversion was handed
+# differently from the bootstrap would change the server or drop a line from
+# its config.yaml.
+sub server_install_opts {
+    my ($config, %at) = @_;
+
+    my $distribution = $config->distribution || 'rke2';
+    my $cp_id        = cp_identity($config);
+    my $first_cp     = $config->control_planes->[0] // {};
+
+    # Fall back to the version manifest, not to '' — an empty version makes the
+    # Rex task resolve the distribution's *stable* channel, while OCP::Drift and
+    # OCP::Node both answer this same question from OCP::Versions. Leaving it
+    # empty installed a control plane that OCP then reported as drifted against
+    # its own manifest, and joined workers (OCP::Node) one minor ahead of the
+    # apiserver, which the Kubernetes version skew policy forbids.
+    my $version = $config->version
+        || OCP::Versions->get_component_version($distribution)
+        || '';
+
+    # The address police1 registers by, when ocp.yaml names one (k254). Under
+    # address: private on Hetzner (k453), else its address in the network:
+    # police1 joins nothing, so it would register its default route's -- the
+    # public one -- and RKE2 would advertise the API and etcd there.
+    my $node_ip = cp_node_ip($config);
+    $node_ip //= $at{cp_ip}
+        if $cp_id->{provider} eq 'hetzner' && OCP::Config->uses_private_address($first_cp);
+
+    return (
+        distribution      => $distribution,
+        version           => $version,
+        # Every control-plane address goes into police1's tls-san, not just its
+        # own, so TLS holds against any server once police2+ join the HA
+        # cluster (k137). The advertised address is folded in for the
+        # fresh-Hetzner case, where the spec pins no addresses yet and
+        # police1's is the only one known.
+        tls_san           => [ cp_tls_sans($config, $at{advertised}) ],
+        node_name         => $cp_id->{name},
+        registry_cache    => $config->registry_cache,
+        registry_upstream => $config->registry_upstream,
+        registry_name     => $config->registry_name,
+        hostname          => $cp_id->{set_hostname} ? $cp_id->{hostname} // '' : '',
+        domain            => $cp_id->{set_hostname} ? $cp_id->{domain} // '' : '',
+        timezone          => $config->timezone,
+        locale            => $config->locale,
+        ntp               => $config->ntp_enabled,
+        gpu               => $config->gpu_enabled,
+        gpu_driver        => $config->gpu_driver,
+        gpu_toolkit       => $config->gpu_toolkit,
+        gpu_amd_integrated => $config->gpu_amd_integrated,
+        pod_cidr          => $config->pod_cidr,
+        cilium_helm_values => $config->cilium_helm_values,
+        # kubernetes.etcd (k490): 1 or 0, always 1 under rke2. The Rexfile
+        # turns it into cluster-init for a first K3s server only, and never
+        # converts one that runs on SQLite.
+        etcd              => $config->etcd,
+        (defined $node_ip ? (node_ip => $node_ip) : ()),
+        ($at{routes} ? (routes => $at{routes}) : ()),
+        ($at{clean_cilium_residue} ? (clean_cilium_residue => 1) : ()),
+    );
 }
 
 # Once the first control plane is Ready (k254): is $node_ip among the
@@ -699,57 +782,23 @@ sub bootstrap_control_plane {
         verbose         => $verbose,
     );
 
-    # Fall back to the version manifest, not to '' — an empty version makes the
-    # Rex task resolve the distribution's *stable* channel, while OCP::Drift and
-    # OCP::Node both answer this same question from OCP::Versions. Leaving it
-    # empty installed a control plane that OCP then reported as drifted against
-    # its own manifest, and joined workers (OCP::Node) one minor ahead of the
-    # apiserver, which the Kubernetes version skew policy forbids.
-    my $version = $config->version
-        || OCP::Versions->get_component_version($distribution)
-        || '';
-
-    # Every control-plane address goes into police1's tls-san, not just its own,
-    # so TLS holds against any server once police2+ join the HA cluster (k137).
-    # $advertised is folded in for the fresh-Hetzner case, where the spec pins no
-    # addresses yet and police1's is the only one known at this point.
-    my @tls_sans = cp_tls_sans($config, $advertised);
-
-    # The address police1 registers by, when ocp.yaml names one (k254). Under
-    # address: private on Hetzner (k453), else its address in the network:
-    # police1 joins nothing, so it would register its default route's -- the
-    # public one -- and RKE2 would advertise the API and etcd there.
-    my $node_ip = cp_node_ip($config);
-    $node_ip //= $cp_ip
-        if $provider eq 'hetzner' && OCP::Config->uses_private_address($first_cp);
+    # What install_server gets: server_install_opts, the one builder for this
+    # install and for `ocp update`'s datastore conversion (k490), which runs
+    # the same server install again and must hand it the same options --
+    # config.yaml is written whole.
+    my %install = server_install_opts($config,
+        advertised => $advertised,
+        cp_ip      => $cp_ip,
+        ($routes ? (routes => $routes) : ()),
+        # --clean_cilium_residue (k406): clear, rather than refuse, what
+        # Cilium left on the machine from an earlier cluster.
+        ($self->clean_cilium_residue ? (clean_cilium_residue => 1) : ()),
+    );
+    my $node_ip = $install{node_ip};
 
     my $result;
     eval {
-        $result = $rex->install_server(
-            distribution      => $distribution,
-            version           => $version,
-            tls_san           => \@tls_sans,
-            node_name         => $cp_name,
-            registry_cache    => $config->registry_cache,
-            registry_upstream => $config->registry_upstream,
-            registry_name     => $config->registry_name,
-            hostname          => $cp_id->{set_hostname} ? $cp_hostname // '' : '',
-            domain            => $cp_id->{set_hostname} ? $cp_domain // '' : '',
-            timezone          => $config->timezone,
-            locale            => $config->locale,
-            ntp               => $config->ntp_enabled,
-            gpu               => $config->gpu_enabled,
-            gpu_driver        => $config->gpu_driver,
-            gpu_toolkit       => $config->gpu_toolkit,
-            gpu_amd_integrated => $config->gpu_amd_integrated,
-            pod_cidr          => $config->pod_cidr,
-            cilium_helm_values => $config->cilium_helm_values,
-            (defined $node_ip ? (node_ip => $node_ip) : ()),
-            ($routes ? (routes => $routes) : ()),
-            # --clean_cilium_residue (k406): clear, rather than refuse, what
-            # Cilium left on the machine from an earlier cluster.
-            ($self->clean_cilium_residue ? (clean_cilium_residue => 1) : ()),
-        );
+        $result = $rex->install_server(%install);
     };
     if ($@) {
         my $err = $@;

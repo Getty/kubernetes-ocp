@@ -22,6 +22,8 @@ kubernetes:
   dist: rke2                   # rke2 (default) or k3s
   version: ''                  # empty = OCP::Versions' pinned default,
                                # not "latest upstream"
+  etcd: false                  # k3s only: true = embedded etcd, false (default)
+                               # = SQLite -- see "K3s: etcd or SQLite" below
 
 control_planes:                # Hash (1 CP), Hash + `nodes: N` (N identical
   provider: hetzner            # CPs), or an Array of hashes (mixed).
@@ -545,14 +547,14 @@ These shapes used to be read wrongly and are refused:
   (timezone, locale, or ntp), not 'UTC'`.
 - **An unknown key under `kubernetes:` or `ssh:`, or on an ssh pool's
   machine** is refused the same way, so `ocp apply` stops on it instead of
-  leaving a default in force. `kubernetes:` takes `dist` and `version`; `ssh:`
+  leaving a default in force. `kubernetes:` takes `dist`, `version` and `etcd`; `ssh:`
   takes `private_key` and `public_key`; a mapping in an ssh pool's `nodes:`
   list takes `host` and nothing else (`node_ip` there has a line of its own:
   set it per node with `ocp node add NAME --node_ip ADDRESS`). The line is
   `ssh.privat_key: unknown key (must be private_key or public_key)`.
   `kubernetes: { distribution: k3s }` -- the name the install tasks and
   robocop use -- was read by nothing and left the cluster on RKE2; it gets a
-  hint, `kubernetes.distribution: unknown key (must be dist or version); write
+  hint, `kubernetes.distribution: unknown key (must be dist, version, or etcd); write
   kubernetes: { dist: k3s }` (for `rke2` or `k3s` as the value).
 - **`kubernetes.version:` and a control plane's `name:`** are one string each:
   a list, a mapping or a boolean is refused (`kubernetes.version: must be a
@@ -645,6 +647,50 @@ These shapes used to be read wrongly and are refused:
   `gatewayAPI.hostNetwork` too (`… set one of them, not both`) or
   `envoy.enabled: false`.
 
+## K3s: etcd or SQLite
+
+`kubernetes.etcd` chooses the datastore of a K3s cluster: `true` is embedded
+etcd, `false` is SQLite. The default is `false`: SQLite, as every OCP K3s
+cluster has run so far, and the lighter choice for a small dev machine. RKE2
+always runs on etcd, so the key changes nothing there: `etcd: true` is accepted
+and only states what is the case anyway, and `etcd: false` is refused with a
+line that names the way out (`kubernetes.etcd: false, but kubernetes.dist is
+rke2, which always runs on etcd; remove kubernetes.etcd, or set kubernetes.dist
+to k3s to run on SQLite`). The value is `true` or `false` (`1` and `0` too).
+
+```yaml
+kubernetes:
+  dist: k3s
+  etcd: true
+```
+
+Why you would want etcd: etcd snapshots, and with them the snapshot and
+restore commands OCP is getting, exist only on etcd, and so do several K3s
+control planes.
+
+- **A new cluster** with `etcd: true` starts its first server with
+  `cluster-init`, so it is on embedded etcd from the start.
+- **An existing K3s server on SQLite** with `etcd: true` is not converted by
+  `ocp apply`. Apply reports the mismatch as drift, and the server install
+  prints a `[WARN]`; both point to `ocp update`.
+- **`ocp update` converts it**, after a confirmation. The question says the API
+  is down briefly while the first server restarts, and that the conversion
+  cannot be undone. Without a terminal, `ocp update --yes` answers it; without
+  a terminal and without `--yes` it refuses and changes nothing. The conversion
+  runs under the cluster lock, before any component update. `--component`
+  skips it.
+- **In secure mode**, `ocp update` on K3s asks for PIN2 before it shows the
+  plan, because it reads the datastore of the first server on a `--dry-run` too.
+- **Back from etcd to SQLite** does not exist. `ocp update` on a server that
+  runs on etcd while `kubernetes.etcd` is false or not set refuses with one
+  line: a cluster cannot go back to SQLite; set `kubernetes.etcd: true`.
+
+`ocp status` and `ocp apply` compare the datastore of the first K3s server with
+`kubernetes.etcd` and report a mismatch as drift, with the step for each
+direction: `ocp update` for SQLite with `etcd: true`, `kubernetes.etcd: true`
+for etcd with the key false or not set. A server that cannot be asked is
+reported as `could not be checked`, not as drift.
+
 ## `gpu.amd:` — AMD GPU nodes
 
 `gpu.amd:` shapes the AMD side of the GPU stack. The block is optional, and
@@ -685,12 +731,19 @@ it joins. After that, `ocp apply` only checks a Ready node and installs nothing
 on it. So when you change either value, the nodes that joined before keep the
 old one. A node takes the new value only when it is joined again:
 
-- **A worker:** `ocp node rm NAME` takes it out of the cluster and tears it
-  down. Then `ocp apply` joins it again if `ocp.yaml` lists it under
-  `workers:`. A worker you added by hand is joined again with
+- **A worker:** run `ocp apply` first, so the `OCPNodeProvider` CR holds the new
+  value, then `ocp node rebuild NAME`. It puts the node back to `Pending` and
+  builds it again, with the flags it was added with (they stay on its
+  `OCPNode`); on Hetzner it deletes the server that still stands, after a yes at
+  the terminal or `--yes`. Only a `Ready` or a `Failed` node is rebuilt. The
+  older way works too: `ocp node rm NAME` takes the node out of the cluster and
+  tears it down, then `ocp apply` joins it again if `ocp.yaml` lists it under
+  `workers:`, and a worker you added by hand is joined again with
   `ocp node add NAME` and the flags you gave it the first time.
-- **A control plane:** ocp cannot join one again. A control plane keeps the
-  value it was installed with.
+- **A control plane:** any control plane but the first is joined again with
+  `ocp node rebuild NAME`, as long as the cluster has another control plane
+  that is `Ready`. The first control plane cannot be rebuilt: every node joins
+  the cluster through it, so it keeps the value it was installed with.
 
 Turning `gpu.amd.integrated` off uninstalls nothing. The `amdgpu` driver stays
 on a machine that has it.
@@ -775,7 +828,8 @@ cert-manager, and the whole GPU stack. `ocp version` prints the set in effect;
 `ocp status` reports drift away from it, and `ocp update` closes the gap for
 the components that can be updated in place. `ocp.yaml` is written by `ocp
 init` only; `ocp apply` pins nothing back into it. A Kubernetes (RKE2/K3s)
-version upgrade is manual: `ocp update` only reports it.
+version upgrade is manual: `ocp update` only reports it. The K3s datastore
+(`kubernetes.etcd`) is no pinned version; see "K3s: etcd or SQLite".
 
 ## See also
 

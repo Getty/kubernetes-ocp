@@ -161,7 +161,9 @@ package main;
 # for (t/374). rex does what Rex::LibSSH does: verify against
 # OCP_KNOWN_HOSTS, record nothing, refuse a host the file does not hold. ssh
 # records a host it does not know, as accept-new does -- a dry run must not
-# get that far. The probe tasks print nothing: no host-side drift.
+# get that far. The probe tasks print nothing: no host-side drift. The
+# datastore probe (k490) answers as a K3s server on SQLite does, which is what
+# the fixture's ocp.yaml (no kubernetes.etcd) expects: no drift either.
 my $BIN = path(tempdir(CLEANUP => 1));
 $BIN->child('ssh')->spew(<<'SH');
 #!/bin/sh
@@ -188,7 +190,10 @@ pinned=
 if [ -f "$OCP_KNOWN_HOSTS" ]; then
     while read -r h t k; do [ "$h" = "$host" ] && pinned="$t $k"; done < "$OCP_KNOWN_HOSTS"
 fi
-[ "$pinned" = "$FAKE_HOST_KEY" ] && exit 0
+if [ "$pinned" = "$FAKE_HOST_KEY" ]; then
+    for a in "$@"; do [ "$a" = detect_server_datastore ] && echo "OCP-DATASTORE sqlite"; done
+    exit 0
+fi
 echo "[warn] LibSSH: can't connect to $host: host is unknown" >&2
 exit 1
 SH

@@ -27,6 +27,13 @@ Revision history for OCP
       by name: present whenever the cluster API answered, `[]` when none is
       missing; a node that could not be checked is left out and its WARNING
       goes to STDERR.
+    - `kubernetes.etcd` (K3s only; RKE2 always runs etcd) chooses embedded
+      etcd or SQLite for a K3s cluster. The default is SQLite; a new cluster
+      with `true` starts on etcd. `ocp update` converts an existing SQLite
+      server after a confirmation (`--yes` without a terminal): the API is
+      briefly down and the conversion cannot be undone. Going back to SQLite
+      is refused. `ocp apply` never converts. `ocp status` and `ocp apply`
+      report a mismatch as drift, with the step.
     - `ocp.yaml` takes `api_endpoint`, the one name or address clients reach
       the API server at (round-robin DNS or your own load balancer; OCP
       creates none). Every control plane's certificate carries it, and

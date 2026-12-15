@@ -35,7 +35,6 @@ no warnings 'once';
 
 my $ocp    = OCP->new;
 my $tmpdir = tempdir(CLEANUP => 1);
-my $root   = path(__FILE__)->parent->parent;
 
 sub config_for {
     my ($spec) = @_;
@@ -158,11 +157,17 @@ subtest 'OCP::Rex::install_server passes cilium_helm_values to install_cilium' =
     ok !exists $cilium->[1]{helm_values}, 'empty: left out';
 };
 
+# Since k490 the bootstrap's install_server options come from one builder,
+# server_install_opts; that the bootstrap hands install_server what it built is
+# t/182-pod-cidr.t's (source) and t/490-etcd-bootstrap-update.t's (driven).
 subtest 'the bootstrap hands install_server the configured values' => sub {
-    my $boot = $root->child('lib/OCP/Cmd/Apply/Bootstrap.pm')->slurp_utf8;
-    my ($call) = $boot =~ /(\$rex->install_server\(.*?\);)/s;
-    like $call, qr/cilium_helm_values\s*=>\s*\$config->cilium_helm_values/,
-        'cilium_helm_values => $config->cilium_helm_values';
+    require OCP::Cmd::Apply::Bootstrap;
+    my %install = OCP::Cmd::Apply::Bootstrap::server_install_opts(
+        config_for({ %$local, cilium => { devices => ['enP7s7.30'] } }), advertised => '203.0.113.7');
+    is_deeply $install{cilium_helm_values}, $VALUES, 'cilium: set: its values';
+    %install = OCP::Cmd::Apply::Bootstrap::server_install_opts(config_for($local), advertised => '203.0.113.7');
+    is_deeply $install{cilium_helm_values}, config_for($local)->cilium_helm_values,
+        'cilium: absent: what OCP::Config makes of that';
 };
 
 subtest 'the Cilium drift remedy and ocp update carry them' => sub {

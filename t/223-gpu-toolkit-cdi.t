@@ -321,10 +321,20 @@ subtest 'OCP::Rex passes gpu_toolkit to the install tasks' => sub {
     }
 };
 
+# Since k490 the bootstrap's install_server options come from one builder,
+# server_install_opts; that the bootstrap hands install_server what it built is
+# t/182-pod-cidr.t's (source) and t/490-etcd-bootstrap-update.t's (driven).
 subtest 'the bootstrap hands install_server the configured gpu.toolkit' => sub {
-    my $boot = path('lib/OCP/Cmd/Apply/Bootstrap.pm')->slurp_utf8;
-    my ($call) = $boot =~ /(\$rex->install_server\(.*?\);)/s;
-    like $call, qr/gpu_toolkit\s*=>\s*\$config->gpu_toolkit/, 'gpu_toolkit => $config->gpu_toolkit';
+    require OCP::Cmd::Apply::Bootstrap;
+    for my $case ([ $NO_TOOLKIT, 0, 'gpu.toolkit: false' ],
+                  [ "gpu:\n  toolkit: true\n", 1, 'gpu.toolkit: true' ],
+                  [ '', 1, 'no gpu.toolkit' ]) {
+        my ($extra, $want, $label) = @$case;
+        my %install = OCP::Cmd::Apply::Bootstrap::server_install_opts(project($extra),
+            advertised => '203.0.113.7');
+        ok exists $install{gpu_toolkit}, "$label: gpu_toolkit handed over";
+        is $install{gpu_toolkit}, $want, "$label: as $want";
+    }
 };
 
 done_testing;

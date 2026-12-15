@@ -52,8 +52,12 @@ __END__
 =description
 
 The confirmation the commands that destroy or forget something ask for:
-C<ocp destroy>, C<ocp node trust-host>, and C<ocp update> when the version
-manifest lists manual steps.  The consumer also consumes L<OCP::Role::Cmd>.
+C<ocp destroy>, C<ocp node trust-host>, C<ocp node rebuild> before it deletes
+a Hetzner server that still stands (C<--yes> answers it), and C<ocp update>:
+when the version manifest lists manual steps, and before it converts a K3s
+server from SQLite to embedded etcd (C<--yes> answers that question only;
+the manual steps always need a person at a terminal).  The consumer also
+consumes L<OCP::Role::Cmd>.
 
 =method confirmed
 
