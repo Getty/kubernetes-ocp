@@ -1,0 +1,23 @@
+---
+class: standard
+completed: 2026-12-15T13:46:23Z
+created: 2026-12-15T05:53:18Z
+id: 512
+priority: low
+started: 2026-12-15T13:46:23Z
+status: done
+tags:
+- build
+- release
+title: 'ocp-build-image: also tag the locally built image with $OCP::VERSION from
+  lib/OCP.pm'
+updated: 2026-12-15T13:46:23Z
+---
+
+Maintainer decision 2026-12-15 on k496 (option D): share/bin/ocp-build-image (and make build-image) tag the image they build additionally as raudssus/ocp:<$OCP::VERSION>, read from lib/OCP.pm. A checkout without robocop.image deploys exactly that tag since k496 (no :latest fallback), so a locally built and imported image matches the default without robocop.image. Build only; --push stays behind the maintainer go. Done: the extra tag is set, a test covers reading the version, docs name the tag.
+
+2026-12-15 08:35 ocp-infra-worker: implemented (not committed). share/bin/ocp-build-image reads the first `our $VERSION = '...';` line of ./lib/OCP.pm (same cwd as the docker build context) and adds $REPO:<that version> to the build tags only: TAGS (latest, VERSION, sha) stays the push list, BUILD_TAGS = TAGS + the lib/OCP.pm version, skipped when it equals VERSION (release tag). --push pushes exactly the triple as before. No lib/OCP.pm, no $VERSION line, or a value docker refuses as a tag: new exit code 4 with the reason on STDERR, before anything is printed or built, also under --dry-run (--help still works without it). Tag follows --repo=. Header comment, --help (tags + exit 4) and docs/development.md (Releasing) updated. t/53-ocp-build-image.t: the sandbox gets a lib/OCP.pm fixture (7.654); 6 new subtests (tag order on the build line + real path via mock docker, never pushed in dry-run and real path, dedupe with --tag, follows --repo, parse cases incl. 0.001_01 and the real lib/OCP.pm vs MM->parse_version, exit 4 for the three failure cases in dry-run and real mode, docker never runs), --help asserts exit 4 + "never pushes". Binding: DOCKER_BUILDKIT=0 make test TESTS="t/53-ocp-build-image.t t/66-image-registry-consistency.t" TEST_TIMEOUT=0 -> Files=2, Tests=31, PASS. Mutants on t/53 (fresh copies, control copy PASS): regex never matches -> FAIL; extra tag dropped -> FAIL; extra tag also pushed -> FAIL; fail-loud replaced by fallback -> FAIL. No Makefile change needed. Also found: .cicd/docker+29+build.image.sh says the build "writes the latest/version/git-sha tag triple" - still true for what is pushed, the build now writes one tag more; left alone (outside brief).
+
+2026-12-15 08:35 Done: ocp-build-image tags the build additionally with the $VERSION of ./lib/OCP.pm (build only, never pushed; exit 4 when unreadable). Files: share/bin/ocp-build-image, t/53-ocp-build-image.t, docs/development.md. Binding make test on t/53 + t/66 PASS (31 tests), 4 mutants red. Proposed commit: "share/bin/ocp-build-image: the build also tags $REPO:<$VERSION of lib/OCP.pm>, never pushed (k512)".
+
+2026-12-15 13:46 Committed as 29464d15; binding run Files=406 Tests=5772 PASS.
