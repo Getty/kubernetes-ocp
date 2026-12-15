@@ -1,0 +1,20 @@
+---
+class: standard
+created: 2026-12-15T05:07:39Z
+id: 511
+priority: low
+status: backlog
+tags:
+- state
+- robocop
+- apply
+title: 'ocp node rebuild police1: rejoin the first control plane through another Ready
+  control plane'
+updated: 2026-12-15T05:07:39Z
+---
+
+Follow-up to k486 (maintainer decision 2026-12-15): ocp node rebuild refuses the first control plane (police1), because every join (CLI join_url from cluster_status public_ip, robocop server_url from its credentials) points at police1, so a rebuilt police1 would join itself. ocp apply also rewrites police1's OCPNode status on every run (ensure_cp_ocpnode, lib/OCP/Cmd/Apply/CR.pm).
+
+WANT: rebuilding police1 joins it to another Ready control plane (Kubernetes Node with the control-plane label, Ready=True) instead of refusing. Touches the join-URL handling in ocp node add, ocp apply and robocop, and what "first control plane" means afterwards (bootstrap role, kubeconfig server, api_endpoint k137).
+
+Needs a design pass before code: which CP becomes the join target, how robocop learns it, what apply does when police1 is the rebuilt one.
