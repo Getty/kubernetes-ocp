@@ -14,9 +14,15 @@ Revision history for OCP
       OCP. They also check every control plane's address, and its
       `private_ip` under `address: private`, before PIN1.
     - `ocp status` lists every Hetzner node whose server no longer exists at
-      the provider, the first control plane included, with `ocp node rm` as
-      the way out. A lookup that fails is a WARNING on STDERR, never a
-      missing server, and ssh/local nodes are not looked up. `--json` carries
+      the provider, the first control plane included, and names the ways
+      back by node: `ocp node rebuild` where rebuild takes the node; for a
+      pool worker `ocp node rm`, then the next `ocp apply`; for a control
+      plane `ocp node rm`, then `ocp node add --role control-plane`; for the
+      first control plane it says plainly that OCP cannot build it again
+      yet. `ocp apply` names `ocp node rebuild` for a Failed control plane
+      and no longer suggests rm and add for the first one. A lookup that
+      fails is a WARNING on STDERR, never a missing server, and ssh/local
+      nodes are not looked up. `--json` carries
       `missing_servers`, a list of {name, role, provider, server_id} sorted
       by name: present whenever the cluster API answered, `[]` when none is
       missing; a node that could not be checked is left out and its WARNING

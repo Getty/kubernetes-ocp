@@ -1525,13 +1525,152 @@ sub control_plane_node_name {
     return 'police1'
         unless ($cp->{provider} // 'hetzner') eq 'ssh' && $host && !ref $host;
 
+    return _host_node_name($host);
+}
+
+=method control_plane_node_name
+
+    my $first = $config->control_plane_node_name(0);   # 'police1'
+    my $third = $config->control_plane_node_name(2);   # 'police3'
+
+The name of the C<OCPNode> -- and so of the Kubernetes Node -- that C<ocp apply>
+gives control plane I<$index> of F<ocp.yaml> (0-based).  Every index above 0
+is C<police>I<N>, I<N> being the index plus one.  The first control plane is
+C<police1> too, except when its provider is C<ssh> and it names a C<host>: then
+it is that host's node name, the host's first label for a FQDN, and for an IP
+address the address in full with its dots and colons as dashes
+(C<10.0.0.5> is C<10-0-0-5>).  Pure: it reads the spec and nothing else.  It is
+the one rule for the names, which C<ocp apply> and L<OCP::Cmd::Node::Rebuild>
+(it refuses the first control plane) both ask.
+
+=cut
+
+# The node name of an ssh host, as OCP::Cmd::Apply::Bootstrap::host_name_parts
+# gives its short name (k218, k211): a FQDN its first label, an IP address in
+# full with its dots and colons as dashes. A plain function, as
+# _is_whole_number is: control_plane_node_name and pool_workers run on the
+# stand-in configs tests hand them (t/38), which carry the spec accessors
+# only.
+sub _host_node_name {
+    my ($host) = @_;
     if ($host =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/ || $host =~ /:/) {
         (my $name = lc $host) =~ s/[.:]/-/g;
         $name =~ s/\A-+|-+\z//g;
         return $name;
     }
-    return (split /\./, $host, 2)[0];
+    return $host =~ /\./ ? (split /\./, $host, 2)[0] : $host;
 }
+
+# The control planes ocp.yaml asks for, by the name their Node registers
+# with (control_plane_node_name). police2+ on RKE2 only: k3s builds police1
+# only, by decision (k8), and ocp apply writes no OCPNode for the others.
+sub control_plane_node_names {
+    my ($self) = @_;
+    my @names = ($self->control_plane_node_name(0));
+    push @names, map { $self->control_plane_node_name($_) } 1 .. $#{ $self->control_planes }
+        if ($self->distribution || 'rke2') eq 'rke2';
+    return @names;
+}
+
+=method control_plane_node_names
+
+    my @names = $config->control_plane_node_names;   # ('police1', 'police2', 'police3')
+
+The node names of the control planes F<ocp.yaml> asks for, in order, each as
+L</control_plane_node_name> gives it.  A K3s cluster has only its first one:
+K3s builds one control plane, so the list is that one name.  The first
+deploy writes an C<OCPNode> for each; an C<ocp apply> on a cluster that exists
+waits for their Nodes, but builds none of them again.  Dies with
+L</validate>'s line when C<kubernetes.dist> is invalid.
+
+=cut
+
+# The workers ocp apply makes of ocp.yaml's pools, in pool order: one
+# { name, pool, host } each -- host for an ssh pool only, pool the pool's
+# mapping as written. Pure: it reads the spec and touches nothing. The one
+# place the worker naming lives ("<pool>-<i>" for machines OCP creates, the
+# host's node name for ssh); OCP::Cmd::Apply::CR::worker_ocpnodes builds its
+# OCPNodes from it, and ocp status (k486) asks it which nodes the next ocp
+# apply creates again, without loading what apply loads (Rex). No control
+# plane is among those: an apply on a cluster that exists builds none.
+sub pool_workers {
+    my ($self) = @_;
+    my @workers;
+
+    my $pool_idx = 0;
+    for my $pool (@{ $self->workers }) {
+        my $pool_name = $pool->{name} // 'pool' . ++$pool_idx;
+        my $type      = $pool->{provider} // 'hetzner';
+        my $count     = $pool->{nodes} // 1;
+
+        my @hosts;
+        if ($type eq 'ssh') {
+            if (ref $pool->{nodes} eq 'ARRAY') {
+                @hosts = map { ref $_ ? $_->{host} : $_ } @{ $pool->{nodes} };
+            } elsif ($pool->{host}) {
+                @hosts = ($pool->{host});
+            }
+            $count = scalar @hosts || 1;
+        }
+        elsif (!(OCP::Provider->known_type($pool->{provider})
+                 && _is_whole_number($count)
+                 && $count <= $MAX_WORKER_POOL_NODES)) {
+            # A count is taken where validate() takes one (k361): a whole
+            # number, at most $MAX_WORKER_POOL_NODES (k425; validate() refuses
+            # more since k325), (_pool_nodes_errors) on a pool whose provider
+            # OCP knows -- any other pool validate() refuses for its
+            # provider, and asks nothing about its nodes:. Any other nodes:
+            # stands for one worker, as control_planes() reads a count
+            # validate() refuses (k296). Taken as a count, a list numified to
+            # its address, and a huge number on such a pool ran as is: both
+            # built OCPNodes until memory ran out, in the commands that walk
+            # the machines without validate() (ocp keys operator add|rm,
+            # ocp keys secure --drop-bootstrap, ocp node ls).
+            $count = 1;
+        }
+
+        for my $i (1 .. $count) {
+            my $name = "$pool_name-$i";
+            my $host;
+            if ($type eq 'ssh') {
+                $host = $hosts[$i - 1] // next;
+                # Same rule as the control plane (k218): a FQDN gives its first
+                # label, an IP address is named in full with dashes -- cutting
+                # 10.230.30.52 at the first dot named the worker "10", and every
+                # 10.x worker of the pool alike (k211, lab 2026-10-15).
+                $name = _host_node_name($host);
+            }
+            push @workers, { name => $name, pool => $pool, (defined $host ? (host => $host) : ()) };
+        }
+    }
+    return @workers;
+}
+
+=method pool_workers
+
+    for my $w ($config->pool_workers) {
+        say "$w->{name}", (defined $w->{host} ? " on $w->{host}" : '');
+    }
+
+The workers C<ocp apply> makes of the worker pools of F<ocp.yaml>, in pool
+order, as a list of hashes C<{ name, pool, host }>.  C<pool> is the pool's
+mapping as written; C<host> is there for an C<ssh> pool only.  A pool's
+C<provider> defaults to C<hetzner> here.
+
+A machine OCP creates is named C<< <pool>-<i> >> (the pool's C<name>, or
+C<pool1>, C<pool2>, ... for the pools without one, counted among themselves),
+I<i> counting from 1 up to its C<nodes:>, one when C<nodes:> is absent.  A
+C<nodes:> that is no whole number, is above C<$OCP::Config::MAX_WORKER_POOL_NODES>,
+or sits on a pool whose C<provider:> is not set to a type OCP knows stands for
+one machine; L</validate> refuses those pools.  An C<ssh> pool has
+one worker per host of its C<nodes:> list, or its one C<host:>, named as
+L</control_plane_node_name> names an ssh host.  Pure: it reads the spec and
+touches nothing.  C<OCP::Cmd::Apply::CR> builds its C<OCPNode>s from it,
+and L<OCP::Cmd::Status> asks it, without loading what C<ocp apply> loads,
+which nodes the next C<ocp apply> creates again once their C<OCPNode> is
+gone: these workers, and on a cluster that exists no control plane.
+
+=cut
 
 #
 # Cluster existence check (BITSOW!)

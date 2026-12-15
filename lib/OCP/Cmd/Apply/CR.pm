@@ -43,7 +43,6 @@ use OCP::Versions ();
     my $meta    = OCP::Cmd::Apply::CR::sync_worker_meta($apply, $api, $config);
     OCP::Cmd::Apply::CR::migrate_legacy_nodes($apply, $api);
     my $mode    = OCP::Cmd::Apply::CR::robocop_mode($apply, $api, $config);
-    my %token   = OCP::Cmd::Apply::CR::local_provider_token($cmd, $provider_cr, $secrets);
     OCP::Cmd::Apply::CR::remove_robocop($apply, $api, $config)
         if OCP::Cmd::Apply::CR::robocop_removal_wanted($apply, $config);
     OCP::Cmd::Apply::CR::ensure_robocop($apply, $api, $config);
@@ -193,12 +192,11 @@ silent; any other failure is an C<[!!]> on STDERR with the cause, counted in
 C<{_failed_components}>, and the next object is still tried. With
 C<< dry_run =E<gt> 1 >> it only reads and says C<would remove>.
 
-C<local_provider_token> forwards to L<OCP::Provider/local_token>, which holds
-the rule: the token for L<OCP::Provider/from_cr> to stand in for that Secret
-when it is absent, from the local L<OCP::Secrets/hetzner_token>, only for the
-C<hetzner-default> CR, never for a CR from C<ocp provider add> (k181).
-C<cli_reconcile_workers> calls L<OCP::Provider/local_token> itself; the
-forwarder stays for C<ocp node add>.
+C<cli_reconcile_workers> builds each worker's provider with
+L<OCP::Provider/local_token>, which holds the rule: the token for
+L<OCP::Provider/from_cr> to stand in for that Secret when it is absent, from
+the local L<OCP::Secrets/hetzner_token>, only for the C<hetzner-default> CR,
+never for a CR from C<ocp provider add> (k181).
 
 L<OCP::Cmd::Apply> re-exports the helpers called through it as thin
 C<_method> forwarders — the existing test surface (t/20-apply-refactor.t,
@@ -977,92 +975,53 @@ sub network_spec {
 }
 
 # The OCPNode CRs ocp.yaml asks for, one per worker, in pool order. Pure: it
-# reads the config and touches nothing. The one place the worker naming lives
-# ("<pool>-<i>" for machines OCP creates, the first host label for ssh), so
-# writing the CRs, driving them and asking which are missing (k26) cannot
-# disagree about what a worker is called.
+# reads the config and touches nothing. The workers and their names are
+# OCP::Config::pool_workers' (k486), the one place the worker naming lives
+# ("<pool>-<i>" for machines OCP creates, the host's node name for ssh), so
+# writing the CRs, driving them, asking which are missing (k26) and ocp
+# status asking which nodes ocp.yaml makes cannot disagree about what a
+# worker is called.
 sub worker_ocpnodes {
     my ($config) = @_;
     my $ns = 'ocp-system';
     my @crs;
 
-    my $pool_idx = 0;
-    for my $pool (@{$config->workers}) {
-        my $pool_name = $pool->{name} // 'pool' . ++$pool_idx;
-        my $type      = $pool->{provider} // 'hetzner';
-        my $count     = $pool->{nodes} // 1;
+    for my $worker ($config->pool_workers) {
+        my ($w_name, $pool, $host) = @{$worker}{qw( name pool host )};
+        my $type = $pool->{provider} // 'hetzner';
 
-        my @hosts;
-        if ($type eq 'ssh') {
-            if (ref $pool->{nodes} eq 'ARRAY') {
-                @hosts = map { ref $_ ? $_->{host} : $_ } @{$pool->{nodes}};
-            } elsif ($pool->{host}) {
-                @hosts = ($pool->{host});
-            }
-            $count = scalar @hosts || 1;
-        }
-        elsif (!(OCP::Provider->known_type($pool->{provider})
-                 && OCP::Config::_is_whole_number($count)
-                 && $count <= $OCP::Config::MAX_WORKER_POOL_NODES)) {
-            # A count is taken where validate() takes one (k361): a whole
-            # number, at most $MAX_WORKER_POOL_NODES (k425; validate() refuses
-            # more since k325), (OCP::Config::_pool_nodes_errors) on a pool whose
-            # provider OCP knows -- any other pool validate() refuses for its
-            # provider, and asks nothing about its nodes:. Any other nodes:
-            # stands for one worker, as control_planes() reads a count
-            # validate() refuses (k296). Taken as a count, a list numified to
-            # its address, and a huge number on such a pool ran as is: both
-            # built OCPNodes until memory ran out, in the commands that walk
-            # the machines without validate() (ocp keys operator add|rm,
-            # ocp keys secure --drop-bootstrap, ocp node ls).
-            $count = 1;
-        }
+        my $spec = {
+            role        => 'worker',
+            providerRef => "$type-default",
+        };
+        $spec->{host}       = $host                     if $host;
+        $spec->{serverType} = $pool->{server_type}      if $pool->{server_type};
+        $spec->{image}      = $pool->{image}            if $pool->{image};
+        $spec->{location}   = $pool->{location}         if $pool->{location};
+        # The pool's Hetzner network, firewalls and address (k453):
+        # OCP::Provider::Hetzner::create_server reads them off the spec.
+        %$spec = (%$spec, network_spec($pool));
 
-        for my $i (1 .. $count) {
-            my $w_name = "$pool_name-$i";
-            my $host;
-            if ($type eq 'ssh') {
-                $host = $hosts[$i - 1] // next;
-                # Same rule as the control plane (k218): a FQDN gives its first
-                # label, an IP address is named in full with dashes -- cutting
-                # 10.230.30.52 at the first dot named the worker "10", and every
-                # 10.x worker of the pool alike (k211, lab 2026-10-15).
-                ($w_name) = OCP::Cmd::Apply::Bootstrap::host_name_parts($host);
-            }
+        # Pool labels and taints (k211); OCP::Node applies them to the Node.
+        my $labels = OCP::NodeMeta->spec_labels($pool->{labels});
+        my $taints = OCP::NodeMeta->spec_taints($pool->{taints});
+        $spec->{labels} = $labels if %$labels;
+        $spec->{taints} = $taints if @$taints;
 
-            my $spec = {
-                role        => 'worker',
-                providerRef => "$type-default",
-            };
-            $spec->{host}       = $host                     if $host;
-            $spec->{serverType} = $pool->{server_type}      if $pool->{server_type};
-            $spec->{image}      = $pool->{image}            if $pool->{image};
-            $spec->{location}   = $pool->{location}         if $pool->{location};
-            # The pool's Hetzner network, firewalls and address (k453):
-            # OCP::Provider::Hetzner::create_server reads them off the spec.
-            %$spec = (%$spec, network_spec($pool));
+        # Which of them came from the pool, so a later apply can take back
+        # what the pool drops and nothing else (k211, sync_worker_meta).
+        my $pool_ann = OCP::NodeMeta->pool_annotations($labels, $taints);
 
-            # Pool labels and taints (k211); OCP::Node applies them to the Node.
-            my $labels = OCP::NodeMeta->spec_labels($pool->{labels});
-            my $taints = OCP::NodeMeta->spec_taints($pool->{taints});
-            $spec->{labels} = $labels if %$labels;
-            $spec->{taints} = $taints if @$taints;
-
-            # Which of them came from the pool, so a later apply can take back
-            # what the pool drops and nothing else (k211, sync_worker_meta).
-            my $pool_ann = OCP::NodeMeta->pool_annotations($labels, $taints);
-
-            # The finalizer from the start (k179): deleting the OCPNode then
-            # leaves its machine to robocop's teardown instead of orphaning it.
-            push @crs, {
-                apiVersion => 'ocp.internal/v1',
-                kind       => 'OCPNode',
-                metadata   => { name => $w_name, namespace => $ns,
-                                finalizers => [ OCP::Node::TEARDOWN_FINALIZER ],
-                                (%$pool_ann ? (annotations => $pool_ann) : ()) },
-                spec       => $spec,
-            };
-        }
+        # The finalizer from the start (k179): deleting the OCPNode then
+        # leaves its machine to robocop's teardown instead of orphaning it.
+        push @crs, {
+            apiVersion => 'ocp.internal/v1',
+            kind       => 'OCPNode',
+            metadata   => { name => $w_name, namespace => $ns,
+                            finalizers => [ OCP::Node::TEARDOWN_FINALIZER ],
+                            (%$pool_ann ? (annotations => $pool_ann) : ()) },
+            spec       => $spec,
+        };
     }
     return @crs;
 }
@@ -1195,19 +1154,6 @@ sub count_failed {
     return;
 }
 
-# The control planes ocp.yaml asks for, by the name their Node registers
-# with: OCP::Config::control_plane_node_name, the rule cp_identity and
-# ensure_control_plane_ocpnodes name them by (OCP::Node registers a joined
-# node under its OCPNode's name). police2+ on RKE2 only: k3s builds police1
-# only, by decision (k8).
-sub control_plane_names {
-    my ($config) = @_;
-    my @names = ($config->control_plane_node_name(0));
-    push @names, map { $config->control_plane_node_name($_) } 1 .. $#{ $config->control_planes }
-        if ($config->distribution || 'rke2') eq 'rke2';
-    return @names;
-}
-
 # The control planes the cluster has, and the tls-san list a control-plane
 # join carries, as the cluster object records them (k480, k478).
 #
@@ -1310,7 +1256,9 @@ sub check_control_plane_ready {
         $failed{ $h->{metadata}{name} } = 1 if ($h->{status}{phase} // '') eq 'Failed';
     }
 
-    my @names = grep { !$failed{$_} } control_plane_names($config);
+    # The control planes ocp.yaml asks for, by the name their Node registers
+    # with (OCP::Config::control_plane_node_names, k486).
+    my @names = grep { !$failed{$_} } $config->control_plane_node_names;
     return () unless @names;
 
     my $wait = OCP::Cmd::Apply::Bootstrap::wait_nodes_ready($self, $api, \@names);
@@ -1330,13 +1278,24 @@ sub check_control_plane_ready {
 # Control-plane OCPNodes in phase Failed (k447): a police2 whose join was
 # refused -- for Cilium leftovers, say (k445) -- stays Failed, and neither
 # check_worker_phases nor warn_unlisted_failed_ocpnodes looks at a control
-# plane. Each is a [!!] on STDERR with its message and the way back (Failed is
-# terminal: the OCPNode goes, the machine stays, then node add), counted for
-# the exit as a Failed worker is. Every Failed control plane, listed in
+# plane. Each is a [!!] on STDERR with its message and the way back, counted
+# for the exit as a Failed worker is. Every Failed control plane, listed in
 # ocp.yaml or added by `ocp node add`: either is a server the cluster lacks.
-# Dies when the list fails; returns the names it reported.
+#
+# The way back is `ocp node rebuild NAME` where rebuild takes the node (k486):
+# OCP::Node->rebuild_refusal has nothing against it, it is not the first
+# control plane (OCP::Config::control_plane_node_name(0), every node's join
+# target, which rebuild refuses, k511), and it did not fail for Cilium
+# leftovers -- rebuild has no --clean_cilium_residue, so for that refusal,
+# whose message names the switch, a new OCPNode stays the only way: rm
+# keeping the machine, then node add, which joins it as a control plane
+# through the first one. The first control plane has no way back in OCP:
+# rebuild refuses it, node add would join it through itself, and ocp apply
+# on a cluster that exists builds no control plane. Dies when the list
+# fails; returns the names it reported.
 sub check_control_plane_phases {
-    my ($self, $api) = @_;
+    my ($self, $api, $config) = @_;
+    my $first = $config->control_plane_node_name(0);
 
     my @reported;
     for my $item (@{ $api->list('OCPNode', namespace => 'ocp-system')->items // [] }) {
@@ -1348,8 +1307,13 @@ sub check_control_plane_phases {
         my $add = "ocp node add $n --role control-plane"
             . (length($h->{spec}{providerRef} // '') ? " --provider $h->{spec}{providerRef}" : '')
             . (length($h->{spec}{host} // '')        ? " --host $h->{spec}{host}"            : '');
+        my $rebuild = $n ne $first
+            && !defined(OCP::Node->rebuild_refusal($h))
+            && ($msg // '') !~ /--clean_cilium_residue/;
         print STDERR "  [!!] control plane $n is Failed" . (length($msg // '') ? ": $msg" : '') . "\n";
-        print STDERR "       the way back: ocp node rm $n --keep_machine, then $add\n";
+        print STDERR $n eq $first ? "       ocp cannot build the first control plane again yet\n"
+                   : $rebuild     ? "       the way back: ocp node rebuild $n\n"
+                   :                "       the way back: ocp node rm $n --keep_machine, then $add\n";
         count_failed($self, "control plane $n");
         push @reported, $n;
     }
@@ -1723,14 +1687,6 @@ sub remove_robocop {
         push @{ $self->{_failed_components} }, "remove $label" if ref $self;
     }
     return @found;
-}
-
-# The token the CLI decrypted from secrets.yaml, as from_cr's token argument
-# (k482, k181). The rule lives in OCP::Provider->local_token; this forwarder
-# stays for the callers that still name it here (ocp node add).
-sub local_provider_token {
-    my ($self, $prov, $secrets) = @_;
-    return OCP::Provider->local_token($prov, $secrets);
 }
 
 # Drive worker reconcile. Either poll CR phases (if robocop is running)

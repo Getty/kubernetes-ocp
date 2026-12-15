@@ -724,7 +724,7 @@ sub reconcile_components {
     # way back, counted for the exit as a Failed worker is. Not with
     # --only workers.
     unless (($self->only // '') eq 'workers') {
-        eval { OCP::Cmd::Apply::CR::check_control_plane_phases($self, $self->_k8s_api) };
+        eval { OCP::Cmd::Apply::CR::check_control_plane_phases($self, $self->_k8s_api, $config) };
         if (my $err = $@) {
             print STDERR '  [!!] Could not check control-plane phases: '.OCP::ErrorLine::cause_line($err)."\n";
             push @unresolved, 'control-plane phases';

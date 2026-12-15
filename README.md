@@ -252,6 +252,15 @@ kubelet version, IP), the GPUs each node can hand out (allocatable, with a stale
 capacity beside it) if there are any, and a drift report if the
 running cluster has diverged from `ocp.yaml` or the pinned versions.
 
+A Hetzner node whose server is gone at the provider, deleted in the Hetzner
+console or by another tool, shows up under `=== Missing servers ===`, with the
+ways out: `ocp node rebuild NAME` where that takes the node, and `ocp node rm
+NAME`, after which `ocp apply` builds a worker of `ocp.yaml`'s pools again and
+`ocp node add` a control plane. OCP cannot build the first control plane again
+yet. Nothing watches for a vanished server on its own, and `ocp status` only
+reports it. A lookup that failed is a `WARNING` on STDERR and never reported as
+missing. In `ocp status --json` it is the `missing_servers` list.
+
 `ocp status --json` prints the same facts as one canonical JSON object
 (sorted keys, no timestamps) on STDOUT, diagnostics on STDERR, so two runs can
 be compared byte for byte. `ocp health [--json]` scans all pods once (no
@@ -398,6 +407,36 @@ Unknown node 'wroker-1'.
 Available: cp-lab, otho-gpu, worker-1
 ```
 
+### Build a node again
+
+```bash
+ocp node rebuild worker-1
+ocp node rebuild worker-1 --yes   # delete a Hetzner server that still stands, without asking
+```
+
+For a node whose machine is gone or broken. Nothing watches for that, not even
+`robocop`: you say so. A `Ready` or a `Failed` node is put back to `Pending` and
+built again the way `ocp node add` builds it: by `robocop` when one runs, else
+by the command itself, which then waits for `Ready`. Back to `Pending` deletes
+the node's Kubernetes Node object and clears what the old machine left in the
+node's status, its pinned SSH host keys included, so the new machine is trusted
+on first use. The node is not drained.
+
+A Hetzner server that still stands is deleted first, with everything on it, and
+a new one is created. That is asked at the terminal; `--yes` answers it from a
+script, and without either the command deletes nothing and exits 1. A server
+that is already gone is simply created again. An `ssh` or `local` node is
+installed again on the same host.
+
+It refuses, changing nothing: the first control plane (every node joins through
+it), a control plane while no other control plane is `Ready`, and an
+observational node, one `ocp apply` only records because it joined outside OCP.
+Any other control plane is rebuilt as a rejoin.
+
+`ocp status` names the Hetzner nodes whose server no longer exists at the
+provider (see [Step 5](#step-5--see-what-you-got)), and the line says whether
+`ocp node rebuild` takes that node.
+
 ## Step 10 — Tear it down
 
 ```bash
@@ -530,8 +569,8 @@ Stated plainly, so nothing surprises you halfway through:
 
 ### Planned, not built
 
-Decided, but none of this exists yet: `ocp snapshot` and `ocp restore`,
-`ocp node rebuild`, and an RKE2 upgrade through `ocp update`.
+Decided, but none of this exists yet: `ocp snapshot` and `ocp restore`, and an
+RKE2 upgrade through `ocp update`.
 
 ## Where to read more
 

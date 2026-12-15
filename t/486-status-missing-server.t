@@ -8,9 +8,22 @@
 #   * a server that is there: no line, nothing on STDERR;
 #   * a server that is gone: one line on STDOUT under "=== Missing servers
 #     ===", naming the node, its role, the server id when one was recorded,
-#     the provider, and the way out there is (ocp node rm; ocp node rebuild
-#     is not built yet, and the line names no command that is not there) -- the
-#     first control plane too, whose OCPNode records no providerId;
+#     the provider, and the ways out -- the first control plane too, whose
+#     OCPNode records no providerId;
+#   * the ways out by the node (maintainer decision 2026-12-15; until then
+#     the line named ocp node rm alone and claimed no rebuild, because
+#     ocp node rebuild was not built): ocp node rebuild NAME where rebuild
+#     takes the node -- phase Ready or Failed, not observational, not the
+#     first control plane (k511) --, and ocp node rm NAME. After the rm, a
+#     worker of ocp.yaml's pools (OCP::Config::pool_workers) comes back with
+#     the next ocp apply; a control plane only with ocp node add, which the
+#     line names, as an apply on a cluster that exists builds no control
+#     plane; any other worker (ocp node add) is removed for good;
+#   * the first control plane gets no way out: rebuild refuses it, node add
+#     would join it through itself and apply does not build it, so the line
+#     says ocp cannot build it again yet. An earlier k486 build claimed the
+#     next ocp apply creates every node ocp.yaml lists again, control planes
+#     included -- true for pool workers only;
 #   * a lookup that fails is said on STDERR with its cause, never as missing,
 #     and the report goes on; one WARNING per cause, naming every node it hit;
 #   * a provider that cannot be built, an OCPNode list that fails, an
@@ -144,13 +157,14 @@ my $ocp = OCP->new;
 my $tmp = tempdir(CLEANUP => 1);
 
 sub project {
-    my ($name) = @_;
+    my ($name, %spec) = @_;
     my $dir = path($tmp)->child($name);
     $dir->mkpath;
     my $file = $dir->child('ocp.yaml');
     $ocp->dump_file("$file", {
         name           => 'demo',
         control_planes => [{ provider => 'hetzner', server_type => 'cx32' }],
+        %spec,
     });
     $dir->child('kubeconfig.yaml')->spew("encrypted-placeholder\n");
     return $file;
@@ -159,7 +173,8 @@ sub project {
 sub ocpnode {
     my ($name, %o) = @_;
     return {
-        metadata => { name => $name, namespace => 'ocp-system' },
+        metadata => { name => $name, namespace => 'ocp-system',
+                      ($o{synthetic} ? (annotations => { 'ocp.internal/synthetic' => 'true' }) : ()) },
         spec     => { role => $o{role} // 'worker', providerRef => $o{ref} // 'hetzner-default' },
         status   => {
             phase => $o{phase} // 'Ready',
@@ -203,7 +218,15 @@ sub run_status {
 
 sub lookups { [ map { $_->{query}{label_selector} // $_->{path} } @{ $IO->requests } ] }
 
-my $REMEDY = sub { "remove it: ocp node rm $_[0]" };
+# The ways out a line names (k486): rebuild where it takes the node, then rm
+# -- for a worker of ocp.yaml's pools the next apply creates it again, a
+# control plane comes back with node add only, the first one not at all.
+my $SPEC_RM = sub { "remove it: ocp node rm $_[0], and the next ocp apply creates it again" };
+my $CP_RM   = sub { "remove it: ocp node rm $_[0], then ocp node add $_[0] --role control-plane "
+                  . "--provider hetzner-default builds it again (ocp apply does not)" };
+my $FIRST   = 'ocp cannot build the first control plane again yet';
+my $GOOD_RM = sub { "remove it for good: ocp node rm $_[0]" };
+my $REBUILD = sub { "build it again: ocp node rebuild $_[0], or " };
 
 #### a server that is there: no line
 
@@ -252,13 +275,14 @@ subtest 'server missing: the line on STDOUT, the control plane too' => sub {
 
     my $section = "\n=== Missing servers ===\n"
         ."  police1 (control-plane): its Hetzner server no longer exists at provider hetzner-default; "
-        .$REMEDY->('police1')."\n"
+        .$FIRST."\n"
         ."  worker-1 (worker): its Hetzner server 4711 no longer exists at provider hetzner-default; "
-        .$REMEDY->('worker-1')."\n";
+        .$REBUILD->('worker-1').$GOOD_RM->('worker-1')."\n";
     ok index($out, $section) >= 0, 'one line per missing server, under its heading'
         or diag $out;
     unlike $out, qr/worker-2 \(/, 'the server that is there is not named';
-    unlike $out, qr/rebuild/, 'no ocp node rebuild named: the command is not built yet';
+    unlike $out, qr/ocp node (?:rebuild|rm|add) police1|apply creates police1/,
+        'the first control plane: no rebuild (it refuses it, k511), no rm, no apply that makes it again';
     is_deeply lookups(), [
         'ocp-cluster=demo,ocp-node=police1',
         'ocp-cluster=demo,ocp-node=worker-1',
@@ -267,6 +291,55 @@ subtest 'server missing: the line on STDOUT, the control plane too' => sub {
     is_deeply \%TOKENS, { 'cluster-token' => 1 },
         'the Secret in the cluster wins; one adapter for the provider';
     like $out, qr/Missing servers.*Kubeconfig: ocp kubeconfig -e\n\z/s, 'the report goes on after it';
+};
+
+#### the ways out, by where the node came from and what rebuild takes (k486)
+
+subtest 'the ways out: ocp.yaml or node add, rebuild where it takes the node' => sub {
+    local %TOKENS;
+    local $IO  = OCPTest::HetznerIO->new(collections => { servers => [] });
+    local $API = Local::FakeApi->new(lists => {
+        OCPNode => [
+            ocpnode('police2',  role => 'control-plane', phase => 'Failed', id => '12'),  # ocp.yaml
+            ocpnode('police3',  role => 'control-plane', id => '13'),     # ocp node add, Ready
+            ocpnode('police4',  role => 'control-plane', phase => 'Joining', id => '14'),  # ocp node add, on its way
+            ocpnode('gpu-1',    id => '21'),                              # ocp.yaml pool, Ready
+            ocpnode('gpu-2',    phase => 'Installing', id => '22'),       # ocp.yaml pool, on its way
+            ocpnode('extra',    phase => 'Failed', id => '31'),           # ocp node add, Failed
+            ocpnode('joining',  phase => 'Joining', id => '32'),          # ocp node add, on its way
+            ocpnode('observed', synthetic => 1, id => '33'),              # observational
+        ],
+        OCPNodeProvider => [ provider('hetzner-default', 'hetzner') ],
+    });
+
+    my ($rc, $out, $err, $died) = run_status(project('origins',
+        control_planes => { provider => 'hetzner', server_type => 'cx32', nodes => 2 },
+        workers        => [ { name => 'gpu', provider => 'hetzner', nodes => 2 } ]));
+    is $died, undef, 'does not die';
+    is $rc, 0, 'exit 0';
+    is $err, '', 'nothing on STDERR';
+
+    my %line = map { /\A  (\S+) \(/ ? ($1 => $_) : () } split /\n/, $out;
+    my $gone = sub { my ($n, $role, $id) = @_;
+        "  $n ($role): its Hetzner server $id no longer exists at provider hetzner-default; " };
+    is $line{police2}, $gone->('police2', 'control-plane', 12).$REBUILD->('police2').$CP_RM->('police2'),
+        'police2 of ocp.yaml, Failed: rebuild, or rm then node add -- apply builds no control plane';
+    is $line{police3}, $gone->('police3', 'control-plane', 13).$REBUILD->('police3').$CP_RM->('police3'),
+        'a control plane of node add: rebuild, or rm then node add';
+    is $line{police4}, $gone->('police4', 'control-plane', 14).$CP_RM->('police4'),
+        'a control plane of node add still Joining: no rebuild, rm then node add';
+    unlike $out, qr/ocp node rm police\d, and the next ocp apply/,
+        'no control plane is promised to the next ocp apply';
+    is $line{'gpu-1'}, $gone->('gpu-1', 'worker', 21).$REBUILD->('gpu-1').$SPEC_RM->('gpu-1'),
+        'a pool worker, Ready: rebuild, or rm and the next apply makes it again';
+    is $line{'gpu-2'}, $gone->('gpu-2', 'worker', 22).$SPEC_RM->('gpu-2'),
+        'a pool worker still Installing: no rebuild (it refuses that phase)';
+    is $line{extra}, $gone->('extra', 'worker', 31).$REBUILD->('extra').$GOOD_RM->('extra'),
+        'a node add worker, Failed: rebuild, or rm for good';
+    is $line{joining}, $gone->('joining', 'worker', 32).$GOOD_RM->('joining'),
+        'a node add worker still Joining: no rebuild, rm for good';
+    is $line{observed}, $gone->('observed', 'worker', 33).$GOOD_RM->('observed'),
+        'an observational node: no rebuild (it refuses one)';
 };
 
 #### a lookup that fails: STDERR, never missing

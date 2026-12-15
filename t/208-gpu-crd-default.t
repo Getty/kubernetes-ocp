@@ -138,6 +138,8 @@ subtest 'workers from ocp.yaml on a gpu.enabled: true cluster' => sub {
     my $config = bless { workers => [ { name => 'gpu', provider => 'ssh', host => 'crag.lan' } ] },
                        'FakeConfig208';
     { no strict 'refs'; *{'FakeConfig208::workers'} = sub { $_[0]{workers} } }
+    # The worker names are OCP::Config's rule (pool_workers, k486): the real one.
+    { no strict 'refs'; *{'FakeConfig208::pool_workers'} = \&OCP::Config::pool_workers }
     my ($cr) = OCP::Cmd::Apply::CR::worker_ocpnodes($config);
     my $stored = apply_schema_defaults($spec_schema, { %{ $cr->{spec} } });
     ok !exists $stored->{gpu}, 'no spec.gpu after defaulting';

@@ -20,7 +20,8 @@
 #      order, one STDOUT line each; 404 silent; another failure an [!!] with
 #      the cause, counted in {_failed_components}, the next still tried; dry
 #      run reads only and says "would remove".
-#   6. local_provider_token: the local token for hetzner-default only.
+#   6. OCP::Provider->local_token, as apply calls it: the local token for
+#      hetzner-default only; Apply::CR keeps no forwarder of it (k486).
 #
 # Network-free and cluster-free: the API is a fake that keeps objects by
 # kind/name and records every call.
@@ -460,23 +461,25 @@ subtest 'remove_robocop, dry run: reads only, says "would remove"' => sub {
     is_deeply $apply->{_failed_components} // [], [], 'a dry run counts no failure';
 };
 
-# --- 6. local_provider_token ------------------------------------------------
+# --- 6. local_token ---------------------------------------------------------
 
-subtest 'local_provider_token: hetzner-default only' => sub {
+subtest 'OCP::Provider->local_token: hetzner-default only' => sub {
     my $default = { metadata => { name => 'hetzner-default' }, spec => { type => 'hetzner' } };
     my $added   = { metadata => { name => 'other-project' },   spec => { type => 'hetzner' } };
     my $ssh     = { metadata => { name => 'hetzner-default' }, spec => { type => 'ssh' } };
-    is_deeply [ OCP::Cmd::Apply::CR::local_provider_token(undef, $default, FakeSecrets->new) ],
+    is_deeply [ OCP::Provider->local_token($default, FakeSecrets->new) ],
         [ token => $TOKEN ], 'hetzner-default: the local token';
     my $asked = 0;
-    is_deeply [ OCP::Cmd::Apply::CR::local_provider_token(undef, $added,
+    is_deeply [ OCP::Provider->local_token($added,
         sub { $asked++; FakeSecrets->new }) ], [], 'a provider from ocp provider add: none (k181)';
     is $asked, 0, 'and the secrets were not even opened';
-    is_deeply [ OCP::Cmd::Apply::CR::local_provider_token(undef, $ssh, FakeSecrets->new) ], [], 'not hetzner: none';
-    is_deeply [ OCP::Cmd::Apply::CR::local_provider_token(undef, $default, sub { FakeSecrets->new }) ],
+    is_deeply [ OCP::Provider->local_token($ssh, FakeSecrets->new) ], [], 'not hetzner: none';
+    is_deeply [ OCP::Provider->local_token($default, sub { FakeSecrets->new }) ],
         [ token => $TOKEN ], 'a code ref for the secrets: called for hetzner-default';
-    is_deeply [ OCP::Cmd::Apply::CR::local_provider_token(undef, $default, sub { die "no secrets.yaml\n" }) ],
+    is_deeply [ OCP::Provider->local_token($default, sub { die "no secrets.yaml\n" }) ],
         [], 'no token to read: none, no death';
+    ok !OCP::Cmd::Apply::CR->can('local_provider_token'),
+        'Apply::CR forwards no local_provider_token: the rule has one home (k486)';
 };
 
 subtest 'cli_reconcile_workers hands from_cr the local token for hetzner-default only' => sub {

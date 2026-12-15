@@ -243,6 +243,8 @@ subtest 'the CLI creates worker OCPNodes with the finalizer' => sub {
         { provider => 'ssh', host => 'box.lan' },
     ] }, 'FakeConfig';
     { no strict 'refs'; *{'FakeConfig::workers'} = sub { $_[0]{workers} } }
+    # The worker names are OCP::Config's rule (pool_workers, k486): the real one.
+    { no strict 'refs'; *{'FakeConfig::pool_workers'} = \&OCP::Config::pool_workers }
     my @crs = OCP::Cmd::Apply::CR::worker_ocpnodes($config);
     is scalar @crs, 3, 'three workers';
     is_deeply $_->{metadata}{finalizers}, [ $F ],

@@ -580,11 +580,16 @@ sub _drift_lines {
 # node has one only when it recorded a providerId (_server_expected).
 my %BUILT_PHASES = map { $_ => 1 } qw( Installing Joining Ready );
 
+# The phases ocp node rebuild takes a node in: OCP::Node's @REBUILD_PHASES,
+# named here because OCP::Node loads Rex and ocp status must not (t/391,
+# t/395). t/486-ocpnode-names.t holds _rebuild_offered to
+# OCP::Node->rebuild_refusal.
+my %REBUILD_PHASES = map { $_ => 1 } qw( Ready Failed );
+
 # The missing-server section's lines, one per OCPNode whose Hetzner server
 # the provider no longer has. robocop does no monitoring and ocp status only
-# reports (k486): nothing is changed, and the line names the way out there
-# is, `ocp node rm` (`ocp node rebuild`, k486's other half, is not built
-# yet; the line names no command that is not there). One provider lookup per Hetzner node
+# reports (k486): nothing is changed, and the line names the ways out there
+# are (_missing_server_line). One provider lookup per Hetzner node
 # -- by its ocp-cluster/ocp-node labels, OCP::Provider::Hetzner's
 # server_exists, the lookup create_server keeps itself idempotent with --, so
 # the first control plane counts too, whose OCPNode records no providerId.
@@ -593,7 +598,15 @@ my %BUILT_PHASES = map { $_ => 1 } qw( Installing Joining Ready );
 # the exit code is left alone, as for the other reads of this command.
 sub _missing_server_lines {
     my ($self, $config, $api) = @_;
-    return map { $self->_missing_server_line($_) } @{ $self->_missing_server_entries($config, $api) };
+    my $missing = $self->_missing_server_entries($config, $api);
+    return unless @$missing;
+
+    # The workers the next ocp apply creates again once their OCPNode is gone
+    # (OCP::Config::pool_workers): an apply on a cluster that exists builds
+    # the missing workers of ocp.yaml's pools, and no control plane.
+    my %pool_worker = map { $_->{name} => 1 } $config->pool_workers;
+    my $first       = $config->control_plane_node_name(0);
+    return map { $self->_missing_server_line($_, $pool_worker{ $_->{name} }, $first) } @$missing;
 }
 
 # The missing servers both forms report, after STDERR said what could not be
@@ -605,13 +618,45 @@ sub _missing_server_entries {
     return $missing;
 }
 
+# One missing server, and the ways out (k486, maintainer decision
+# 2026-12-15). The first control plane $first has none in OCP: every node
+# joins through it, ocp node rebuild refuses it (k511), and neither ocp apply
+# nor ocp node add builds it again. Any other node: ocp node rebuild where it
+# takes the node (_rebuild_offered; the server is gone, so it deletes none),
+# and ocp node rm. After that a worker of ocp.yaml's pools ($pool_worker)
+# comes back with the next ocp apply; a control plane only through ocp node
+# add, as an apply on a cluster that exists builds no control plane; any
+# other worker (one ocp node add made) is removed for good.
 sub _missing_server_line {
-    my ($self, $m) = @_;
+    my ($self, $m, $pool_worker, $first) = @_;
     my $name = $m->{name};
-    return '  '.$name.' ('.$m->{role}.'): its Hetzner server'
+    my $line = '  '.$name.' ('.$m->{role}.'): its Hetzner server'
         .(defined $m->{server_id} ? ' '.$m->{server_id} : '')
-        .' no longer exists at provider '.$m->{provider}
-        ."; remove it: ocp node rm $name";
+        .' no longer exists at provider '.$m->{provider};
+    return $line.'; ocp cannot build the first control plane again yet'
+        if $name eq $first;
+    $line .= $self->_rebuild_offered($m->{node}, $first)
+        ? '; build it again: ocp node rebuild '.$name.', or'
+        : ';';
+    return $line.' remove it: ocp node rm '.$name
+        .', then ocp node add '.$name.' --role control-plane --provider '.$m->{provider}
+        .' builds it again (ocp apply does not)'
+        if $m->{role} eq 'control-plane';
+    return $line.($pool_worker
+        ? ' remove it: ocp node rm '.$name.', and the next ocp apply creates it again'
+        : ' remove it for good: ocp node rm '.$name);
+}
+
+# Whether ocp node rebuild takes the OCPNode $node, as far as its object
+# says: OCP::Node->rebuild_refusal's rule (not observational, phase Ready or
+# Failed), and not the first control plane $first, which every node joins
+# through and rebuild refuses (k511). Another control plane is rebuilt when
+# the cluster has a Ready one beside it; rebuild says so when it has not.
+sub _rebuild_offered {
+    my ($self, $node, $first) = @_;
+    return 0 if ($node->{metadata}{name} // '') eq $first;
+    return 0 if (($node->{metadata}{annotations} // {})->{'ocp.internal/synthetic'} // '') eq 'true';
+    return $REBUILD_PHASES{ ($node->{status} // {})->{phase} // 'Pending' } ? 1 : 0;
 }
 
 # One WARNING per cause, naming every node it kept from being checked: a
@@ -628,8 +673,9 @@ sub _say_unchecked_servers {
     return;
 }
 
-# ([ { name, role, provider, server_id } ], [ { name, why } ]): the nodes
-# whose server is gone, and the ones that could not be checked.
+# ([ { name, role, provider, server_id, node } ], [ { name, why } ]): the
+# nodes whose server is gone (node: the OCPNode), and the ones that could
+# not be checked.
 sub _missing_servers {
     my ($self, $config, $api) = @_;
 
@@ -679,6 +725,7 @@ sub _missing_servers {
             role      => $node->{spec}{role} // 'worker',
             provider  => $ref,
             server_id => $id,
+            node      => $node,
         } unless $server;
     }
     return (\@missing, \@unchecked);
@@ -1034,7 +1081,8 @@ C<ocp status> is the read-only inspection command for a project.  It prints
 the spec summary (cluster name, distribution + pinned version, control planes,
 worker pools) from C<ocp.yaml> and, when the cluster has been deployed, the
 live state from the Kubernetes API: node name, Ready/NotReady, role labels,
-kubelet version, InternalIP, the GPUs each node can hand out and any
+kubelet version, InternalIP, the GPUs each node can hand out, the Hetzner
+nodes whose server is gone at the provider (L</MISSING SERVERS>) and any
 L<OCP::Drift> entries that the spec or version manifest disagree with.
 A worker pool shows how many machines it has, in both forms, as many as
 C<ocp apply> makes workers of: an ssh pool the ones it names, its C<nodes:>
@@ -1177,6 +1225,87 @@ serve C<resource.k8s.io/v1> says so; a read that fails shows "unknown" in the
 report and the API error on STDERR.  A cluster without an AMD node prints the
 section as before and reads none of these objects.  C<--json> carries the
 same as its C<amd_gpu> object, see L</JSON OUTPUT>.
+
+=head1 MISSING SERVERS
+
+Nothing watches for a Hetzner server that vanished -- deleted in the Hetzner
+console, by another tool or by hand -- not even robocop.  C<ocp status>
+looks, and prints one line per node it finds without its server under
+C<=== Missing servers ===>, after the GPU section and before the drift
+section.  The section is there only when there is such a node, and not at all
+when the cluster has no nodes ("No nodes found in cluster").  It only reports:
+nothing is changed, and the exit code is left alone.
+
+The nodes looked at are the C<OCPNode>s of C<ocp-system> that stand on a
+server: those in phase C<Installing>, C<Joining> or C<Ready>, and a C<Failed>
+one only when it recorded a C<status.providerId>.  A node in C<Pending>,
+C<Provisioning> or C<Terminating> has no server to ask for.  The provider is
+the node's C<spec.providerRef>, an C<OCPNodeProvider> of type C<hetzner> (a CR
+without a type counts as one); C<ssh> and C<local> nodes are not looked up at
+all.  The first control plane is looked at too, although its C<OCPNode>
+records no C<status.providerId>.  Each lookup is one call to
+L<OCP::Provider::Hetzner/server_exists> -- the server is found by its
+C<ocp-cluster> and C<ocp-node> labels, as C<create_server> finds it -- with the
+token C<ocp node rm> uses: the provider CR's Secret, else the one in
+F<secrets.yaml>.
+
+A line names the node, its role, the server id (left out where the C<OCPNode>
+recorded none, as for the first control plane) and the C<OCPNodeProvider>, and
+then the ways out, which depend on the node:
+
+    === Missing servers ===
+      worker-1 (worker): its Hetzner server 12345678 no longer exists at provider hetzner-default; build it again: ocp node rebuild worker-1, or remove it: ocp node rm worker-1, and the next ocp apply creates it again
+      gpu-1 (worker): its Hetzner server 12345679 no longer exists at provider hetzner-default; build it again: ocp node rebuild gpu-1, or remove it for good: ocp node rm gpu-1
+      police2 (control-plane): its Hetzner server 12345680 no longer exists at provider hetzner-default; build it again: ocp node rebuild police2, or remove it: ocp node rm police2, then ocp node add police2 --role control-plane --provider hetzner-default builds it again (ocp apply does not)
+      police1 (control-plane): its Hetzner server no longer exists at provider hetzner-default; ocp cannot build the first control plane again yet
+
+=over 4
+
+=item * C<build it again: ocp node rebuild NAME, or> is there where
+C<ocp node rebuild> takes the node as far as its C<OCPNode> says (the
+L<OCP::Node/rebuild_refusal> rule): a C<Ready> or C<Failed> node that is not
+observational, and not the first control plane, which every node joins through.
+Another control plane is offered it as well; C<ocp node rebuild> itself says
+so when the cluster has no other C<Ready> control plane.  The server is gone,
+so the rebuild deletes none.  Without it, the line goes on straight with the
+second way out.
+
+=item * C<remove it: ocp node rm NAME, and the next ocp apply creates it
+again> is for a worker of the pools of F<ocp.yaml> (L<OCP::Config/pool_workers>):
+an C<ocp apply> on a cluster that exists creates the C<OCPNode> of such a
+worker again, and builds it.
+
+=item * C<remove it: ocp node rm NAME, then ocp node add NAME --role
+control-plane --provider PROVIDER builds it again (ocp apply does not)> is for
+a control plane other than the first, whether F<ocp.yaml> lists it or
+C<ocp node add> made it: an C<ocp apply> on a cluster that exists builds no
+control plane, it only waits for the Nodes of those F<ocp.yaml> lists.
+
+=item * C<remove it for good: ocp node rm NAME> is for any other worker, one
+C<ocp node add> made: nothing creates it again.
+
+=item * C<ocp cannot build the first control plane again yet> is all the line
+says for the first control plane: every node joins the cluster through it,
+C<ocp node rebuild> refuses it, and neither C<ocp apply> nor C<ocp node add>
+builds it again.  Its line is seldom seen, as C<ocp status> reaches the cluster
+through that same control plane.
+
+=back
+
+A lookup that could not be made is never reported as missing.  It is a
+C<WARNING> on STDERR with its cause, once per cause, naming every node it kept
+from being checked (a token the API refuses fails every lookup of its provider
+the same way):
+
+    WARNING: Cannot check whether the Hetzner server of worker-1, worker-2 still exists: provider hetzner-default: ...
+
+So is a node whose C<OCPNodeProvider> does not exist (only when the node
+recorded a server id), and a failed list of the C<OCPNode>s
+(C<WARNING: Cannot check whether the Hetzner servers of the cluster still
+exist: could not list OCPNode in ocp-system: ...>).  A cluster without the
+C<OCPNode> CRD has no nodes to check, and says nothing here; the drift section
+names the CRD.  C<--json> carries the section as C<missing_servers>, see
+L</JSON OUTPUT>.
 
 =head1 JSON OUTPUT
 
@@ -1321,6 +1450,29 @@ was read.
 =back
 
 A read that fails here is told on STDERR and leaves the exit code alone.
+
+Once the API answered, the object carries C<missing_servers> as well, the
+text form's L</MISSING SERVERS> section (earlier builds did not have it):
+
+    "missing_servers" : [
+       {
+          "name" : "worker-1",
+          "provider" : "hetzner-default",
+          "role" : "worker",
+          "server_id" : "12345678"
+       }
+    ]
+
+It is a list of C<{ name, role, provider, server_id }>, sorted by name, one
+entry per node whose Hetzner server is gone at the provider.  C<provider> is
+the name of the node's C<OCPNodeProvider>, C<server_id> is C<null> where the
+C<OCPNode> recorded none (the first control plane).  The key is there whenever
+the cluster API answered -- also when drift detection died and the object
+carries an C<error> -- and is C<[]> when no server is missing.  A node that
+could not be checked is not in it; its C<WARNING> is on STDERR, as in the text
+form, and the exit code does not depend on the list.  The ways out the text
+form's line names are not in the object: it says which node, not what to do
+about it.
 
 =method execute
 
