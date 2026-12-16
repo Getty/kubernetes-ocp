@@ -1,0 +1,26 @@
+---
+class: standard
+completed: 2026-12-16T03:10:52Z
+created: 2026-12-15T10:44:52Z
+id: 515
+priority: medium
+started: 2026-12-15T14:14:59Z
+status: done
+tags:
+- node
+- safety
+title: ocp node rm accepts the first control plane without a refusal
+updated: 2026-12-16T03:10:52Z
+---
+
+Found 2026-12-15 during k486 (ocp-worker check of lib/OCP/Cmd/Node/Rm.pm). ocp node rm has no refusal for any control plane, the first one (control_plane_node_name(0), police1) included. Without --keep_machine it deletes the server, the Kubernetes Node (RKE2/K3s drop its etcd member with it) and the OCPNode. police1 is the node every join goes through (ocp node add --role control-plane joins via it), OCPs API client talks only to its address (see k514), and no OCP command builds it again (ocp node rebuild refuses it, k511). Needs a maintainer decision: refuse police1 in node rm, ask with --yes / terminal confirmation naming the consequences, or leave as is. Done when the decision is built and t/ covers it.
+
+2026-12-15 14:14 MAINTAINER DECISION 2026-12-15 (via hub): ocp node rm refuses the first control plane as long as k511 (rejoin through another control plane) is not built. The message does not name k511; it says why: every join and OCP's API access go through it.
+
+2026-12-15 14:19 Built: OCP::Cmd::Node::Rm refuses the control-plane OCPNode named as OCP::Config control_plane_node_name(0) right after the OCPNode read, before the cluster lock, the release read, the provider and any write. Also with --keep-machine (the Node and its etcd member go either way; an extra line says so). Gated on spec.role control-plane, so a worker removal reads nothing of ocp.yaml for it. Name rule is distribution-independent (police1 for hetzner/local in RKE2 and K3s, the host's node name for an ssh first CP, dashed for an IP), same as bootstrap's cp_identity. No existing test removed a control plane through node rm, so no claim was replaced. New test t/515-node-rm-first-control-plane.t.
+
+2026-12-16 02:00 Verified. Binding: DOCKER_BUILDKIT=0 make test TESTS="t/515 t/18c t/438 t/463 t/470 t/482 t/494 t/495 t/507 t/75 t/399 t/400 t/406 t/395 t/23 t/231 t/107 t/366 t/43 t/51 t/76 t/30 t/486" TEST_TIMEOUT=0 -> Files=23, Tests=315, PASS, exit 0. Mutants (Rex loaded first, %INC asserted at the mutant tree), all killed: refusal dropped (12 failing), refusal after the lock (10), control_plane_node_name(1) (14), --keep-machine bypass (6), role gate dropped (1), literal 'police1' instead of the spec name (5). Message: three reasons, no card id; with --keep-machine an extra line saying the Kubernetes Node would go all the same (not 'etcd member': a K3s SQLite cluster has none). Prose: POD of Rm.pm, README Step 9 + missing-servers paragraph, docs/configuration.md control-plane rebuild bullet, ocp-usage references/commands.md node rm entry. Not done, on purpose: no spec_paths for control_planes[0] (a malformed control_planes falls back to police1 without Perl text; declaring them would make every node rm refuse over a control_planes line). Known limit: an adopted legacy cluster whose first CP OCPNode carries the Kubernetes node name rather than control_plane_node_name(0) is not matched, same as node rebuild.
+
+2026-12-16 02:00 Done: ocp node rm refuses the first control plane (control-plane OCPNode named control_plane_node_name(0)) before lock/provider/writes, --keep-machine included; new t/515; POD/README/configuration.md/ocp-usage prose. Binding make test on 23 files green (315 tests); 6 mutants killed. Proposed subject: 'OCP::Cmd::Node::Rm: ocp node rm refuses the first control plane, --keep-machine or not (k515)'.
+
+2026-12-16 03:10 Committed as c438d089.
