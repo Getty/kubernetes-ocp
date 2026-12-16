@@ -4,6 +4,7 @@ package OCPTest::Rexfile;
 use strict;
 use warnings;
 use Carp qw( croak );
+use Digest::SHA ();
 use Path::Tiny qw( path );
 
 # share/Rexfile is a Rex script, not a module: it only runs under `rex`, over
@@ -80,6 +81,9 @@ our @LIBRARY = qw(
   Rex::Rancher::Distribution::remove_bare_containerd_template
   Rex::Rancher::Distribution::heal_bare_containerd_template
   Rex::Rancher::Uninstall::check_cilium_residue
+  Rex::Rancher::Etcd::save_etcd_snapshot
+  Rex::Rancher::Etcd::fetch_etcd_snapshot
+  Rex::Rancher::Etcd::delete_etcd_snapshot
   Rex::GPU::Detect::Sysfs::detect
   Rex::GPU::NVIDIA::install_driver
   Rex::GPU::NVIDIA::install_container_toolkit
@@ -88,6 +92,10 @@ our @LIBRARY = qw(
   Rex::GPU::AMD::install_driver
   Rex::GPU::AMD::verify_amd
 );
+
+# What the fetch recorder delivers, and in pieces of how many bytes.
+our $SNAPSHOT       = 'etcd snapshot bytes, every Secret in plaintext';
+our $SNAPSHOT_CHUNK = 7;
 
 # What a recorder returns without %LIB_CODE: 1, except where the Rexfile uses
 # the answer. A host without a GPU, by default.
@@ -100,6 +108,22 @@ our %LIB_DEFAULT = (
   # which a test switches with `local *Rex::GPU::amd_class`.
   'Rex::GPU::AMD::install_driver' => sub { 'present' },
   'Rex::GPU::AMD::verify_amd'     => sub { +{ ok => 1, gpus => [] } },
+  # etcd snapshots (k483): a save writes NAME-NODE-UNIXTS into the default
+  # snapshot directory; a fetch hands $SNAPSHOT to `to` in pieces of
+  # $SNAPSHOT_CHUNK bytes (or chunk_size) and returns what the library does.
+  'Rex::Rancher::Etcd::save_etcd_snapshot' => sub {
+    my ( %o ) = @_;
+    return '/var/lib/rancher/'.( $o{distribution} // 'rke2' ).'/server/db/snapshots/'
+      . $o{name}.'-police1-1765756800';
+  },
+  'Rex::Rancher::Etcd::fetch_etcd_snapshot' => sub {
+    my ( %o ) = @_;
+    my $chunk = $o{chunk_size} || $SNAPSHOT_CHUNK;
+    for ( my $at = 0; $at < length $SNAPSHOT; $at += $chunk ) {
+      $o{to}->( substr $SNAPSHOT, $at, $chunk );
+    }
+    return { path => $o{path}, size => length $SNAPSHOT, sha256 => Digest::SHA::sha256_hex($SNAPSHOT) };
+  },
 );
 
 my $loaded;

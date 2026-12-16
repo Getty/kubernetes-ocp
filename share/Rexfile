@@ -37,6 +37,10 @@ use Rex::Rancher::Distribution ();
 # refusal names OCP's switch and the switch clears instead (k406).
 use Rex::Rancher::Uninstall ();
 use Rex::Rancher::K8s ();
+# etcd snapshots (k483): save, fetch, delete; the framing on the way to
+# OCP::Rex comes from OCP's lib/, like OCP::BooleanEq.
+use Rex::Rancher::Etcd ();
+use OCP::Rex::SnapshotStream ();
 use Rex::GPU::Detect::Sysfs ();
 use Rex::GPU::NVIDIA ();
 # Rex::GPU itself only for its feature flag: Rex::GPU->can('amd_class') says
@@ -650,6 +654,105 @@ task "convert_k3s_datastore", sub {
         unless $after eq 'etcd';
     say "[STEP] The K3s server runs on embedded etcd";
 };
+
+# An etcd snapshot of the cluster, brought home and gone from the host (k483):
+# save, fetch, delete, in that order, on the first control plane with its
+# service running. The distribution's own etcd-snapshot does the snapshot
+# (Rex::Rancher::Etcd, rex-rancher k127); the bytes go to OCP::Rex as they
+# arrive, framed on file descriptor 3 (OCP::Rex::SnapshotStream), never on
+# stdout -- OCP::Rex prints that on --verbose and on a failure -- and never
+# through a file on either side.
+#
+# The snapshot holds every Secret of the cluster in plaintext, so:
+#   - the delete runs also when the fetch failed, or this process is
+#     interrupted or loses OCP::Rex at the other end of the pipe (TERM/INT and
+#     a write into a closed pipe become a die inside the fetch); only the
+#     delete record tells OCP::Rex the file is gone;
+#   - Rex's debug log (OCP_REX_DEBUG) is off while the task runs: it logs
+#     every command's output, the base64 of each chunk.
+#
+# Refuses, before the host is touched: a missing distribution or name, and a
+# file descriptor 3 that is not a pipe (run outside OCP::Rex, or into a file).
+# Then, before the save, Rex::Rancher's refusals: K3s on SQLite (said with
+# OCP's way out, kubernetes.etcd), no server on embedded etcd on this host.
+# Every die is one line: OCP::Rex reads the reason off Rex's ERROR lines, and
+# only a message's first line carries that prefix.
+desc "Take an etcd snapshot, stream it to OCP::Rex (fd 3) and delete it on the host";
+task "etcd_snapshot", sub {
+    my $params = task_params(shift);
+    my $distribution = $params->{distribution}
+        or die "distribution required (rke2 or k3s)\n";
+    my $name = $params->{name}
+        or die "name required (OCP::Rex->etcd_snapshot_name)\n";
+    my $out = OCP::Rex::SnapshotStream->open_channel;
+
+    local $Rex::Logger::debug = 0;
+    local $SIG{PIPE} = 'IGNORE';
+    local $SIG{TERM} = sub { die "interrupted (TERM)\n" };
+    local $SIG{INT}  = sub { die "interrupted (INT)\n" };
+
+    OCP::Rex::SnapshotStream->write_magic($out);
+    my $path = eval {
+        Rex::Rancher::Etcd::save_etcd_snapshot(distribution => $distribution, name => $name);
+    };
+    die _etcd_snapshot_save_refused($@, $distribution) unless defined $path;
+    say "[STEP] etcd snapshot saved on the host: $path";
+
+    # From here on the file is on the host: nothing leaves this task before
+    # the delete has run.
+    my $fetched = eval {
+        OCP::Rex::SnapshotStream->write_saved($out, $path);
+        my $seq = 0;
+        my $got = Rex::Rancher::Etcd::fetch_etcd_snapshot(
+            distribution => $distribution,
+            path         => $path,
+            to           => sub { OCP::Rex::SnapshotStream->write_data($out, $seq++, $_[0]) },
+            ($params->{chunk_size} ? (chunk_size => $params->{chunk_size}) : ()),
+        );
+        OCP::Rex::SnapshotStream->write_end($out, $got->{size}, $got->{sha256});
+        $got;
+    };
+    my $fetch_error = $fetched ? undef : ($@ || "unknown error\n");
+
+    my $deleted = eval {
+        Rex::Rancher::Etcd::delete_etcd_snapshot(distribution => $distribution, path => $path);
+        1;
+    };
+    my $delete_error = $deleted ? undef : ($@ || "unknown error\n");
+    # Said once it is true; a reader gone by now changes nothing on the host.
+    eval { OCP::Rex::SnapshotStream->write_deleted($out) } if $deleted;
+    # The end of the stream for OCP::Rex, whatever Rex still does after.
+    close $out;
+
+    die 'The etcd snapshot fetch failed: ' . _one_line($fetch_error)
+      . ($deleted ? "; the snapshot was deleted on the host"
+                  : "; deleting it on the host failed too: " . _one_line($delete_error))
+      . "\n" if defined $fetch_error;
+    die 'The etcd snapshot arrived, but deleting it on the host failed: '
+      . _one_line($delete_error) . "\n" unless $deleted;
+
+    say "[STEP] etcd snapshot fetched ($fetched->{size} bytes, sha256 $fetched->{sha256}) "
+      . "and deleted on the host";
+};
+
+# A refused or failed save, in one line. K3s on SQLite is told OCP's way to
+# embedded etcd instead of the library's (install_server with cluster_init).
+sub _etcd_snapshot_save_refused {
+    my ($err, $distribution) = @_;
+    $err ||= "unknown error\n";
+    return "The $distribution server on this host runs on SQLite, which has no etcd to "
+         . "snapshot: set kubernetes.etcd: true in ocp.yaml and run ocp update, which converts "
+         . "it to embedded etcd. Nothing was changed.\n"
+        if $err =~ /\bruns on SQLite\b/;
+    return 'The etcd snapshot was not taken: ' . _one_line($err) . "\n";
+}
+
+# A message on one line: its lines joined, the library's indented tails too.
+sub _one_line {
+    my ($msg) = @_;
+    my @lines = grep { length } map { s/\A\s+|\s+\z//gr } split /\n/, $msg // '';
+    return join ' / ', @lines;
+}
 
 # A control plane: the first server, or with `server` another one joining its
 # embedded etcd (k8, RKE2 only -- OCP::Node refuses a k3s one). The first RKE2

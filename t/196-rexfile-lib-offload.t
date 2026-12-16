@@ -69,6 +69,8 @@ subtest 'the Rexfile declares the tasks OCP runs, and no others' => sub {
         # OCP::Rex::server_datastore (kubernetes.etcd drift) and
         # OCP::Rex::convert_server_datastore (`ocp update`'s conversion, k490)
         detect_server_datastore => 1, convert_k3s_datastore => 1,
+        # OCP::Rex::take_etcd_snapshot: save, fetch, delete (k483)
+        etcd_snapshot => 1,
         # inside the install tasks: do_task (prepare_node, install_nvidia), or
         # called as a function where the value has to come back (detect_gpu,
         # install_amd: the GPU node labels, k249)
@@ -80,6 +82,8 @@ subtest 'the Rexfile declares the tasks OCP runs, and no others' => sub {
     ok !OCP::Rex->can($_), "OCP::Rex has no $_" for qw( get_kubeconfig get_token );
     ok(OCP::Rex->can('fetch_kubeconfig_ssh'),
         'the kubeconfig still comes off the node over SSH');
+    ok(OCP::Rex->can('take_etcd_snapshot'),
+        'etcd_snapshot has its caller in OCP::Rex');
 };
 
 # --- 2. the API wait ---------------------------------------------------------

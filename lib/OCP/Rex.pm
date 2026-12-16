@@ -15,6 +15,7 @@ use OCP::KnownHosts;
 use OCP::Share;
 use OCP::SSH;
 use OCP::Versions;
+use OCP::Rex::SnapshotStream;
 use Config qw(%Config);
 
 # The lib/ tree this module was loaded from, which the rex child needs for
@@ -112,6 +113,16 @@ sub _ensure_host_key {
 
 sub run_task {
     my ($self, $task, %params) = @_;
+    return $self->_run_task($task, \%params);
+}
+
+# run_task, plus what only this class asks of a run: `stream`, a code ref
+# that gets what the child writes to its file descriptor 3, piece by piece as
+# it arrives -- the channel the etcd snapshot comes home on, away from the
+# stdout and stderr this method reads and prints (k483, OCP::Rex::SnapshotStream).
+sub _run_task {
+    my ($self, $task, $params, %opt) = @_;
+    my %params = %$params;
 
     $self->_ensure_host_key;
 
@@ -178,6 +189,7 @@ sub run_task {
     print "Command: ", join(' ', @cmd), "\n" if $self->verbose;
 
     my ($out, $err) = ('', '');
+    my @stream = $opt{stream} ? ('3>', $opt{stream}) : ();
     my $success;
     if ($debug) {
         # Tee each chunk: print it to STDERR the moment it arrives, and keep
@@ -188,9 +200,10 @@ sub run_task {
         # see where it stopped. IPC::Run's coderef sinks give live + collected.
         $success = run \@cmd, \undef,
             '>',  sub { my $c = shift; print STDERR $c; $out .= $c },
-            '2>', sub { my $c = shift; print STDERR $c; $err .= $c };
+            '2>', sub { my $c = shift; print STDERR $c; $err .= $c },
+            @stream;
     } else {
-        $success = run \@cmd, \undef, \$out, \$err;
+        $success = run \@cmd, \undef, \$out, \$err, @stream;
     }
 
     # What a failed task says: Rex's own ERROR lines, each message once, minus
@@ -642,6 +655,175 @@ C<k3s> and with C<server>. Returns C<1>.
 
 =cut
 
+# --- etcd snapshot (k483) ----------------------------------------------------
+
+# The name a snapshot is saved under: cluster, OCP release and the time, in
+# the characters Rex::Rancher::Etcd accepts (A-Z a-z 0-9 . _ -, at most 100,
+# starting with a letter or digit). K3s/RKE2 append -NODE-UNIXTS to it.
+sub etcd_snapshot_name {
+    my ($self, %opts) = @_;
+    my $clean = sub {
+        my ($v) = @_;
+        $v = '' unless defined $v;
+        $v =~ s/[^A-Za-z0-9._-]+/-/g;
+        $v =~ s/\A[._-]+|[._-]+\z//g;
+        return $v;
+    };
+    my $cluster = $clean->($opts{cluster});
+    my $release = $clean->($opts{release});
+    die "etcd_snapshot_name needs the cluster's name\n" unless length $cluster;
+    die "etcd_snapshot_name needs the OCP release\n"    unless length $release;
+    my @t = gmtime($opts{time} // time);
+    my $stamp = sprintf '%04d%02d%02dT%02d%02d%02dZ',
+        $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0];
+    # ocp- + -release + -stamp; the cluster's name gives way when it is long
+    my $room = 100 - length("ocp--$release-$stamp");
+    die "etcd_snapshot_name: the release '$release' leaves no room for the cluster's name\n"
+        if $room < 1;
+    $cluster = $clean->(substr $cluster, 0, $room) || substr($cluster, 0, 1);
+    return "ocp-$cluster-$release-$stamp";
+}
+
+sub snapshot_stream_class { 'OCP::Rex::SnapshotStream' }
+
+sub take_etcd_snapshot {
+    my ($self, %opts) = @_;
+    my $distribution = $opts{distribution}
+        or die "take_etcd_snapshot needs distribution (rke2 or k3s)\n";
+    my $name = $opts{name}
+        or die "take_etcd_snapshot needs name (etcd_snapshot_name)\n";
+
+    # A `to` that is neither a code ref nor an open filehandle dies here,
+    # before any task runs.
+    my $stream = $self->snapshot_stream_class->new(to => $opts{to});
+
+    my $ran = eval {
+        $self->_run_task('etcd_snapshot', {
+            distribution => $distribution,
+            name         => $name,
+            (defined $opts{chunk_size} ? (chunk_size => $opts{chunk_size}) : ()),
+        }, stream => sub { $stream->feed($_[0]) });
+        1;
+    };
+    my $task_error = $ran ? undef : ($@ || "Rex task 'etcd_snapshot' failed\n");
+    $stream->finish;
+
+    return {
+        name   => $name,
+        path   => $stream->path,
+        size   => $stream->size,
+        sha256 => $stream->sha256,
+    } if $ran && $stream->complete && $stream->deleted && !$stream->sink_error;
+
+    # What went wrong, the task's own word first. A task that worked while
+    # the stream did not means the Rexfile and this class do not match.
+    my @why;
+    push @why, "$task_error" if defined $task_error;
+    push @why, 'The snapshot stream is broken: ' . $stream->error . "\n" if $stream->error;
+    push @why, 'Writing the snapshot failed: ' . $stream->sink_error if $stream->sink_error;
+    push @why, "The etcd_snapshot task finished without delivering the whole snapshot "
+             . "and its deletion; the Rexfile and OCP::Rex do not match\n"
+        unless @why;
+    $_ .= "\n" for grep { !/\n\z/ } @why;
+
+    my $left = defined $stream->path && !$stream->deleted ? $stream->path : undef;
+    die OCP::Rex::SnapshotFailed->new(
+        host         => $self->host,
+        discard      => $stream->discard,
+        received     => $stream->received,
+        left_on_host => $left,
+        text         => join('', @why)
+          . ($stream->discard
+              ? "Discard what was received (" . $stream->received . " bytes): it is not the snapshot.\n"
+              : "The snapshot arrived whole and verified (" . $stream->size . " bytes, sha256 "
+                . $stream->sha256 . ").\n")
+          . (defined $left
+              ? "The snapshot file $left may still be on " . $self->host
+                . ", with every Secret of the cluster in plaintext: remove it there with\n  "
+                . "$distribution etcd-snapshot delete --etcd-s3=false " . (split m{/}, $left)[-1] . "\n"
+              : ''),
+    );
+}
+
+=method etcd_snapshot_name
+
+    my $name = OCP::Rex->etcd_snapshot_name(
+        cluster => $config->name,
+        release => OCP->VERSION,
+        time    => time,              # optional, default now
+    );
+    # ocp-mycluster-0.123-20261215T130405Z
+
+The name L</take_etcd_snapshot> saves a snapshot under: the cluster's name,
+the OCP release and the time (UTC), cut to what Rex::Rancher::Etcd accepts --
+other characters become C<->, the cluster's name is shortened to keep the
+whole at 100. RKE2/K3s append C<-NODE-UNIXTS> to the file name. Dies without
+C<cluster> or C<release>.
+
+=method take_etcd_snapshot
+
+    my $got = $rex->take_etcd_snapshot(
+        distribution => 'rke2',          # or k3s; required
+        name         => $name,           # required, see etcd_snapshot_name
+        to           => sub { $age->add($_[0]) },   # or an open filehandle
+        chunk_size   => 1048576,         # optional, bytes per SSH round trip
+    );
+    # { name => ..., path => '/var/lib/rancher/rke2/server/db/snapshots/NAME-NODE-TS',
+    #   size => 73748512, sha256 => '9f86d081...' }
+
+Takes an etcd snapshot on C<host>, the first control plane, brings it here
+and deletes it there, in that order (k483): the Rexfile's C<etcd_snapshot>,
+which runs L<Rex::Rancher::Etcd/save_etcd_snapshot>, then
+L<Rex::Rancher::Etcd/fetch_etcd_snapshot> and then
+L<Rex::Rancher::Etcd/delete_etcd_snapshot> -- the delete also when the fetch
+failed, because the snapshot holds every Secret in plaintext.
+
+The bytes reach C<to> as they arrive, chunk by chunk, raw: a code ref is
+called with each chunk (never an empty one), a filehandle is printed to. They
+travel on a pipe of their own, file descriptor 3 of the rex child
+(L<OCP::Rex::SnapshotStream>), never on its stdout or stderr and never
+through a file. What happens to them is C<to>'s business: the caller encrypts
+them before anything touches disk. Size and sha256 are checked twice: by the
+library against the host's file, and here against what C<to> got.
+
+Returns the C<name>, the C<path> the snapshot had on the host (it is gone
+now), its C<size> in bytes and its C<sha256> (hex), only when all of it
+arrived, verified, and the file on the host was deleted.
+
+Dies before any task runs without C<distribution> or C<name>, or with a C<to>
+that is neither. Otherwise dies with an C<OCP::Rex::SnapshotFailed> (below) that
+says what to do with what C<to> received: the save refused (K3s on SQLite,
+no embedded etcd on the host -- the task names C<kubernetes.etcd> and
+C<ocp update> for the first), the fetch failed or C<to> died (then
+C<discard> is true), or the delete failed after a complete fetch (then
+C<discard> is false and C<left_on_host> names the file).
+
+The error, an C<OCP::Rex::SnapshotFailed>, stringifies to its message and has:
+
+=over
+
+=item C<discard>
+
+C<1> when what C<to> received is not the whole, verified snapshot: throw it
+away. C<0> only when the snapshot arrived complete and only the delete on the
+host failed.
+
+=item C<left_on_host>
+
+The path of the snapshot file on the host when it may still be there (saved,
+not reported deleted), else C<undef>. The message carries the command that
+removes it.
+
+=item C<received>
+
+Bytes handed to C<to>.
+
+=item C<host>, C<text>
+
+=back
+
+=cut
+
 sub fetch_kubeconfig_ssh {
     my ($self, $distribution) = @_;
 
@@ -838,6 +1020,20 @@ sub _generate_token {
     my $token = MIME::Base64::encode_base64($bytes, '');
     $token =~ tr/+\///d;
     return substr($token, 0, 48);
+}
+
+{
+    # The error of take_etcd_snapshot, like OCP::SSH::HostKeyChanged.
+    package # hide from PAUSE
+        OCP::Rex::SnapshotFailed;
+    use overload '""' => sub { $_[0]{text} }, fallback => 1;
+
+    sub new          { my ($class, %args) = @_; return bless {%args}, $class }
+    sub text         { $_[0]{text} }
+    sub host         { $_[0]{host} }
+    sub discard      { $_[0]{discard} ? 1 : 0 }
+    sub received     { $_[0]{received} // 0 }
+    sub left_on_host { $_[0]{left_on_host} }
 }
 
 1;
