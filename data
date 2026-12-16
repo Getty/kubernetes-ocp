@@ -1,0 +1,36 @@
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":486,"ts":"2026-12-15T13:46:30Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":490,"ts":"2026-12-15T13:46:36Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":506,"ts":"2026-12-15T13:47:12Z"}
+{"action":"edit","agent":"ocp-k483-astra","detail":"todo","task_id":483,"ts":"2026-12-15T13:47:18Z"}
+{"action":"move","agent":"kubernetes-ocp","detail":"in-progress","task_id":483,"ts":"2026-12-15T13:47:25Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":506,"ts":"2026-12-15T13:56:21Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"backlog","task_id":514,"ts":"2026-12-15T14:14:39Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"backlog","task_id":515,"ts":"2026-12-15T14:14:49Z"}
+{"action":"move","agent":"kubernetes-ocp","detail":"in-progress","task_id":515,"ts":"2026-12-15T14:14:59Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":515,"ts":"2026-12-15T14:19:01Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":506,"ts":"2026-12-16T02:00:08Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":515,"ts":"2026-12-16T02:00:10Z"}
+{"action":"handoff","agent":"kubernetes-ocp","detail":"review","task_id":515,"ts":"2026-12-16T02:00:21Z"}
+{"action":"handoff","agent":"kubernetes-ocp","detail":"review","task_id":506,"ts":"2026-12-16T02:00:36Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":516,"ts":"2026-12-16T02:01:40Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":483,"ts":"2026-12-16T02:05:45Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"review","task_id":506,"ts":"2026-12-16T02:08:02Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"review","task_id":515,"ts":"2026-12-16T03:10:38Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"review","task_id":515,"ts":"2026-12-16T03:10:45Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"done","task_id":515,"ts":"2026-12-16T03:10:52Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"review","task_id":506,"ts":"2026-12-16T03:10:58Z"}
+{"action":"edit","agent":"Torsten Raudssus","detail":"review","task_id":506,"ts":"2026-12-16T03:11:05Z"}
+{"action":"move","agent":"Torsten Raudssus","detail":"done","task_id":506,"ts":"2026-12-16T03:11:12Z"}
+{"action":"edit","agent":"kubernetes-ocp","detail":"in-progress","task_id":483,"ts":"2026-12-16T03:11:19Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"todo","task_id":517,"ts":"2026-12-16T07:03:20Z"}
+{"action":"move","agent":"k517-perl-policy","detail":"in-progress","task_id":517,"ts":"2026-12-16T17:30:51Z"}
+{"action":"edit","agent":"k517-perl-policy","detail":"in-progress","task_id":517,"ts":"2026-12-16T17:42:22Z"}
+{"action":"edit","agent":"k517-perl-policy","detail":"in-progress","task_id":517,"ts":"2026-12-16T17:56:40Z"}
+{"action":"edit","agent":"k517-perl-policy","detail":"in-progress","task_id":517,"ts":"2026-12-16T17:58:47Z"}
+{"action":"edit","agent":"k517-perl-policy","detail":"in-progress","task_id":517,"ts":"2026-12-16T18:02:10Z"}
+{"action":"create","agent":"Torsten Raudssus","detail":"backlog","task_id":518,"ts":"2026-12-16T21:03:13Z"}
+{"action":"edit","agent":"k517-perl-policy","detail":"in-progress","task_id":517,"ts":"2026-12-16T21:03:30Z"}
+{"action":"handoff","agent":"Torsten Raudssus","detail":"review","task_id":517,"ts":"2026-12-16T23:08:45Z"}
+{"action":"move","agent":"k517-perl-policy","detail":"review","task_id":517,"ts":"2026-12-16T23:09:50Z"}
+{"action":"edit","agent":"k517-perl-policy","detail":"review","task_id":517,"ts":"2026-12-16T23:14:50Z"}
+{"action":"move","agent":"k517-perl-policy","detail":"done","task_id":517,"ts":"2026-12-16T23:15:03Z"}
