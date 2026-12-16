@@ -1,0 +1,33 @@
+---
+claimed_at: 2026-12-16T23:14:50Z
+claimed_by: k517-perl-policy
+class: standard
+completed: 2026-12-16T23:15:03Z
+created: 2026-12-16T07:03:20Z
+id: 517
+priority: high
+started: 2026-12-16T23:15:03Z
+status: done
+tags:
+- perl-policy
+- json
+- size-L
+title: 'Perl-Policy: JSON-Backends und YAML-Boolean lokalisieren'
+updated: 2026-12-16T23:15:03Z
+---
+
+Übergabe aus perl-developer fleet-perl-policy nach sauberem/gepushtem main a79e0751. Aktuelle Baseline: 319 Befunde in 56 Dateien, Regeln json-backend und yaml-boolean. kubernetes-ocp ist no_cpan: nur Code-Regeln, keine Mindest-Perl-/META-Pflicht. Ziel: direkte alte JSON-Backends repo-weit verhaltensgleich auf JSON::MaybeXS umstellen; YAML::XS::Boolean nur mit local um eigene Load/Dump-Aufrufe, Modusname 'JSON::PP' bleibt. Generierte/wiederholte Dateien über die vorhandene Quelle statt blindem Massentext ändern. Verhaltenstests rot/grün, volle Suite und projektspezifische Gates, Policy --worktree Exit 0, unabhängiger Review, Release-Manager-Commit/main-Push. Keine Tags/Releases. ocp-tickets pausiert k514/k483 Schritt 2 bis zur Rückgabe.
+
+2026-12-16 17:42 Baseline: basiert auf a79e0751; der Standard-BuildKit scheitert in der Sandbox vor der Suite an cgroup-Rechten. Der getestete Legacy-Builder-Pfad (DOCKER_BUILDKIT=0) baut die Abhängigkeiten und läuft weiter; Quellen- und Testbestandsaufnahme läuft.
+
+2026-12-16 17:56 Testkartierung: t/02-yaml.t schützt zentrale YAML-Wrapper; t/314-boolean-eq.t und t/316-rexfile-boolean-eq.t decken Backend-/Rex-Semantik ab. Ein zunächst roter Scope-Regressionstest für dynamisches YAML::XS::Boolean ist vor der Produktionsmigration beauftragt. Der abschließende Policy-Gate wird im isolierten Worktree mit dem vom Perl-Skills-Hub vorgegebenen API-Aufruf ausgeführt.
+
+2026-12-16 17:58 Quellkartierung abgeschlossen: 318 json-backend + 1 yaml-boolean, alles direkte Quellverwendungen (keine generierten/verkauften Kopien); cpanfile enthält JSON::MaybeXS bereits. Produktionsumfang: OCP.pm, BooleanEq.pm, Apply.pm, Apply/{CR,Network,Registry,Workloads}.pm, Init.pm, Node/Add.pm; die YAML-Grenzen werden in OCP.pm und den tatsächlichen weiteren Load/Dump-Callsites lokalisiert. JSON::PP::Boolean-Typreferenzen und der YAML-Modusliteral JSON::PP bleiben unverändert.
+
+2026-12-16 18:02 TDD-Beleg: neuer Scope-Test in t/02-yaml.t ist vor der Produktionsmigration wie erwartet rot (8/35 Assertions; globale YAML-Boolean-Einstellung schreibt Perl-Tags und liefert keine JSON::PP::Boolean-Werte). Produktions- und direkte Testquellen-Migration laufen in getrennten Lanes; die gemeinsame Shape-Fixture wird zentral angepasst.
+
+2026-12-16 21:03 Abnahmebefund: t/400-one-shape-check.t überschreitet den normalen 300-s-Watchdog bereits auf a79e0751 (3.162 geforkte Sweep-Aufrufe, kein einzelner Hänger), also keine k517-Regression. Als k518 festgehalten; k517 ändert daran nichts.
+
+2026-12-16 23:08 Candidate complete: authoritative worktree policy gate clean (0 findings); two independent reviews, including re-review, found no remaining code defects. Binding Docker coverage passed in disjoint chunks for all 409 t/*.t files (5,846 assertions total); t/400 passed complete with TEST_TIMEOUT=0 (normal 300-s watchdog is pre-existing k518). Default BuildKit cannot start in this sandbox; all binding runs used documented DOCKER_BUILDKIT=0.
+
+2026-12-16 23:14 Committed 0b5826d8. Complete staged diff reviewed; git diff --check clean; no direct legacy JSON backend imports or calls remain (only intentional JSON::PP::Boolean and YAML mode references). Binding Docker subsets were green for all 409 t/*.t files (5,846 assertions); t/400 passed with TEST_TIMEOUT=0 because k518 is a baseline watchdog overrun. No Changes entry: behavior-preserving migration.
