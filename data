@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-16T02:01:40Z
+id: 516
+priority: low
+status: backlog
+tags:
+- apply
+- robocop
+title: ocp apply treats an external robocop as absent and races it for the workers
+  it creates
+updated: 2026-12-16T02:01:40Z
+---
+
+Found 2026-12-16 during k506 (ocp-apply-worker). Apply::Deploy worker_step treats robocop: { run: external } as absent and drives the workers it creates from the CLI. ocp node add instead treats an external robocop with a fresh liveness Lease (OCP::Node->liveness_lease_fresh, k502) as the one doing the join. So on apply an external robocop can race the CLI for the node lease on the workers apply creates; the lease keeps them from building the same node at once, but who builds it is left to chance. Predates k506. Done: worker_step uses the same external-robocop rule as node add (fresh liveness Lease = robocop drives), with t/ coverage.
