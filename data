@@ -1,0 +1,33 @@
+---
+class: standard
+completed: 2026-12-16T03:11:12Z
+created: 2026-12-10T11:28:15Z
+id: 506
+priority: low
+started: 2026-12-15T05:22:18Z
+status: done
+tags:
+- apply
+- cilium
+- robocop
+title: 'ocp apply --clean_cilium_residue: write spec.cleanCiliumResidue on workers
+  robocop joins'
+updated: 2026-12-16T03:11:12Z
+---
+
+Follow-up to k422 (2026-12-10). ocp node add --clean_cilium_residue now writes spec.cleanCiliumResidue for a node robocop joins. ocp apply --clean_cilium_residue does not yet do the same for the workers it creates from ocp.yaml when robocop joins them. Today the way out is ocp node rm plus ocp node add with the switch (documented in the POD). Also open: --nowait still refuses the switch, although it could write the field for robocop to act on.
+Done: apply writes the field on the OCPNodes it creates when robocop drives them (same CRD guard as node add); t/ covers it.
+
+2026-12-15 05:24 Analysis (ocp-apply-worker): the CRD guard node add uses lives only in lib/OCP/Cmd/Node/Add.pm, as private methods: _crd_declares_spec_field($crd, $field) (the predicate: v1 served, schema.openAPIV3Schema.properties.spec.properties.$field is a hash) and _refuse_unstored_clean_field($api) (the refusal; its wording is node-add specific: 'Run ocp apply first ... then run this command again', which does not fit apply, which installs the CRD itself in the same run). No shared copy exists elsewhere (OCP::Drift has crd_property_paths, a different mechanism). Reusing it from apply means moving the predicate to a shared module (proposed: a public crd_declares_spec_field in OCP::Cmd::Apply::K8s next to crd_read) and pointing Add.pm's _crd_declares_spec_field at it. Add.pm is held by another worker right now, so per the brief nothing was edited. Second finding for the plan: Apply::Deploy::worker_step writes the worker OCPNodes (_ensure_worker_ocpnodes) BEFORE it knows whether robocop drives them (pending robocop is waited on up to 60 s after the write), so writing the field only for robocop-driven workers needs the robocop decision moved ahead of the write (or a follow-up merge patch). In apply the CRD lacks the field only when ensure_crds left a newer CRD as it is (skip_newer_crd), since ensure_crds dies the run otherwise.
+
+2026-12-15 13:47 Unblocked 2026-12-15: Add.pm is free (k486 rebuild committed 3fab9fe8; node add's build moved to OCP::Role::Cmd::DriveNode). --nowait stays out of scope (not in Done), noted as follow-up.
+
+2026-12-15 13:56 Progress (ocp-apply-worker): predicate moved to public OCP::Cmd::Apply::K8s::crd_declares_spec_field($crd, $field); Add.pm _crd_declares_spec_field delegates, its refusal text unchanged. Deploy::worker_step now settles who drives the workers (robocop ready / pending + 60 s wait / inject / failed / absent) BEFORE it writes the OCPNodes, and writes spec.cleanCiliumResidue (JSON true) only when robocop drives them and --clean_cilium_residue is set. Chosen over a follow-up merge patch: robocop starts on a Pending OCPNode at once, so a patch after the write races its install. The CRD guard (CR::unstored_clean_field, apply wording) refuses with an [!!] on STDERR, writes no OCPNode, and returns each worker Failed (counted). CLI-driven workers still get the switch as OCP::Node clean_cilium_residue (cli_reconcile_workers, unchanged). The reconcile path (Drift.pm, missing_worker_ocpnodes -> worker_step with names) is covered by the same change. New t/506-apply-clean-cilium-residue-field.t; 8 mutants killed. Binding docker run in progress.
+
+2026-12-16 02:00 Verified (ocp-apply-worker): binding `DOCKER_BUILDKIT=0 make test TEST_TIMEOUT=0 TESTS=...` over 35 files (t/506 new, t/422, t/445, t/406-cilium-residue-clean, t/378, t/169, t/20, t/38, t/228, t/486 x2, t/52, t/471, t/487, t/400, t/399, t/16, t/209, t/182 and every test reading Apply.pm/CR.pm/Deploy.pm/K8s.pm/Add.pm): 634 tests, Result: PASS. Mutants, each with %INC on the mutant copy (Rex loaded first), all killed: field for CLI-driven workers too; guard always passes; Add.pm predicate always 1; shared predicate always 1; write before the robocop wait; no field written; field as integer 1 instead of JSON true; node add refusal removed (t/422). Out of date, for the doc lane: Apply.pm POD =opt clean_cilium_residue last sentence ("Workers Robocop brings up from ocp.yaml get no spec.cleanCiliumResidue ..."); docs/robocop.md "Cilium leftovers" section last sentence; share/robocop/crds/ocpnode.yaml comment "Written by ocp node add when robocop joins the node" (infra lane). Also found: apply worker_step treats robocop run: external as absent and drives the workers from the CLI, while node add counts an external robocop with a fresh liveness Lease as the joiner; on apply an external robocop may race the CLI for the lease of the workers it creates. Pre-existing, not in scope here; a card for the ocp board if wanted. --nowait in node add stays a follow-up.
+
+2026-12-16 02:00 Done: ocp apply --clean_cilium_residue writes spec.cleanCiliumResidue (JSON true) on the worker OCPNodes it creates when robocop drives them, on the fresh deploy and on the reconcile path (missing workers). worker_step decides who drives before the write. The shared CRD guard (OCP::Cmd::Apply::K8s::crd_declares_spec_field, node add delegates) refuses with an [!!], no OCPNode written, each worker Failed. CLI path unchanged. t/506 new; binding docker run 35 files PASS; 8 mutants killed. Tree commit-ready, not committed.
+
+2026-12-16 02:08 Follow-up (main agent): the comment in share/robocop/crds/ocpnode.yaml on cleanCiliumResidue ('Written by ocp node add when robocop joins the node') should also name ocp apply --clean_cilium_residue; left for an infra pass because a CRD file change may move its content hash. docs/robocop.md and the Apply.pm option POD are updated in the tree.
+
+2026-12-16 03:10 Committed as 55f8d115.
