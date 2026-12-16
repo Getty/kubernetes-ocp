@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use Storable qw(dclone);
 use YAML::XS ();
@@ -64,7 +64,7 @@ sub v1_props {
 # As the apiserver hands a CRD back: JSON, with what it adds on its own.
 sub stored {
     my ($crd) = @_;
-    my $copy = JSON::PP::decode_json(JSON::PP::encode_json($crd));
+    my $copy = JSON::MaybeXS::decode_json(JSON::MaybeXS::encode_json($crd));
     $copy->{spec}{conversion} = { strategy => 'None' };
     $copy->{metadata}{resourceVersion} = '4711';
     $copy->{status} = { acceptedNames => { kind => $crd->{spec}{names}{kind}, plural => $crd->{spec}{names}{plural} },
@@ -117,7 +117,7 @@ package FakeApi {
         my $crd = $self->{crds}{$name}
             or die Kubernetes::REST::APIError->new(code => 404, context => "get $kind",
                 body => '{"kind":"Status","reason":"NotFound","code":404}');
-        return $IO_K8S->json_to_object($kind, JSON::PP->new->canonical->utf8->encode($crd));
+        return $IO_K8S->json_to_object($kind, JSON::MaybeXS->new->canonical->utf8->encode($crd));
     }
     sub list { FakeList->new([]) }
     sub _request {
@@ -396,7 +396,7 @@ subtest 'ocp status shows both directions' => sub {
         'the newer CRD, with its manual step under it';
 
     $r = run_status(FakeApi->new(crds => cluster($NODE_CRD => $OLD_NODE)), json => 1);
-    my $d = JSON::PP::decode_json($r->{out});
+    my $d = JSON::MaybeXS::decode_json($r->{out});
     my ($e) = grep { $_->{component} eq 'ocp_crd' } @{ $d->{drift} };
     is $e->{kind}, 'version', 'json: the entry';
     like $e->{message}, qr/lacks spec\.nodeIP, status\.nodeIP/, 'json: its message';

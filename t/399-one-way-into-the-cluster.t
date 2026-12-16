@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 
-use JSON::PP ();
+use JSON::MaybeXS ();
 use File::Temp qw( tempdir );
 use IO::Socket::INET ();
 use Path::Tiny qw( path );
@@ -114,7 +114,7 @@ sub project {
         # in the cluster (k482); without it the command stops before the API.
         # robocop bundle runs only where it says external (robocop => 'external').
         ($o{robocop} ? (robocop => $o{robocop} eq 'external' ? { run => 'external' }
-                                                             : JSON::PP::true) : ()),
+                                                             : JSON::MaybeXS::true) : ()),
     });
     return $dir;
 }

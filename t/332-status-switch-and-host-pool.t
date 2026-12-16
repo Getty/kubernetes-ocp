@@ -5,7 +5,6 @@ use Test::More;
 use File::Temp qw(tempdir);
 use Path::Tiny qw(path);
 use JSON::MaybeXS qw( decode_json );
-use JSON::PP ();
 use YAML::XS ();
 use IO::K8s;
 

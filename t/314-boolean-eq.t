@@ -5,7 +5,6 @@ use Test::More;
 use File::Temp qw( tempdir );
 use FindBin;
 use JSON::MaybeXS ();
-use JSON::PP ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -17,16 +16,17 @@ use OCP::Node;
 use OCP::Provider;
 
 #
-# k314: a true or false that ocp reads is a JSON::PP::Boolean -- from ocp.yaml
-# because OCP.pm sets $YAML::XS::Boolean = 'JSON::PP', from a CR because
-# Kubernetes::REST decodes with JSON::MaybeXS. Cpanel::JSON::XS, the backend
-# JSON::MaybeXS loads in the image, overloads eq and ne on that class, and its
-# handler swaps the operands when the boolean stands on the right: then the
-# plain string is taken for the boolean and only its truth is compared. So
-# `'hetzner' eq $true` was 1, and `grep { $_ eq $value } @choices` took a
-# `true` for every choice. OCP::BooleanEq, which OCP.pm loads, now calls
-# Cpanel's handler with the operands as they are (k316 moved the fix there
-# from OCP.pm); the boolean stays a JSON::PP::Boolean.
+# k314: a true or false that OCP reads is a JSON::PP::Boolean -- from ocp.yaml
+# because OCP's YAML wrappers scope $YAML::XS::Boolean to 'JSON::PP' for each
+# load, from a CR because Kubernetes::REST decodes with JSON::MaybeXS.
+# Cpanel::JSON::XS, the backend JSON::MaybeXS loads in the image, overloads eq
+# and ne on that class, and its handler swaps the operands when the boolean
+# stands on the right: then the plain string is taken for the boolean and only
+# its truth is compared. So `'hetzner' eq $true` was 1, and `grep {
+# $_ eq $value } @choices` took a `true` for every choice. OCP::BooleanEq,
+# which OCP loads before it reads YAML, loads the JSON backend before correcting
+# Cpanel's handler (k316 moved the fix there from OCP.pm); the boolean stays a
+# JSON::PP::Boolean.
 #
 # The claims here, with OCP loaded as bin/ocp and robocop load it:
 #   1. a boolean from YAML and one from JSON compare the same under eq and ne
@@ -192,23 +192,27 @@ subtest 'a boolean read as a boolean is what it was' => sub {
     ok  $t, 'true is true';
     ok !$f, 'false is false';
     ok(JSON::MaybeXS::is_bool($t) && JSON::MaybeXS::is_bool($f), 'JSON::MaybeXS::is_bool');
-    ok(JSON::PP::is_bool($t) && JSON::PP::is_bool($f), 'JSON::PP::is_bool');
+    ok(JSON::MaybeXS::is_bool($t) && JSON::MaybeXS::is_bool($f), 'JSON::MaybeXS identifies both booleans');
     is(JSON::MaybeXS->new(canonical => 1)->encode($from_yaml), '{"f":false,"t":true}',
         'JSON::MaybeXS writes true and false');
-    is(JSON::PP->new->canonical->encode($from_yaml), '{"f":false,"t":true}',
-        'JSON::PP writes true and false');
-    is(YAML::XS::Dump({ f => $f, t => $t }), "---\nf: false\nt: true\n",
+    is(JSON::MaybeXS->new->canonical->encode($from_yaml), '{"f":false,"t":true}',
+        'the default JSON::MaybeXS encoder writes true and false');
+    my $yaml;
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $yaml = YAML::XS::Dump({ f => $f, t => $t });
+    }
+    is($yaml, "---\nf: false\nt: true\n",
         'YAML::XS writes true and false');
     is "$t$f", '10', 'they stringify as 1 and 0';
 };
 
 # --- 6. loaded first ---------------------------------------------------------
 
-# bin/ocp loads OCP before anything else that loads JSON::MaybeXS. Cpanel
-# overloads the class when it first loads, so OCP has to load it before the
-# fix, or Cpanel would come later and put its own handler back. The unimport
-# ahead of the fix is what keeps -w from saying "redefined".
-subtest 'loaded first, as bin/ocp loads it, OCP still fixes the class' => sub {
+# bin/ocp loads OCP before it reads YAML. OCP::BooleanEq then loads
+# JSON::MaybeXS, so Cpanel has installed its overload before the wrapper fixes
+# it. Loading JSON::MaybeXS again is harmless and, under -w, must say nothing.
+subtest 'OCP loads BooleanEq before JSON::MaybeXS and keeps the wrapper quiet' => sub {
     my $script = path($tmpdir)->child('first.pl');
     $script->spew_utf8(join "\n",
         'use strict;',

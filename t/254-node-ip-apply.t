@@ -10,7 +10,7 @@ BEGIN { *CORE::GLOBAL::sleep = sub { 0 } }
 
 use Test::More;
 use File::Temp qw(tempdir);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use YAML::XS ();
 

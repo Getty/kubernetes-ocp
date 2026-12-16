@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 
 use lib 'lib';
@@ -89,19 +89,19 @@ my $CLUSTERPOLICY = path(__FILE__)->parent->parent
     # Answers like an API server that has none of these objects yet and
     # establishes every CRD it is given. Records what was POSTed.
     package RecordingIO;
-    use JSON::PP ();
+    use JSON::MaybeXS ();
     sub new { bless { posted => [], have => {} }, shift }
     sub _resp {
         my ($status, $body) = @_;
         Kubernetes::REST::HTTPResponse->new(status => $status,
-            content => ref $body ? JSON::PP->new->canonical->encode($body) : $body);
+            content => ref $body ? JSON::MaybeXS->new->canonical->encode($body) : $body);
     }
     sub call {
         my ($self, $req) = @_;
         my ($path) = $req->url =~ m{^https?://[^/]+(/[^?]*)};
         if ($req->method eq 'POST') {
             push @{ $self->{posted} }, $req->content;
-            my $obj = JSON::PP->new->decode($req->content);
+            my $obj = JSON::MaybeXS->new->decode($req->content);
             $obj->{metadata}{resourceVersion} = '1';
             $obj->{status} = { conditions => [ { type => 'Established', status => 'True' } ] };
             $self->{have}{"$path/$obj->{metadata}{name}"} = $obj;

@@ -37,7 +37,7 @@ use lib 'lib';
 
 # Rex before anything that puts lib/ in @INC on its own (OCP::Node loads it).
 use Rex ();
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use Storable qw( dclone );
 use YAML::XS ();
@@ -144,7 +144,7 @@ sub crd_reads { scalar grep { /^get CRD/ } @{ $_[0]{api}{events} } }
 
 subtest 'crd_declares_spec_field: one predicate, node add asks it' => sub {
   my $not_served = dclone($CRD);
-  $_->{served} = JSON::PP::false for @{ $not_served->{spec}{versions} };
+  $_->{served} = JSON::MaybeXS::false for @{ $not_served->{spec}{versions} };
   my $no_v1 = dclone($CRD);
   $_->{name} = 'v2' for @{ $no_v1->{spec}{versions} };
 
@@ -175,7 +175,7 @@ subtest 'robocop Ready, the switch: every OCPNode carries the field' => sub {
   is_deeply [ sort keys %{ fields($r) } ], [ qw( crag pool-1 pool-2 ) ], 'every worker ensured';
   for my $name (sort keys %{ fields($r) }) {
     my $v = fields($r)->{$name};
-    ok JSON::PP::is_bool($v) && $v, "$name: spec.cleanCiliumResidue is a JSON true";
+    ok JSON::MaybeXS::is_bool($v) && $v, "$name: spec.cleanCiliumResidue is a JSON true";
   }
   like $r->{out}, qr{^  \[ok\] ensured OCPNode/pool-1 \(worker, Pending, cleanCiliumResidue\)$}m,
     'the [ok] line says so';
@@ -216,7 +216,7 @@ for my $c (
 }
 
 subtest 'robocop pending under security_level inject: the CLI drives, no field' => sub {
-  my $config = config(robocop => { enabled => JSON::PP::true, security_level => 'inject' });
+  my $config = config(robocop => { enabled => JSON::MaybeXS::true, security_level => 'inject' });
   is $config->robocop_security_level, 'inject', 'harness: the level is inject';
   my $r = step(clean => 1, robocop => 'pending', ready_after_wait => 1, config => $config);
   is $r->{died}, '', 'no death';

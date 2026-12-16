@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -77,7 +77,7 @@ sub gw {
     $gw->{status}{conditions} = [ { type => 'Accepted', status => $accepted,
                                     observedGeneration => $observed // $generation } ]
         if defined $accepted;
-    return [ 200, JSON::PP->new->encode($gw) ];
+    return [ 200, JSON::MaybeXS->new->encode($gw) ];
 }
 
 sub run_gateway {

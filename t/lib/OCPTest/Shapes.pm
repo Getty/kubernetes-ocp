@@ -4,7 +4,7 @@ package OCPTest::Shapes;
 use strict;
 use warnings;
 use Exporter 'import';
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 our @EXPORT_OK = qw( shapes at );
 
@@ -21,7 +21,7 @@ our @EXPORT_OK = qw( shapes at );
 #             a name
 
 my @SHAPES = (
-    [ "'foo'" => 'foo' ], [ '7' => 7 ], [ 'true' => JSON::PP::true ], [ 'false' => JSON::PP::false ],
+    [ "'foo'" => 'foo' ], [ '7' => 7 ], [ 'true' => JSON::MaybeXS::true ], [ 'false' => JSON::MaybeXS::false ],
     [ 'null' => undef ], [ '[]' => [] ], [ "['foo']" => [ 'foo' ] ], [ '[{}]' => [ {} ] ],
     [ '{}' => {} ], [ '{foo: bar}' => { foo => 'bar' } ],
 );

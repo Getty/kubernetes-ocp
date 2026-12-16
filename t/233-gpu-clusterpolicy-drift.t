@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use YAML::XS ();
 
 use lib 'lib';
@@ -22,18 +22,22 @@ my $want = {
     apiVersion => 'nvidia.com/v1', kind => 'ClusterPolicy',
     metadata => { name => 'gpu-cluster-policy' },
     spec => {
-        cdi     => { enabled => JSON::PP::true },
-        toolkit => { enabled => JSON::PP::true, version => 'v1.19.1',
+        cdi     => { enabled => JSON::MaybeXS::true },
+        toolkit => { enabled => JSON::MaybeXS::true, version => 'v1.19.1',
                      env => [ { name => 'CONTAINERD_SOCKET', value => '/run/k3s/containerd/containerd.sock' },
                               { name => 'NVIDIA_CONTAINER_RUNTIME_RUNTIMES', value => 'runc,crun' } ] },
         daemonsets => {},
     },
 };
-my $MANIFEST = YAML::XS::Dump({ kind => 'Namespace', metadata => { name => 'gpu-operator' } }, $want);
+my $MANIFEST;
+{
+    local $YAML::XS::Boolean = 'JSON::PP';
+    $MANIFEST = YAML::XS::Dump({ kind => 'Namespace', metadata => { name => 'gpu-operator' } }, $want);
+}
 
 # What the apiserver hands back: the same, plus CRD defaults and status.
 sub live {
-    my $cp = JSON::PP::decode_json(JSON::PP::encode_json($want));
+    my $cp = JSON::MaybeXS::decode_json(JSON::MaybeXS::encode_json($want));
     $cp->{spec}{daemonsets}{updateStrategy} = 'RollingUpdate';
     $cp->{spec}{toolkit}{installDir} = '/usr/local/nvidia';
     $cp->{status} = { state => 'ready' };
@@ -73,7 +77,7 @@ is_deeply diffs(live(sub { pop @{ $_[0]{spec}{toolkit}{env} } })), ['spec.toolki
     'the runc pin patched out: spec.toolkit.env';
 is_deeply diffs(live(sub { $_[0]{spec}{toolkit}{version} = 'v1.18.0' })), ['spec.toolkit.version'],
     'another toolkit version';
-is_deeply diffs(live(sub { $_[0]{spec}{cdi}{enabled} = JSON::PP::false })), ['spec.cdi.enabled'],
+is_deeply diffs(live(sub { $_[0]{spec}{cdi}{enabled} = JSON::MaybeXS::false })), ['spec.cdi.enabled'],
     'a boolean flipped';
 is_deeply diffs(live(sub { delete $_[0]{spec}{toolkit} })), ['spec.toolkit'], 'a section gone';
 # k277: asked only while the operator runs, which has nothing to run its
@@ -204,7 +208,7 @@ sub api_said {
 }
 my $DENIED  = qq({"kind":"Status","status":"Failure","reason":"Forbidden","code":403});
 my $MISSING = qq({"kind":"Status","status":"Failure","reason":"NotFound","code":404});
-my $LIVE    = JSON::PP::encode_json(live());
+my $LIVE    = JSON::MaybeXS::encode_json(live());
 
 sub read_dry {
     my (%a) = @_;
@@ -303,7 +307,7 @@ subtest 'k276: the gpu.toolkit read -- a 404 is no ClusterPolicy, a 403 is not k
     unlike $denied->{out} . $denied->{err}, qr/\[WARN\]/, '403: no warning made up';
 
     my $both = read_dry(api => { cp => [
-        [200, JSON::PP::encode_json(live(sub { pop @{ $_[0]{spec}{toolkit}{env} } }))], [403, $DENIED] ] });
+        [200, JSON::MaybeXS::encode_json(live(sub { pop @{ $_[0]{spec}{toolkit}{env} } }))], [403, $DENIED] ] });
     is_deeply kinds($both), ['spec', 'error'], 'a difference and a failed warning read: both kept';
 };
 

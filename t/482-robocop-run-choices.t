@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw( tempdir );
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -51,7 +51,10 @@ my $INJECT = 'robocop.run: external takes no security_level: inject -- inject ha
 sub config_for {
     my ($spec) = @_;
     my $f = path($tmpdir)->child('c' . int(rand(1_000_000)) . '.yaml');
-    $f->spew_utf8(YAML::XS::Dump({ name => 'k482', control_planes => $local, %$spec }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $f->spew_utf8(YAML::XS::Dump({ name => 'k482', control_planes => $local, %$spec }));
+    }
     return OCP::Config->new(file => $f->stringify, ocp => $ocp);
 }
 
@@ -74,19 +77,19 @@ ok scalar(grep { $_ eq 'run' } @OCP::Config::ROBOCOP_KEYS), 'run is a key of the
 subtest 'run: cluster and run: external pass' => sub {
     for my $run (@OCP::Config::ROBOCOP_RUNS) {
         is_deeply [ errors_for({ robocop => { run => $run } }) ], [], "run: $run";
-        is_deeply [ errors_for({ robocop => { enabled => JSON::PP::true, run => $run, image => 'raudssus/ocp:1.2.3' } }) ],
+        is_deeply [ errors_for({ robocop => { enabled => JSON::MaybeXS::true, run => $run, image => 'raudssus/ocp:1.2.3' } }) ],
             [], "run: $run with enabled and image";
         is_deeply [ errors_for({ robocop => { run => $run, security_level => 'secret_approved' } }) ], [],
             "run: $run with security_level: secret_approved";
     }
     is_deeply [ config_from_text("robocop:\n  run: external\n")->validate ], [], 'as typed: run: external';
     is_deeply [ config_from_text("robocop:\n  run: ~\n")->validate ], [], 'run: null -- the default';
-    is_deeply [ errors_for({ robocop => { enabled => JSON::PP::true } }) ], [], 'absent -- the default';
+    is_deeply [ errors_for({ robocop => { enabled => JSON::MaybeXS::true } }) ], [], 'absent -- the default';
 };
 
 subtest 'any other run is one line naming both choices' => sub {
     for my $case ([ 'elsewhere', "'elsewhere'" ], [ 'Cluster', "'Cluster'" ], [ 'in-cluster', "'in-cluster'" ],
-                  [ '', "''" ], [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ],
+                  [ '', "''" ], [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ],
                   [ [ 'external' ], 'a list' ], [ { external => 1 }, 'a mapping' ]) {
         my ($run, $shown) = @$case;
         my @lines = errors_for({ robocop => { run => $run } });

@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Kubernetes::REST::APIError;
 use Path::Tiny qw(path);
 use YAML::XS ();
@@ -556,7 +556,7 @@ subtest 'k277 GPU Operator: a running operator without its ClusterPolicy is not 
     $api->{objects}{'Deployment/gpu-operator/gpu-operator'} = { kind => 'Deployment' };
     my ($cp) = grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'ClusterPolicy' }
         YAML::XS::Load(OCP::Cmd::Apply::Workloads::generate_gpu_operator_manifest($apply, $config));
-    $api->{responses}{$CP_PATH} = [ [ 200, JSON::PP->new->encode($cp) ] ];
+    $api->{responses}{$CP_PATH} = [ [ 200, JSON::MaybeXS->new->encode($cp) ] ];
     $r = $run->();
     is $r->[0], 'unchanged', 'control: running, the ClusterPolicy as applied: up to date' or diag $r->[1], $r->[3];
 

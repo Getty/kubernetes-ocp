@@ -4,19 +4,17 @@ package OCP::BooleanEq;
 use strict;
 use warnings;
 
-# Load order is the fix's precondition: JSON::PP for the class, then
-# JSON::MaybeXS, which loads Cpanel::JSON::XS wherever it is installed. Cpanel
-# overloads the class only on its first load, so it has to be loaded before
-# the block below corrects it, or it would come later and put its own handler
-# back.
-use JSON::PP ();
+# Load order is the fix's precondition: JSON::MaybeXS loads Cpanel::JSON::XS
+# wherever it is installed. Cpanel overloads the JSON::PP::Boolean class only
+# on its first load, so it has to be loaded before the block below corrects it,
+# or it would come later and put its own handler back.
 use JSON::MaybeXS ();
 use overload ();
 
-# Every true and false ocp reads is a JSON::PP::Boolean: from YAML through
-# OCP.pm's $YAML::XS::Boolean = 'JSON::PP', from a CR because Kubernetes::REST
-# decodes with JSON::MaybeXS, from a task parameter because the Rexfile's
-# task_params() does. Cpanel::JSON::XS -- JSON::MaybeXS's backend wherever it
+# Every true and false ocp reads is a JSON::PP::Boolean: from YAML while
+# OCP.pm scopes YAML::XS to its 'JSON::PP' boolean mode, from a CR because
+# Kubernetes::REST decodes with JSON::MaybeXS, from a task parameter because
+# the Rexfile's task_params() does. Cpanel::JSON::XS -- JSON::MaybeXS's backend
 # is installed, so in the image -- re-overloads eq and ne on that class when
 # it loads, and its handler swaps the operands when the boolean stands on the
 # RIGHT: the plain string is then taken for the boolean and only its truth

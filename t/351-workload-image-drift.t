@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp ();
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Kubernetes::REST::APIError;
 use Path::Tiny qw(path);
 use YAML::XS ();
@@ -169,7 +169,7 @@ my @REFUSALS = ([403, 'Forbidden'], [500, 'InternalError']);
     sub _request {
         my ($self, $method, $path, $body, %o) = @_;
         if ($method eq 'PATCH') {
-            my $obj = JSON::PP::decode_json(JSON::PP::encode_json($body));
+            my $obj = JSON::MaybeXS::decode_json(JSON::MaybeXS::encode_json($body));
             push @{ $self->{patches} }, { kind => $obj->{kind}, name => $obj->{metadata}{name},
                                           params => $o{parameters}, object => $obj };
             $obj->{status} = { state => 'ready' } if $obj->{kind} eq 'ClusterPolicy';
@@ -180,7 +180,7 @@ my @REFUSALS = ([403, 'Forbidden'], [500, 'InternalError']);
         die "unexpected $method $path\n" unless $method eq 'GET';
         my $obj = $self->{paths}{$path}
             or return WlResponse->new(404, '{"kind":"Status","status":"Failure","reason":"NotFound","code":404}');
-        return WlResponse->new(200, JSON::PP::encode_json($obj));
+        return WlResponse->new(200, JSON::MaybeXS::encode_json($obj));
     }
 }
 

@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp ();
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Kubernetes::REST::APIError;
 use Path::Tiny qw(path);
 use YAML::XS ();
@@ -150,7 +150,7 @@ sub scheduler_selects {
         return FakeResponse->new(status => $self->{slices_status}, content => 'slices refused')
             if $self->{slices_status};
         return FakeResponse->new(status => 200,
-            content => JSON::PP::encode_json({ items => $self->{slices} }));
+            content => JSON::MaybeXS::encode_json({ items => $self->{slices} }));
     }
 }
 {

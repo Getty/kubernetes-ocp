@@ -5,7 +5,7 @@ use strict;
 use warnings;
 
 use HTTP::Tiny;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use YAML::XS ();
 
 # No `use Socket` here on purpose: both places that turned a configured host
@@ -77,8 +77,11 @@ sub apply_cert_manager {
 
     # Parse multi-document YAML and server-side apply each resource, the
     # controller with Gateway API support on (k451).
-    my @resources = grep { $_ && ref $_ eq 'HASH' && $_->{kind} }
-        YAML::XS::Load($response->{content});
+    my @resources = do {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        grep { $_ && ref $_ eq 'HASH' && $_->{kind} }
+            YAML::XS::Load($response->{content});
+    };
     OCP::Cmd::Apply::K8s::server_side_apply($self, $api, $_)
         for cert_manager_with_gateway_api(@resources);
 }
@@ -466,8 +469,8 @@ sub lb_ipam_resources {
     my $l2_spec = {
         interfaces => $config ? $config->l2_interfaces
                               : [ @$OCP::Config::DEFAULT_L2_INTERFACES ],
-        externalIPs     => JSON::PP::true,
-        loadBalancerIPs => JSON::PP::true,
+        externalIPs     => JSON::MaybeXS::true,
+        loadBalancerIPs => JSON::MaybeXS::true,
     };
     if ($config) {
         my $ns = $config->l2_node_selector;

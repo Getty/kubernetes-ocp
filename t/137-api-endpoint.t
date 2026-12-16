@@ -6,6 +6,7 @@ use File::Temp qw( tempdir );
 use MIME::Base64 qw( encode_base64 );
 use Path::Tiny qw( path );
 use YAML::XS ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 use lib 't/lib';
@@ -65,7 +66,10 @@ my $tmp = path(tempdir(CLEANUP => 1));
 sub config_for {
     my ($spec) = @_;
     my $f = $tmp->child('c' . int(rand(1_000_000)) . '.yaml');
-    $f->spew_utf8(YAML::XS::Dump({ name => 'k137', %$spec }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $f->spew_utf8(YAML::XS::Dump({ name => 'k137', %$spec }));
+    }
     return OCP::Config->new(file => "$f", ocp => $ocp);
 }
 
@@ -87,7 +91,7 @@ subtest 'api_endpoint: a host name or address' => sub {
                   [ 'https://api.k137.example' => "'https://api.k137.example'" ],
                   [ 'two names' => "'two names'" ], [ 'a,b' => "'a,b'" ], [ '' => "''" ],
                   [ '[fd00::1]' => "'[fd00::1]'" ], [ 'fd00::zz' => "'fd00::zz'" ],
-                  [ [ 'a' ] => 'a list' ], [ { a => 1 } => 'a mapping' ], [ JSON::PP::true() => 'true' ]) {
+                  [ [ 'a' ] => 'a list' ], [ { a => 1 } => 'a mapping' ], [ JSON::MaybeXS::true() => 'true' ]) {
         my ($value, $shown) = @$case;
         my $c    = config_for({ control_planes => [ @THREE ], api_endpoint => $value });
         my $line = 'api_endpoint: must be a host name or IP address (what clients reach the API server at, '

@@ -123,7 +123,11 @@ sub _apply_manifests {
                            $robocop_dir->children(qr/\.ya?ml$/);
 
     for my $file_path (@crd_files, @other_files) {
-        my @docs = YAML::XS::LoadFile($file_path->stringify);
+        my @docs;
+        {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            @docs = YAML::XS::LoadFile($file_path->stringify);
+        }
         for my $doc (@docs) {
             next unless ref $doc eq 'HASH' && $doc->{kind} && $doc->{metadata}{name};
             my $kind = $doc->{kind};

@@ -3,7 +3,6 @@ use strict;
 use warnings;
 use Test::More;
 use JSON::MaybeXS ();
-use JSON::PP ();
 
 use lib 'lib';
 use lib 't/lib';
@@ -66,13 +65,13 @@ subtest 'a fresh first K3s server with etcd: cluster_init => 1, to the checks an
 };
 
 subtest 'a JSON true from REX_TASK_PARAMS counts as true' => sub {
-    my $r = install('install_k3s_server', { etcd => JSON::PP::true });
+    my $r = install('install_k3s_server', { etcd => JSON::MaybeXS::true });
     is $r->{install}{cluster_init}, 1, 'cluster_init => 1';
 };
 
 for my $case (
     [ 'etcd false'       => { etcd => 0 } ],
-    [ 'etcd JSON false'  => { etcd => JSON::PP::false } ],
+    [ 'etcd JSON false'  => { etcd => JSON::MaybeXS::false } ],
     [ 'etcd absent'      => {} ],
 ) {
     my ($name, $params) = @$case;
@@ -259,7 +258,7 @@ my %INSTALL = (
 );
 
 subtest 'OCP::Rex->install_server: etcd as 1 or 0 when given, nothing when not' => sub {
-    for my $case ([ 1, 1 ], [ JSON::PP::true, 1 ], [ 0, 0 ], [ JSON::PP::false, 0 ], [ undef, undef ]) {
+    for my $case ([ 1, 1 ], [ JSON::MaybeXS::true, 1 ], [ 0, 0 ], [ JSON::MaybeXS::false, 0 ], [ undef, undef ]) {
         my ($given, $want) = @$case;
         @RUN = ();
         rex()->install_server(%INSTALL, token => 't', (defined $given ? (etcd => $given) : ()));

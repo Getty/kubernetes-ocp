@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use File::Temp qw(tempdir);
 
@@ -79,11 +79,11 @@ subtest 'ensure_provider_cr copies gpu.toolkit onto the provider CR' => sub {
     my $cr = provider_cr_for(project($NO_TOOLKIT));
     ok $cr, 'a provider CR was written' or return;
     ok exists $cr->{spec}{gpu}{toolkit}, 'spec.gpu.toolkit is there' or return;
-    ok JSON::PP::is_bool($cr->{spec}{gpu}{toolkit}), 'as a JSON boolean (CRD type: boolean)';
+    ok JSON::MaybeXS::is_bool($cr->{spec}{gpu}{toolkit}), 'as a JSON boolean (CRD type: boolean)';
     ok !$cr->{spec}{gpu}{toolkit}, 'false, as ocp.yaml says';
 
     $cr = provider_cr_for(project(''));
-    ok JSON::PP::is_bool($cr->{spec}{gpu}{toolkit}) && $cr->{spec}{gpu}{toolkit},
+    ok JSON::MaybeXS::is_bool($cr->{spec}{gpu}{toolkit}) && $cr->{spec}{gpu}{toolkit},
         'without a gpu: block: true, the same default the ClusterPolicy gets';
 };
 
@@ -104,12 +104,12 @@ subtest 'the OCPNodeProvider CRD declares spec.gpu.toolkit' => sub {
 #
 subtest 'gpu_flags_from_cr reads gpu_toolkit' => sub {
     my %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => {
-        enabled => JSON::PP::true, driver => 'host', toolkit => JSON::PP::false } } });
+        enabled => JSON::MaybeXS::true, driver => 'host', toolkit => JSON::MaybeXS::false } } });
     is_deeply \%f, { gpu_enabled => 1, gpu_driver => 'host', gpu_toolkit => 0 },
         'toolkit as 0/1 next to the other two';
-    %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => { toolkit => JSON::PP::true } } });
+    %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => { toolkit => JSON::MaybeXS::true } } });
     is $f{gpu_toolkit}, 1, 'true is 1';
-    %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => { enabled => JSON::PP::true } } });
+    %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => { enabled => JSON::MaybeXS::true } } });
     ok !exists $f{gpu_toolkit}, 'a CR predating the field gives no gpu_toolkit';
 };
 
@@ -178,7 +178,7 @@ my $PROVIDER = {
     apiVersion => 'ocp.internal/v1', kind => 'OCPNodeProvider',
     metadata   => { name => 'ssh-default', namespace => 'ocp-system' },
     spec       => { type => 'ssh', gpu => {
-        enabled => JSON::PP::true, driver => 'host', toolkit => JSON::PP::false } },
+        enabled => JSON::MaybeXS::true, driver => 'host', toolkit => JSON::MaybeXS::false } },
 };
 {
     package FakeApi;

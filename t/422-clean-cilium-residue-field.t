@@ -37,7 +37,7 @@ BEGIN { *CORE::GLOBAL::sleep = sub { 0 } }
 
 use Test::More;
 use File::Temp qw(tempdir);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use Storable qw(dclone);
 use Time::Piece ();
@@ -274,7 +274,7 @@ subtest 'node add writes spec.cleanCiliumResidue when robocop joins the node' =>
     unlike $r->{err}, qr/takes no such switch/, "$what: the old refusal is gone";
     is scalar @{ $r->{ensured} }, 1, "$what: the OCPNode written" or next;
     my $v = $r->{ensured}[0]{spec}{cleanCiliumResidue};
-    ok JSON::PP::is_bool($v) && $v, "$what: spec.cleanCiliumResidue is JSON true";
+    ok JSON::MaybeXS::is_bool($v) && $v, "$what: spec.cleanCiliumResidue is JSON true";
     ok !$r->{cli}, "$what: robocop joins, the CLI does not";
 
     $r = add_execute(%o);
@@ -344,7 +344,7 @@ sub robocop_api {
 
 subtest 'robocop: the field reaches the install, once, and is removed after Ready' => sub {
   my $api = robocop_api();
-  $api->{store}{'worker-9'} = ocpnode(clean => JSON::PP::true);
+  $api->{store}{'worker-9'} = ocpnode(clean => JSON::MaybeXS::true);
   @FakeRex::calls = ();
 
   robocop_event($api);
@@ -376,7 +376,7 @@ subtest 'robocop: the field reaches the install, once, and is removed after Read
 };
 
 subtest 'robocop: an OCPNode without the field gets no clean, and no spec patch' => sub {
-  for my $clean (undef, JSON::PP::false) {
+  for my $clean (undef, JSON::MaybeXS::false) {
     my $api = robocop_api();
     $api->{store}{'worker-9'} = ocpnode(defined $clean ? (clean => $clean) : ());
     @FakeRex::calls = ();
@@ -393,7 +393,7 @@ subtest 'robocop: an OCPNode without the field gets no clean, and no spec patch'
 subtest 'a Ready node that still carries the field: removed on the next pass' => sub {
   # A reconciler that stopped between the Ready write and the removal.
   my $api = robocop_api();
-  $api->{store}{'worker-9'} = ocpnode(phase => 'Ready', clean => JSON::PP::true,
+  $api->{store}{'worker-9'} = ocpnode(phase => 'Ready', clean => JSON::MaybeXS::true,
     status => { kubernetesNodeName => 'worker-9', hostKeys => [] });
   @FakeRex::calls = ();
   robocop_event($api);
@@ -406,7 +406,7 @@ subtest 'the removal never fails the node' => sub {
   # Another reconciler's live lease: left to a later pass, silently.
   my $api = robocop_api();
   my $now = Time::Piece::gmtime->strftime('%Y-%m-%dT%H:%M:%SZ');
-  my $cr = ocpnode(phase => 'Ready', clean => JSON::PP::true,
+  my $cr = ocpnode(phase => 'Ready', clean => JSON::MaybeXS::true,
     status => { kubernetesNodeName => 'worker-9', hostKeys => [] });
   $cr->{metadata}{annotations}{'ocp.internal/reconciler-lease'} = "cli\@$now\@300";
   $api->{store}{'worker-9'} = $cr;
@@ -418,7 +418,7 @@ subtest 'the removal never fails the node' => sub {
 
   # A patch the API server refuses: a warning, the node stays Ready.
   $api = robocop_api(patch_dies => "Kubernetes API error (patch OCPNode): 403 Forbidden\n");
-  $api->{store}{'worker-9'} = ocpnode(phase => 'Ready', clean => JSON::PP::true,
+  $api->{store}{'worker-9'} = ocpnode(phase => 'Ready', clean => JSON::MaybeXS::true,
     status => { kubernetesNodeName => 'worker-9', hostKeys => [] });
   $log = robocop_event($api);
   like $log, qr/worker-9: spec\.cleanCiliumResidue not removed, the next reconcile tries again: .*403 Forbidden/,

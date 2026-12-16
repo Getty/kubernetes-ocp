@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use File::Temp qw(tempdir);
 
@@ -71,7 +71,7 @@ subtest 'ensure_provider_cr copies ocp.yaml system: onto the provider CR' => sub
     ok $cr, 'a provider CR was written' or return;
     is $cr->{spec}{system}{timezone}, 'Europe/Berlin', 'timezone';
     is $cr->{spec}{system}{locale},   'de_DE.UTF-8',   'locale';
-    ok JSON::PP::is_bool($cr->{spec}{system}{ntp}), 'ntp is a JSON boolean (CRD type: boolean)';
+    ok JSON::MaybeXS::is_bool($cr->{spec}{system}{ntp}), 'ntp is a JSON boolean (CRD type: boolean)';
     ok !$cr->{spec}{system}{ntp}, 'ntp false';
 
     $api = RecordingApi->new;
@@ -100,7 +100,7 @@ subtest 'the OCPNodeProvider CRD declares spec.system' => sub {
 #
 subtest 'system_flags_from_cr' => sub {
     my %f = OCP::Provider->system_flags_from_cr({ spec => { system => {
-        timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => JSON::PP::false } } });
+        timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => JSON::MaybeXS::false } } });
     is_deeply \%f, { timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => 0 },
         'values through, ntp as 0/1';
     my %none = OCP::Provider->system_flags_from_cr({ spec => { type => 'ssh' } });
@@ -173,7 +173,7 @@ my $PROVIDER = {
     apiVersion => 'ocp.internal/v1', kind => 'OCPNodeProvider',
     metadata   => { name => 'ssh-default', namespace => 'ocp-system' },
     spec       => { type => 'ssh', system => {
-        timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => JSON::PP::true } },
+        timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => JSON::MaybeXS::true } },
 };
 {
     package FakeApi;

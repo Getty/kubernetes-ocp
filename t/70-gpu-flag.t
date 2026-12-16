@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -131,7 +131,7 @@ subtest 'spec.gpu=true is forwarded as gpu=1 to install_rke2_agent' => sub {
     # The point of the ticket: `ocp node add --gpu` writes spec.gpu as a JSON
     # boolean into the CR (k50), and OCP::Node never reads it. Today this
     # test asserts the seam is closed.
-    my $call = installing_node_call(spec => { gpu => JSON::PP->new->true });
+    my $call = installing_node_call(spec => { gpu => JSON::MaybeXS->new->true });
     return unless $call;
 
     is $call->[0],     'install_rke2_agent', 'the agent install task is rke2';
@@ -143,7 +143,7 @@ subtest 'spec.gpu=false is forwarded as gpu=0' => sub {
     # The other half of the same seam: a CR that explicitly clears the flag.
     # Today the field is never read, so this case is currently indistinguishable
     # from spec.gpu=true or absent; the test pins the new behaviour.
-    my $call = installing_node_call(spec => { gpu => JSON::PP->new->false });
+    my $call = installing_node_call(spec => { gpu => JSON::MaybeXS->new->false });
     return unless $call;
 
     is $call->[0],     'install_rke2_agent', 'still the rke2 agent task';
@@ -168,7 +168,7 @@ subtest 'spec.gpu is also forwarded on the k3s path' => sub {
     # Same source of truth, different task name. The test would catch a future
     # fix that wired the flag into one task name and forgot the other.
     my $call = installing_node_call(
-        spec         => { gpu => JSON::PP->new->true },
+        spec         => { gpu => JSON::MaybeXS->new->true },
         distribution => 'k3s',
     );
     return unless $call;
@@ -184,7 +184,7 @@ subtest 'gpu_driver is not pulled out of thin air' => sub {
     # place to plumb the project-wide driver through is the same %params list
     # we're touching here, once k31 lands the provider-CR shape that
     # robocop also needs.
-    my $call = installing_node_call(spec => { gpu => JSON::PP->new->true });
+    my $call = installing_node_call(spec => { gpu => JSON::MaybeXS->new->true });
     return unless $call;
 
     ok !exists $call->[1]{gpu_driver},

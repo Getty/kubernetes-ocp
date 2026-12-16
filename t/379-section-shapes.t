@@ -4,7 +4,7 @@ use warnings;
 use Test::More;
 use File::Temp qw( tempdir );
 use FindBin;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -66,12 +66,15 @@ my $lib    = "$FindBin::Bin/../lib";
 sub config_for {
     my ($spec) = @_;
     my $f = path($tmpdir)->child('c' . int(rand(1_000_000)) . '.yaml');
-    $f->spew_utf8(YAML::XS::Dump({ name => 'k379', control_planes => { provider => 'local' }, %$spec }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $f->spew_utf8(YAML::XS::Dump({ name => 'k379', control_planes => { provider => 'local' }, %$spec }));
+    }
     return OCP::Config->new(file => $f->stringify, ocp => $ocp);
 }
 
 my @SHAPES = (
-    [ "'foo'" => 'foo' ], [ '7' => 7 ], [ 'true' => JSON::PP::true ], [ 'false' => JSON::PP::false ],
+    [ "'foo'" => 'foo' ], [ '7' => 7 ], [ 'true' => JSON::MaybeXS::true ], [ 'false' => JSON::MaybeXS::false ],
     [ 'null' => undef ], [ '[]' => [] ], [ "['foo']" => [ 'foo' ] ], [ '{}' => {} ],
     [ '{foo: bar}' => { foo => 'bar' } ],
 );
@@ -81,7 +84,7 @@ my @NOT_A_MAPPING = grep { my $v = $_->[1]; defined $v && ref $v ne 'HASH' } @SH
 # it, a list or a mapping by name.
 sub shown {
     my ($v) = @_;
-    return JSON::PP::is_bool($v) ? ($v ? 'true' : 'false')
+    return JSON::MaybeXS::is_bool($v) ? ($v ? 'true' : 'false')
          : ref $v eq 'ARRAY'     ? 'a list'
          : ref $v eq 'HASH'      ? 'a mapping'
          :                         "'$v'";
@@ -226,13 +229,13 @@ my @REFUSING = (
     [ lbipam                 => { lbipam => 'no' } ],
     [ no_cert                => { nocert => 'off' } ],
     [ ntp_enabled            => { system => { ntp => 'yes' } } ],
-    [ gpu_config             => { gpu => JSON::PP::false } ],
-    [ gpu_enabled            => { gpu => { enable => JSON::PP::false } } ],
+    [ gpu_config             => { gpu => JSON::MaybeXS::false } ],
+    [ gpu_enabled            => { gpu => { enable => JSON::MaybeXS::false } } ],
     [ gpu_toolkit            => { gpu => { toolkit => 'no' } } ],
     [ gpu_driver             => { gpu => { driver => 'nvidia' } } ],
     [ gpu_amd_config         => { gpu => { amd => 'dra' } } ],
     [ gpu_amd_config         => { gpu => { amd => { alocation => 'dra' } } } ],
-    [ gpu_amd_allocation     => { gpu => { amd => { allocation => JSON::PP::true } } } ],
+    [ gpu_amd_allocation     => { gpu => { amd => { allocation => JSON::MaybeXS::true } } } ],
     [ gpu_amd_resource_naming => { gpu => { amd => { resource_naming => 'many' } } } ],
     [ gpu_amd_labeller       => { gpu => { amd => { labeller => 'off' } } } ],
     [ cluster_status         => { control_planes => { provider => 'ssh', host => [ 'cp.k379.test' ] } } ],
@@ -243,7 +246,7 @@ my @REFUSING = (
 subtest 'every refusing accessor dies with one line and a newline, no Perl location' => sub {
     for my $r (@REFUSING) {
         my ($m, $spec) = @$r;
-        my $what = "$m on " . JSON::PP->new->canonical->allow_nonref->allow_blessed->convert_blessed->encode($spec);
+        my $what = "$m on " . JSON::MaybeXS->new->canonical->allow_nonref->allow_blessed->convert_blessed->encode($spec);
         my $c = config_for($spec);
         ok !eval { $m eq 'join_host' ? $c->join_host('adv.k379.test') : $c->$m; 1 }, "$what -- refused";
         my $err = $@;
@@ -374,7 +377,7 @@ subtest "the robocop Deployment's settings, network: foo: the line" => sub {
 };
 
 subtest "ocp status, a gpu.amd.allocation it refuses: one WARNING line" => sub {
-    my $c = config_for({ gpu => { amd => { allocation => JSON::PP::true } } });
+    my $c = config_for({ gpu => { amd => { allocation => JSON::MaybeXS::true } } });
     my $err = '';
     my $got;
     {

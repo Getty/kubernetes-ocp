@@ -5,7 +5,6 @@ use Test::More;
 use Cwd ();
 use File::Temp ();
 use JSON::MaybeXS qw( decode_json );
-use JSON::PP ();
 use Kubernetes::REST::APIError;
 use Path::Tiny qw(path);
 use YAML::XS ();
@@ -91,8 +90,20 @@ sub capture (&) {
     sub config    { $_[0]{config} }
     sub verbose   { 0 }
     sub load_file { my ($self, $f) = @_; -f "$f" ? YAML::XS::LoadFile("$f") : undef }
-    sub dump_file { my ($self, $f, $d) = @_; YAML::XS::DumpFile("$f", $d) }
-    sub dump      { my $self = shift; YAML::XS::Dump(@_) }
+    sub dump_file {
+        my ($self, $f, $d) = @_;
+        {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            return YAML::XS::DumpFile("$f", $d);
+        }
+    }
+    sub dump {
+        my $self = shift;
+        {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            return YAML::XS::Dump(@_);
+        }
+    }
 }
 {
     package WlList;
@@ -163,7 +174,7 @@ sub capture (&) {
     sub _request {
         my ($self, $method, $path, $body, %o) = @_;
         if ($method eq 'PATCH') {
-            my $obj = JSON::PP::decode_json(JSON::PP::encode_json($body));
+            my $obj = JSON::MaybeXS::decode_json(JSON::MaybeXS::encode_json($body));
             push @{ $self->{patches} }, { kind => $obj->{kind}, name => $obj->{metadata}{name} };
             $obj->{status} = { state => 'ready' } if $obj->{kind} eq 'ClusterPolicy';
             $self->{objects}{ key($obj->{kind}, $obj->{metadata}{namespace}, $obj->{metadata}{name}) } = $obj;
@@ -173,7 +184,7 @@ sub capture (&) {
         die "unexpected $method $path\n" unless $method eq 'GET';
         my $obj = $self->{paths}{$path}
             or return WlResponse->new(404, '{"kind":"Status","status":"Failure","reason":"NotFound","code":404}');
-        return WlResponse->new(200, JSON::PP::encode_json($obj));
+        return WlResponse->new(200, JSON::MaybeXS::encode_json($obj));
     }
 }
 # What ocp status builds: OCP::Kubernetes over the cluster above, one control
@@ -328,7 +339,7 @@ sub image_of {
 sub cluster_policy_edited {
     my ($api) = @_;
     my $cp = $api->{paths}{$CP_PATH} or die "no ClusterPolicy at $CP_PATH\n";
-    $cp->{spec}{driver}{enabled} = $cp->{spec}{driver}{enabled} ? JSON::PP::false : JSON::PP::true;
+    $cp->{spec}{driver}{enabled} = $cp->{spec}{driver}{enabled} ? JSON::MaybeXS::false : JSON::MaybeXS::true;
 }
 
 my $FOUND = qr/^GPU Operator runs v0\.0\.1, expected \Q$PIN\E\z/;

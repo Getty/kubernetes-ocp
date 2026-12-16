@@ -9,7 +9,7 @@ BEGIN { *CORE::GLOBAL::sleep = sub { 0 } }
 
 use Test::More;
 use File::Temp qw(tempdir);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use Storable qw(dclone);
 use YAML::XS ();
@@ -277,7 +277,7 @@ subtest 'premise: the fake stores an OCPNode on an old CRD as that API server di
     my $api = CrdApi->new(crd => $OLD_CRD);
     my $stored = $api->ensure({ metadata => { name => 'synapse' },
         spec => { role => 'worker', providerRef => 'ssh-default', host => $ASKED,
-                  gpu => JSON::PP::true, nodeIP => $ASKED } });
+                  gpu => JSON::MaybeXS::true, nodeIP => $ASKED } });
     is_deeply [ sort keys %{ $stored->{spec} } ], [ qw(gpu host providerRef role) ],
         'spec.nodeIP gone, the rest kept -- the amdlab OCPNode, field for field';
 };
@@ -340,7 +340,7 @@ subtest 'no OCPNode CRD at all (404): refused, naming ocp apply' => sub {
 
 subtest 'a CRD that does not serve v1, the version ocp writes: refused' => sub {
     my $crd = dclone($NEW_CRD);
-    $_->{served} = JSON::PP::false for @{ $crd->{spec}{versions} };
+    $_->{served} = JSON::MaybeXS::false for @{ $crd->{spec}{versions} };
     my $api = CrdApi->new(crd => $crd);
     my $r   = run_add($api, node_ip => $ASKED);
     like $r->{died}, $OLD_REFUSAL, 'it stores nothing as v1' or return diag $r->{died};

@@ -4,7 +4,7 @@ package OCP::Cmd::Apply::CR;
 use strict;
 use warnings;
 
-use JSON::PP ();
+use JSON::MaybeXS ();
 use MIME::Base64 ();
 use Path::Tiny qw(path);
 use YAML::XS ();
@@ -228,7 +228,11 @@ sub ensure_crds {
     # A CRD in the cluster that is newer than this ocp is left as it is
     # (k291, skip_newer_crd).
     for my $file_path (sort $crd_dir->children(qr/\.ya?ml$/)) {
-        my @docs = YAML::XS::LoadFile($file_path->stringify);
+        my @docs;
+        {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            @docs = YAML::XS::LoadFile($file_path->stringify);
+        }
         for my $doc (@docs) {
             next unless ref $doc eq 'HASH' && $doc->{kind} && $doc->{metadata}{name};
             next if skip_newer_crd($self, $api, $doc);
@@ -461,7 +465,7 @@ sub ensure_provider_cr {
     # OCP::Provider->gpu_flags_from_cr reads them back. enabled goes out as a
     # JSON boolean because the CRD field is `type: boolean` and a bare Perl 1
     # serialises as an integer the API rejects (same reason `ocp node add
-    # --gpu` uses JSON::PP::true, k50).
+    # --gpu` uses JSON::MaybeXS::true, k50).
     #
     # toolkit (k223) goes the same way: with gpu.toolkit: false the operator
     # runs no toolkit DaemonSet and nothing writes the node's CDI specs, so the
@@ -474,11 +478,11 @@ sub ensure_provider_cr {
     # CR only. Only integrated of the gpu.amd keys: the others shape the
     # cluster's AMD stack, not a node's install.
     $spec->{gpu} = {
-        enabled => $config->gpu_enabled ? JSON::PP::true : JSON::PP::false,
+        enabled => $config->gpu_enabled ? JSON::MaybeXS::true : JSON::MaybeXS::false,
         driver  => $config->gpu_driver,
-        toolkit => $config->gpu_toolkit ? JSON::PP::true : JSON::PP::false,
+        toolkit => $config->gpu_toolkit ? JSON::MaybeXS::true : JSON::MaybeXS::false,
         amd     => {
-            integrated => $config->gpu_amd_integrated ? JSON::PP::true : JSON::PP::false,
+            integrated => $config->gpu_amd_integrated ? JSON::MaybeXS::true : JSON::MaybeXS::false,
         },
     };
 
@@ -491,7 +495,7 @@ sub ensure_provider_cr {
     $spec->{system} = {
         timezone => $config->timezone,
         locale   => $config->locale,
-        ntp      => $config->ntp_enabled ? JSON::PP::true : JSON::PP::false,
+        ntp      => $config->ntp_enabled ? JSON::MaybeXS::true : JSON::MaybeXS::false,
     };
 
     if ($type eq 'hetzner') {
@@ -1415,7 +1419,7 @@ sub ensure_worker_ocpnodes {
     for my $cr (worker_ocpnodes($config)) {
         my $w_name = $cr->{metadata}{name};
         next if $names && !$only{$w_name};
-        $cr->{spec}{cleanCiliumResidue} = JSON::PP::true if $opt{clean_cilium_residue};
+        $cr->{spec}{cleanCiliumResidue} = JSON::MaybeXS::true if $opt{clean_cilium_residue};
         $api->ensure($cr);
         print "  [ok] ensured OCPNode/$w_name (worker, Pending"
             . ($opt{clean_cilium_residue} ? ', cleanCiliumResidue' : '') . ")\n";
@@ -1472,7 +1476,11 @@ sub ensure_robocop {
                            $robocop_dir->children(qr/\.ya?ml$/);
 
     for my $file_path (sort @other_files) {
-        my @docs = YAML::XS::LoadFile($file_path->stringify);
+        my @docs;
+        {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            @docs = YAML::XS::LoadFile($file_path->stringify);
+        }
         for my $doc (@docs) {
             next unless ref $doc eq 'HASH' && $doc->{kind} && $doc->{metadata}{name};
             my $shaped = OCP::Robocop::Manifest->for_config($doc, $config);

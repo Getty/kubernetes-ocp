@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -138,12 +138,12 @@ subtest 'gpu_flags_from_cr normalises the provider-CR gpu block' => sub {
     load_ocp_node() or return;
 
     my %off = OCP::Provider->gpu_flags_from_cr(
-        { spec => { type => 'hetzner', gpu => { enabled => JSON::PP::false, driver => 'host' } } });
+        { spec => { type => 'hetzner', gpu => { enabled => JSON::MaybeXS::false, driver => 'host' } } });
     is $off{gpu_enabled}, 0, 'enabled:false -> gpu_enabled 0';
     is $off{gpu_driver}, 'host', 'driver:host passes through';
 
     my %on = OCP::Provider->gpu_flags_from_cr(
-        { spec => { gpu => { enabled => JSON::PP::true, driver => 'operator' } } });
+        { spec => { gpu => { enabled => JSON::MaybeXS::true, driver => 'operator' } } });
     is $on{gpu_enabled}, 1, 'enabled:true -> gpu_enabled 1';
     is $on{gpu_driver}, 'operator', 'driver:operator passes through';
 
@@ -160,7 +160,7 @@ subtest 'cluster gpu.enabled:false forces gpu=0 even when spec.gpu=true' => sub 
     # configured gpu.enabled: false must NOT run GPU detection, even if its own
     # OCPNode carries spec.gpu=true. The cluster kill switch wins.
     my $call = installing_node_call(
-        spec        => { gpu => JSON::PP::true },
+        spec        => { gpu => JSON::MaybeXS::true },
         gpu_enabled => 0,
     );
     return unless $call;
@@ -172,7 +172,7 @@ subtest 'gpu_driver reaches the worker install' => sub {
     # gpu_driver lives only in ocp.yaml (there is no spec.gpu.driver on the
     # OCPNode CRD); it now reaches robocop-joined workers via the provider CR.
     my $call = installing_node_call(
-        spec        => { gpu => JSON::PP::true },
+        spec        => { gpu => JSON::MaybeXS::true },
         gpu_enabled => 1,
         gpu_driver  => 'operator',
     );
@@ -184,7 +184,7 @@ subtest 'gpu_driver reaches the worker install' => sub {
 
 subtest 'per-node spec.gpu=false still opts a node out under an enabled cluster' => sub {
     my $call = installing_node_call(
-        spec        => { gpu => JSON::PP::false },
+        spec        => { gpu => JSON::MaybeXS::false },
         gpu_enabled => 1,
     );
     return unless $call;
@@ -196,7 +196,7 @@ subtest 'no cluster flags -> nothing added, OCP::Rex defaults win (baseline)' =>
     # A provider CR that predates the field passes neither flag. OCP::Node must
     # then behave exactly as before k31: spec.gpu still forwarded (k70), but no
     # gpu_driver invented and no cluster kill switch applied.
-    my $call = installing_node_call(spec => { gpu => JSON::PP::true });
+    my $call = installing_node_call(spec => { gpu => JSON::MaybeXS::true });
     return unless $call;
     is $call->[1]{gpu}, 1, 'per-node spec.gpu still forwarded (k70 untouched)';
     ok !exists $call->[1]{gpu_driver},
@@ -211,12 +211,12 @@ subtest 'full chain: gpu_flags_from_cr feeds OCP::Node' => sub {
         metadata   => { name => 'hetzner-default', namespace => 'ocp-system' },
         spec       => {
             type => 'hetzner',
-            gpu  => { enabled => JSON::PP::false, driver => 'host' },
+            gpu  => { enabled => JSON::MaybeXS::false, driver => 'host' },
         },
     };
     my %flags = OCP::Provider->gpu_flags_from_cr($provider_cr);
     my $call = installing_node_call(
-        spec        => { gpu => JSON::PP::true },
+        spec        => { gpu => JSON::MaybeXS::true },
         _has_enabled => 1,
         _has_driver  => 1,
         gpu_enabled => $flags{gpu_enabled},

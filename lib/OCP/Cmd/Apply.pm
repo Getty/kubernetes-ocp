@@ -6,7 +6,6 @@ use MooX::Cmd;
 use MooX::Options;
 use Path::Tiny qw(path);
 use JSON::MaybeXS qw( decode_json );
-use JSON::PP ();
 
 use YAML::XS ();
 

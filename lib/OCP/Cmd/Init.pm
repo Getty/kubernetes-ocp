@@ -6,7 +6,7 @@ use MooX::Cmd;
 use MooX::Options;
 use Path::Tiny qw(path);
 use File::Copy qw(copy move);
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use OCP;
 use OCP::Choices;
@@ -1053,7 +1053,7 @@ sub _write_robocop_block {
 
     my $ocp  = OCP->instance;
     my $spec = $ocp->load_file($config_file);
-    $spec->{robocop} = $place eq 'cluster' ? JSON::PP::true() : { run => 'external' };
+    $spec->{robocop} = $place eq 'cluster' ? JSON::MaybeXS::true() : { run => 'external' };
     $ocp->dump_file($config_file, $spec);
     return;
 }

@@ -4,7 +4,7 @@ use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
 use Path::Tiny qw(path);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use YAML::XS ();
 
 use OCP;

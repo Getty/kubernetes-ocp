@@ -171,8 +171,11 @@ sub server_side_apply_all {
 sub apply_yaml_string {
     my ($self, $api, $yaml_string) = @_;
 
-    my @resources = grep { $_ && ref $_ eq 'HASH' && $_->{kind} }
-        YAML::XS::Load($yaml_string);
+    my @resources = do {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        grep { $_ && ref $_ eq 'HASH' && $_->{kind} }
+            YAML::XS::Load($yaml_string);
+    };
 
     for my $resource (@resources) {
         server_side_apply($self, $api, $resource);

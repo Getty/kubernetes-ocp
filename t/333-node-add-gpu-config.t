@@ -4,7 +4,7 @@ use warnings;
 use Test::More;
 use File::Temp qw( tempdir );
 use FindBin;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -47,8 +47,11 @@ my $CP = { provider => 'ssh', host => 'cp.k333.test' };
 sub project {
     my ($spec) = @_;
     my $dir = path(tempdir(CLEANUP => 1));
-    $dir->child('ocp.yaml')->spew_utf8(
-        YAML::XS::Dump({ name => 'k333', control_planes => $CP, %$spec }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $dir->child('ocp.yaml')->spew_utf8(
+            YAML::XS::Dump({ name => 'k333', control_planes => $CP, %$spec }));
+    }
     return $dir;
 }
 
@@ -163,17 +166,17 @@ my $NO = "gpu.enabled: must be true or false, not 'no'; write enabled: false";
 # --- 2. every gpu: line validate() has -- what the GPU stack reads ------------
 
 my %SHAPES = (
-    'gpu: false'                       => { gpu => JSON::PP::false() },
+    'gpu: false'                       => { gpu => JSON::MaybeXS::false() },
     'gpu.toolkit: off'                 => { gpu => { toolkit => 'off' } },
     'gpu.driver: oprator'              => { gpu => { driver => 'oprator' } },
     'gpu.amd: a string'                => { gpu => { amd => 'dra' } },
     'gpu.amd.allocation: dar'          => { gpu => { amd => { allocation => 'dar' } } },
     'gpu.amd.resource_naming: a list'  => { gpu => { amd => { resource_naming => [ 'single' ] } } },
     'gpu.amd.alocation (unknown key)'  => { gpu => { amd => { alocation => 'dra' } } },
-    'gpu.enable (unknown key)'         => { gpu => { enable => JSON::PP::false() } },
+    'gpu.enable (unknown key)'         => { gpu => { enable => JSON::MaybeXS::false() } },
     'gpu.amd.labeller: no'             => { gpu => { amd => { labeller => 'no' } } },
     'gpu.amd.metrics: yes'             => { gpu => { amd => { metrics => 'yes' } } },
-    'gpu.amd.integrated: a list'       => { gpu => { amd => { integrated => [ JSON::PP::true() ] } } },
+    'gpu.amd.integrated: a list'       => { gpu => { amd => { integrated => [ JSON::MaybeXS::true() ] } } },
 );
 for my $what (sort keys %SHAPES) {
     my $dir  = project($SHAPES{$what});
@@ -183,7 +186,7 @@ for my $what (sort keys %SHAPES) {
 }
 
 subtest 'gpu: false is refused with validate()\'s own words' => sub {
-    my $r = add(project({ gpu => JSON::PP::false() }), gpu => 1, real_stack => 1);
+    my $r = add(project({ gpu => JSON::MaybeXS::false() }), gpu => 1, real_stack => 1);
     like $r->{err}, qr/^  - gpu: must be a mapping, not false; write gpu: \{ enabled: false \}$/m,
         'the line t/296 pins for validate()';
 };
@@ -249,7 +252,7 @@ subtest 'without --gpu the gpu: block is not read and not refused' => sub {
 };
 
 subtest 'a valid gpu: block passes: the run goes on to the GPU stack' => sub {
-    my $r = add(project({ gpu => { enabled => JSON::PP::true(), driver => 'host',
+    my $r = add(project({ gpu => { enabled => JSON::MaybeXS::true(), driver => 'host',
                                    amd => { allocation => 'dra' } } }), gpu => 1);
     is $r->{rc}, 0, 'exit 0';
     is $r->{err}, '', 'nothing on STDERR';
@@ -306,7 +309,7 @@ subtest 'bin/ocp node add --gpu: validate()\'s line on STDERR, exit 1, nothing w
 
 # t/296's @SHAPES, at each key under gpu: t/296's sweep has.
 my @VALUES = (
-    [ "'foo'" => 'foo' ], [ '7' => 7 ], [ 'true' => JSON::PP::true() ], [ 'false' => JSON::PP::false() ],
+    [ "'foo'" => 'foo' ], [ '7' => 7 ], [ 'true' => JSON::MaybeXS::true() ], [ 'false' => JSON::MaybeXS::false() ],
     [ 'null' => undef ], [ '[]' => [] ], [ "['foo']" => [ 'foo' ] ], [ '[{}]' => [ {} ] ],
     [ '{}' => {} ], [ '{foo: bar}' => { foo => 'bar' } ],
 );

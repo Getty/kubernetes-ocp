@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -70,7 +70,7 @@ sub install_params {
 }
 
 subtest 'ocp node add --gpu opens the integrated gate for that node' => sub {
-    my $p = install_params(JSON::PP::true);
+    my $p = install_params(JSON::MaybeXS::true);
     ok $p, 'the install task ran' or return;
     is $p->{gpu}, 1, 'the node is a GPU node';
     is $p->{gpu_amd_integrated}, 1, 'and its iGPU may be set up: --gpu is consent';
@@ -84,7 +84,7 @@ subtest 'nobody asked: nothing passed, the Rexfile default (0) decides' => sub {
     $p = install_params(undef, gpu_amd_integrated => 0);
     ok !exists $p->{gpu_amd_integrated}, 'the cluster switch off: not passed either';
 
-    $p = install_params(JSON::PP::false);
+    $p = install_params(JSON::MaybeXS::false);
     ok !exists $p->{gpu_amd_integrated}, 'spec.gpu false: not passed';
     is $p->{gpu}, 0, '(that node runs no GPU detection at all)';
 };
@@ -95,15 +95,15 @@ subtest 'gpu.amd.integrated opens it for every node' => sub {
     is $p->{gpu_amd_integrated}, 1, 'a node without --gpu gets it from the cluster switch';
     ok !exists $p->{gpu}, 'and the gpu flag is left to its default as before';
 
-    $p = install_params(JSON::PP::true, gpu_amd_integrated => 1);
+    $p = install_params(JSON::MaybeXS::true, gpu_amd_integrated => 1);
     is $p->{gpu_amd_integrated}, 1, 'both saying yes is still 1';
 
-    $p = install_params(JSON::PP::true, gpu_amd_integrated => 0);
+    $p = install_params(JSON::MaybeXS::true, gpu_amd_integrated => 0);
     is $p->{gpu_amd_integrated}, 1, 'the cluster switch off does not take back a node\'s --gpu';
 };
 
 subtest 'no detection at all wins' => sub {
-    my $p = install_params(JSON::PP::true, gpu_enabled => 0);
+    my $p = install_params(JSON::MaybeXS::true, gpu_enabled => 0);
     ok $p, 'the install task ran' or return;
     is $p->{gpu}, 0, 'gpu.enabled: false is the kill switch, --gpu or not';
     ok !exists $p->{gpu_amd_integrated}, 'and the integrated gate is not passed under it';
@@ -111,7 +111,7 @@ subtest 'no detection at all wins' => sub {
     $p = install_params(undef, gpu_enabled => 0, gpu_amd_integrated => 1);
     ok !exists $p->{gpu_amd_integrated}, 'nor from the cluster switch';
 
-    $p = install_params(JSON::PP::false, gpu_amd_integrated => 1);
+    $p = install_params(JSON::MaybeXS::false, gpu_amd_integrated => 1);
     ok !exists $p->{gpu_amd_integrated}, 'nor on a node that opted out with spec.gpu false';
 };
 

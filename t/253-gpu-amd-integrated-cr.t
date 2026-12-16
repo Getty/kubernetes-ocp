@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use File::Temp qw(tempdir);
 
@@ -86,7 +86,7 @@ subtest 'ensure_provider_cr copies gpu.amd.integrated onto the provider CR' => s
     ok $cr, 'a provider CR was written' or return;
     my $amd = $cr->{spec}{gpu}{amd};
     ok ref $amd eq 'HASH' && exists $amd->{integrated}, 'spec.gpu.amd.integrated is there' or return;
-    ok JSON::PP::is_bool($amd->{integrated}), 'as a JSON boolean (CRD type: boolean)';
+    ok JSON::MaybeXS::is_bool($amd->{integrated}), 'as a JSON boolean (CRD type: boolean)';
     ok $amd->{integrated}, 'true, as ocp.yaml says';
     is_deeply [ sort keys %$amd ], [ 'integrated' ],
         'only integrated: the other gpu.amd keys shape the cluster stack, not a node install';
@@ -96,7 +96,7 @@ subtest 'ensure_provider_cr copies gpu.amd.integrated onto the provider CR' => s
     for my $case ([ 'gpu.amd.integrated: false' => $NOT_INTEGRATED ], [ 'no gpu: block' => '' ]) {
         my ($what, $yaml) = @$case;
         my $off = provider_cr_for(project($yaml))->{spec}{gpu}{amd};
-        ok ref $off eq 'HASH' && JSON::PP::is_bool($off->{integrated}) && !$off->{integrated},
+        ok ref $off eq 'HASH' && JSON::MaybeXS::is_bool($off->{integrated}) && !$off->{integrated},
             "$what: written as false, the k250 default";
     }
 };
@@ -121,17 +121,17 @@ subtest 'the OCPNodeProvider CRD declares spec.gpu.amd.integrated' => sub {
 #
 subtest 'gpu_flags_from_cr reads gpu_amd_integrated' => sub {
     my %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => {
-        enabled => JSON::PP::true, driver => 'host', toolkit => JSON::PP::true,
-        amd => { integrated => JSON::PP::true } } } });
+        enabled => JSON::MaybeXS::true, driver => 'host', toolkit => JSON::MaybeXS::true,
+        amd => { integrated => JSON::MaybeXS::true } } } });
     is_deeply \%f, { gpu_enabled => 1, gpu_driver => 'host', gpu_toolkit => 1, gpu_amd_integrated => 1 },
         'integrated as 0/1 next to the other three';
 
-    %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => { amd => { integrated => JSON::PP::false } } } });
+    %f = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => { amd => { integrated => JSON::MaybeXS::false } } } });
     ok exists $f{gpu_amd_integrated} && $f{gpu_amd_integrated} eq '0', 'false is 0';
 
     for my $case (
-        [ 'a CR from before the field'  => { gpu => { enabled => JSON::PP::true, driver => 'host',
-                                                       toolkit => JSON::PP::true } } ],
+        [ 'a CR from before the field'  => { gpu => { enabled => JSON::MaybeXS::true, driver => 'host',
+                                                       toolkit => JSON::MaybeXS::true } } ],
         [ 'spec.gpu.amd without it'     => { gpu => { amd => {} } } ],
         [ 'no spec.gpu at all'          => { type => 'ssh' } ],
     ) {
@@ -195,7 +195,7 @@ subtest 'the provider CR\'s gpu.amd.integrated reaches the join of a node withou
     my %on  = OCP::Provider->gpu_flags_from_cr(provider_cr_for(project($INTEGRATED)));
     my %off = OCP::Provider->gpu_flags_from_cr(provider_cr_for(project('')));
     my %old = OCP::Provider->gpu_flags_from_cr({ spec => { gpu => {
-        enabled => JSON::PP::true, driver => 'host', toolkit => JSON::PP::true } } });
+        enabled => JSON::MaybeXS::true, driver => 'host', toolkit => JSON::MaybeXS::true } } });
 
     for my $c ([ worker => 'install_rke2_agent' ], [ 'control-plane' => 'install_rke2_server' ]) {
         my ($role, $task) = @$c;
@@ -222,8 +222,8 @@ sub provider {
         apiVersion => 'ocp.internal/v1', kind => 'OCPNodeProvider',
         metadata   => { name => 'ssh-default', namespace => 'ocp-system' },
         spec       => { type => 'ssh', gpu => {
-            enabled => JSON::PP::true, driver => 'host', toolkit => JSON::PP::false,
-            ($AMD_INTEGRATED ? (amd => { integrated => JSON::PP::true }) : ()) } },
+            enabled => JSON::MaybeXS::true, driver => 'host', toolkit => JSON::MaybeXS::false,
+            ($AMD_INTEGRATED ? (amd => { integrated => JSON::MaybeXS::true }) : ()) } },
     };
 }
 {

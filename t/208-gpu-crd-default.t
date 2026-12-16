@@ -17,7 +17,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -149,16 +149,16 @@ subtest 'workers from ocp.yaml on a gpu.enabled: true cluster' => sub {
 subtest 'gpu.enabled: false still switches every node off' => sub {
     my $stored = apply_schema_defaults($spec_schema, { role => 'worker', providerRef => 'p' });
     is rex_gpu(install_params($stored, gpu_enabled => 0)), 0, 'absent flag: off';
-    is rex_gpu(install_params({ role => 'worker', providerRef => 'p', gpu => JSON::PP::true },
+    is rex_gpu(install_params({ role => 'worker', providerRef => 'p', gpu => JSON::MaybeXS::true },
                               gpu_enabled => 0)), 0,
         'even spec.gpu: true: off -- the kill switch wins';
 };
 
 subtest 'an explicit per-node flag still decides' => sub {
-    is rex_gpu(install_params({ role => 'worker', providerRef => 'p', gpu => JSON::PP::false },
+    is rex_gpu(install_params({ role => 'worker', providerRef => 'p', gpu => JSON::MaybeXS::false },
                               gpu_enabled => 1)), 0,
         'spec.gpu: false opts this node out on a GPU cluster';
-    is rex_gpu(install_params({ role => 'worker', providerRef => 'p', gpu => JSON::PP::true },
+    is rex_gpu(install_params({ role => 'worker', providerRef => 'p', gpu => JSON::MaybeXS::true },
                               gpu_enabled => 1)), 1,
         'spec.gpu: true keeps it on';
 };

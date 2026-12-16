@@ -52,7 +52,7 @@ sub label_errors {
   for my $k ( sort keys %$labels ) {
     my $v = $labels->{$k};
     push @errors, $where.": '".$k."' is not a valid label key" unless $self->valid_key($k);
-    if ( ref $v || !defined $v ) {
+    if ( JSON::MaybeXS::is_bool($v) || ref $v || !defined $v ) {
       push @errors, $where.'.'.$k.': value must be a string (quote true, false and numbers)';
     }
     elsif ( !$self->valid_value($v) ) {

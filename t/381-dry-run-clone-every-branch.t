@@ -57,7 +57,7 @@ use Test::More;
 
 use Digest::MD5 ();
 use File::Temp qw( tempdir );
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Kubernetes::REST::APIError;
 use MIME::Base64 ();
 use Path::Tiny qw( path );
@@ -146,7 +146,7 @@ package FakeApi {
             return FakeResponse->new(200, '{}');
         }
         my $obj = $self->{paths}{$path} or return FakeResponse->new(404, $NOT_FOUND);
-        return FakeResponse->new(200, JSON::PP::encode_json($obj));
+        return FakeResponse->new(200, JSON::MaybeXS::encode_json($obj));
     }
 
     for my $write (qw( ensure create update patch delete apply )) {
@@ -292,7 +292,7 @@ sub cluster_for {
         paths => {
             '/apis/nvidia.com/v1/clusterpolicies/gpu-cluster-policy' => {
                 kind => 'ClusterPolicy', metadata => { name => 'gpu-cluster-policy' },
-                spec => { toolkit => { enabled => JSON::PP::false } },
+                spec => { toolkit => { enabled => JSON::MaybeXS::false } },
             },
         },
     );

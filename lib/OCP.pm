@@ -9,20 +9,11 @@ use OCP::ErrorLine ();
 use OCP::KnownHosts;
 use Path::Tiny ();
 use YAML::XS ();
-use JSON::PP ();
 # A YAML or CR true/false compares the same on either side of eq and ne:
 # corrects Cpanel::JSON::XS's operand swap on JSON::PP::Boolean (k314). Loaded
 # before anything is read; share/Rexfile loads it for the rex child (k316).
 use OCP::BooleanEq ();
 use JSON::MaybeXS ();
-
-# Enable proper YAML boolean serialization (JSON::PP::true/false → true/false)
-#
-# Keep the explicit `use JSON::PP ()`: JSON::MaybeXS does NOT pull JSON::PP in
-# when Cpanel::JSON::XS is installed, and JSON::PP::true written as a bareword
-# has to resolve at compile time. 'JSON::PP' below is also a fixed YAML::XS
-# mode name, not a module choice.
-$YAML::XS::Boolean = 'JSON::PP';
 
 our $VERSION = '0.001';
 
@@ -63,7 +54,10 @@ sub BUILD {
 
 sub dump {
     my ($self, @resources) = @_;
-    return join('', map { YAML::XS::Dump($_) } @resources);
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return join('', map { YAML::XS::Dump($_) } @resources);
+    }
 }
 
 =method dump
@@ -77,7 +71,10 @@ per resource, concatenated.  Booleans are written as C<true>/C<false>.
 
 sub load {
     my ($self, $string) = @_;
-    return YAML::XS::Load($string);
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return YAML::XS::Load($string);
+    }
 }
 
 =method load
@@ -90,7 +87,10 @@ Parses a YAML string with L<YAML::XS> and returns the (first) document.
 
 sub dump_file {
     my ($self, $file, $data) = @_;
-    return YAML::XS::DumpFile("$file", $data);
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return YAML::XS::DumpFile("$file", $data);
+    }
 }
 
 =method dump_file
@@ -103,7 +103,10 @@ Writes C<$data> as YAML to C<$file> (a path or a L<Path::Tiny>), replacing it.
 
 sub load_file {
     my ($self, $file) = @_;
-    return YAML::XS::LoadFile("$file");
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return YAML::XS::LoadFile("$file");
+    }
 }
 
 =method load_file

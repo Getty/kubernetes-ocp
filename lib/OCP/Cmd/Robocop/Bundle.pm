@@ -234,7 +234,12 @@ sub _apply_rbac {
     my $file = $self->_rbac_file;
     die "robocop's external RBAC not found at $file\n" unless -f $file;
 
-    for my $doc (YAML::XS::LoadFile("$file")) {
+    my @docs;
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        @docs = YAML::XS::LoadFile("$file");
+    }
+    for my $doc (@docs) {
         next unless ref $doc eq 'HASH' && $doc->{kind} && $doc->{metadata}{name};
         my $label = "$doc->{kind}/$doc->{metadata}{name}";
         if ($doc->{kind} eq 'Secret') {
@@ -318,21 +323,24 @@ sub _kubeconfig {
     my $cluster = $config->name;
     my $user    = $SERVICE_ACCOUNT;
     my $context = "$user\@$cluster";
-    return YAML::XS::Dump({
-        apiVersion        => 'v1',
-        kind              => 'Config',
-        clusters          => [ { name => $cluster, cluster => {
-            server                       => $api->server->endpoint,
-            'certificate-authority-data' => $sa->{ca},
-        } } ],
-        users             => [ { name => $user, user => { token => $sa->{token} } } ],
-        contexts          => [ { name => $context, context => {
-            cluster   => $cluster,
-            user      => $user,
-            namespace => $NAMESPACE,
-        } } ],
-        'current-context' => $context,
-    });
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return YAML::XS::Dump({
+            apiVersion        => 'v1',
+            kind              => 'Config',
+            clusters          => [ { name => $cluster, cluster => {
+                server                       => $api->server->endpoint,
+                'certificate-authority-data' => $sa->{ca},
+            } } ],
+            users             => [ { name => $user, user => { token => $sa->{token} } } ],
+            contexts          => [ { name => $context, context => {
+                cluster   => $cluster,
+                user      => $user,
+                namespace => $NAMESPACE,
+            } } ],
+            'current-context' => $context,
+        });
+    }
 }
 
 # Readable by its owner only: written under umask 077 (Path::Tiny writes a

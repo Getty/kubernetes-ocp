@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use YAML::XS ();
 use Path::Tiny qw(path);
 use Storable ();
@@ -27,8 +27,8 @@ my %shipped = map {
 # (group, names, scope -- required, and IO::K8s holds the typed read to them,
 # k471), with a v1 that declares no spec fields.
 my $stub = { %{ Storable::dclone($shipped{'clusterpolicies.nvidia.com'}) } };
-$stub->{spec}{versions} = [ { name => 'v1', served => JSON::PP::true, storage => JSON::PP::true,
-    schema => { openAPIV3Schema => { type => 'object', 'x-kubernetes-preserve-unknown-fields' => JSON::PP::true } } } ];
+$stub->{spec}{versions} = [ { name => 'v1', served => JSON::MaybeXS::true, storage => JSON::MaybeXS::true,
+    schema => { openAPIV3Schema => { type => 'object', 'x-kubernetes-preserve-unknown-fields' => JSON::MaybeXS::true } } } ];
 
 # gpu_crds_differing asks for a CRD by name (k471; by its path before).
 sub getter {
@@ -43,7 +43,7 @@ subtest 'fingerprint: version names and spec field names' => sub {
 
     # What the apiserver hands back is normalised -- defaults, re-encoded
     # values -- but carries the same names: no drift.
-    my $stored = JSON::PP::decode_json(JSON::PP::encode_json($shipped{'clusterpolicies.nvidia.com'}));
+    my $stored = JSON::MaybeXS::decode_json(JSON::MaybeXS::encode_json($shipped{'clusterpolicies.nvidia.com'}));
     $stored->{spec}{conversion} = { strategy => 'None' };
     $stored->{status} = { acceptedNames => {} };
     is(OCP::Drift->crd_fingerprint($stored), $fp, 'normalised copy, same fingerprint');
@@ -67,7 +67,7 @@ subtest 'drift entry: self-healing where the GPU step runs, counted as an action
             my ($self, $kind, %a) = @_;
             my $crd = $kind eq 'CustomResourceDefinition' && $self->{crds}{ $a{name} }
                 or die "Kubernetes API error (get $kind): 404 NotFound\n";
-            return $self->{io}->json_to_object($kind, JSON::PP::encode_json($crd));
+            return $self->{io}->json_to_object($kind, JSON::MaybeXS::encode_json($crd));
         }
         # A node NFD labelled NVIDIA: the GPU step runs, and re-applies the
         # CRDs (k413; t/313 has the clusters where it skips).

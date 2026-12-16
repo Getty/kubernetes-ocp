@@ -5,7 +5,7 @@ use strict;
 use warnings;
 
 use Digest::MD5;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use Scalar::Util ();
 
@@ -462,10 +462,10 @@ sub generate_nfd_manifest {
                             ports           => [{ containerPort => 8080, name => 'metrics' }],
                             env             => [{ name => 'NODE_NAME', valueFrom => { fieldRef => { fieldPath => 'spec.nodeName' } } }],
                             securityContext => {
-                                allowPrivilegeEscalation => JSON::PP::false,
+                                allowPrivilegeEscalation => JSON::MaybeXS::false,
                                 capabilities             => { drop => ['ALL'] },
-                                readOnlyRootFilesystem   => JSON::PP::true,
-                                runAsNonRoot             => JSON::PP::true,
+                                readOnlyRootFilesystem   => JSON::MaybeXS::true,
+                                runAsNonRoot             => JSON::MaybeXS::true,
                             },
                             resources => {
                                 requests => { cpu => '50m',  memory => '64Mi' },
@@ -504,21 +504,21 @@ sub generate_nfd_manifest {
                             command         => ['nfd-worker'],
                             env             => [{ name => 'NODE_NAME', valueFrom => { fieldRef => { fieldPath => 'spec.nodeName' } } }],
                             securityContext => {
-                                allowPrivilegeEscalation => JSON::PP::false,
+                                allowPrivilegeEscalation => JSON::MaybeXS::false,
                                 capabilities             => { drop => ['ALL'] },
-                                readOnlyRootFilesystem   => JSON::PP::true,
-                                runAsNonRoot             => JSON::PP::true,
+                                readOnlyRootFilesystem   => JSON::MaybeXS::true,
+                                runAsNonRoot             => JSON::MaybeXS::true,
                             },
                             resources => {
                                 requests => { cpu => '50m',  memory => '64Mi' },
                                 limits   => { cpu => '200m', memory => '128Mi' },
                             },
                             volumeMounts => [
-                                { name => 'host-boot',     mountPath => '/host-boot',     readOnly => JSON::PP::true },
-                                { name => 'host-os-release', mountPath => '/host-etc/os-release', readOnly => JSON::PP::true },
-                                { name => 'host-sys',      mountPath => '/host-sys',      readOnly => JSON::PP::true },
-                                { name => 'host-usr-lib',  mountPath => '/host-usr/lib',   readOnly => JSON::PP::true },
-                                { name => 'host-lib',      mountPath => '/host-lib',       readOnly => JSON::PP::true },
+                                { name => 'host-boot',     mountPath => '/host-boot',     readOnly => JSON::MaybeXS::true },
+                                { name => 'host-os-release', mountPath => '/host-etc/os-release', readOnly => JSON::MaybeXS::true },
+                                { name => 'host-sys',      mountPath => '/host-sys',      readOnly => JSON::MaybeXS::true },
+                                { name => 'host-usr-lib',  mountPath => '/host-usr/lib',   readOnly => JSON::MaybeXS::true },
+                                { name => 'host-lib',      mountPath => '/host-lib',       readOnly => JSON::MaybeXS::true },
                             ],
                         }],
                         volumes => [
@@ -549,7 +549,10 @@ sub generate_nfd_manifest {
         },
     );
 
-    return $self->ocp->dump(@resources);
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return $self->ocp->dump(@resources);
+    }
 }
 
 # NFD's labels for a node with an NVIDIA GPU, pci-{CLASS}_{VENDOR}.present:
@@ -784,8 +787,11 @@ sub cluster_policy_differences {
     my ($self, $config, $api, $manifest) = @_;
     $manifest //= generate_gpu_operator_manifest($self, $config);
     require YAML::XS;
-    my ($want) = grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'ClusterPolicy' }
-        YAML::XS::Load($manifest);
+    my ($want) = do {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'ClusterPolicy' }
+            YAML::XS::Load($manifest);
+    };
     return () unless $want;
     my $live = $self->_crd_get($api, '/apis/nvidia.com/v1/clusterpolicies/gpu-cluster-policy')
         or return ('spec');
@@ -1169,10 +1175,10 @@ sub generate_gpu_operator_manifest {
                             volumeMounts => [{
                                 name      => 'host-os-release',
                                 mountPath => '/host-etc/os-release',
-                                readOnly  => JSON::PP::true,
+                                readOnly  => JSON::MaybeXS::true,
                             }],
                             securityContext => {
-                                allowPrivilegeEscalation => JSON::PP::false,
+                                allowPrivilegeEscalation => JSON::MaybeXS::false,
                                 capabilities             => { drop => ['ALL'] },
                             },
                             resources => {
@@ -1217,19 +1223,19 @@ sub generate_gpu_operator_manifest {
                 # the k23 decision does not ride on an upstream default OCP has
                 # not pinned (k76).
                 cdi => {
-                    enabled => JSON::PP::true,
+                    enabled => JSON::MaybeXS::true,
                 },
                 driver => $driver_by_operator
                     ? {
-                        enabled         => JSON::PP::true,
+                        enabled         => JSON::MaybeXS::true,
                         repository      => 'nvcr.io/nvidia',
                         image           => 'driver',
                         version         => OCP::Versions->get_component_version('nvidia_driver'),
                         imagePullPolicy => 'IfNotPresent',
                     }
-                    : { enabled => JSON::PP::false },
+                    : { enabled => JSON::MaybeXS::false },
                 toolkit => {
-                    enabled         => $toolkit_enabled ? JSON::PP::true : JSON::PP::false,
+                    enabled         => $toolkit_enabled ? JSON::MaybeXS::true : JSON::MaybeXS::false,
                     repository      => 'nvcr.io/nvidia/k8s',
                     image           => 'container-toolkit',
                     version         => OCP::Versions->get_component_version('nvidia_toolkit'),
@@ -1250,28 +1256,28 @@ sub generate_gpu_operator_manifest {
                     ],
                 },
                 devicePlugin => {
-                    enabled         => JSON::PP::true,
+                    enabled         => JSON::MaybeXS::true,
                     repository      => 'nvcr.io/nvidia',
                     image           => 'k8s-device-plugin',
                     version         => OCP::Versions->get_component_version('nvidia_device_plugin'),
                     imagePullPolicy => 'IfNotPresent',
                 },
                 dcgmExporter => {
-                    enabled         => JSON::PP::true,
+                    enabled         => JSON::MaybeXS::true,
                     repository      => 'nvcr.io/nvidia/k8s',
                     image           => 'dcgm-exporter',
                     version         => OCP::Versions->get_component_version('dcgm_exporter'),
                     imagePullPolicy => 'IfNotPresent',
                 },
                 dcgm => {
-                    enabled         => JSON::PP::true,
+                    enabled         => JSON::MaybeXS::true,
                     repository      => 'nvcr.io/nvidia/cloud-native',
                     image           => 'dcgm',
                     version         => OCP::Versions->get_component_version('nvidia_dcgm'),
                     imagePullPolicy => 'IfNotPresent',
                 },
                 gfd => {
-                    enabled => JSON::PP::false,  # NFD handles feature discovery
+                    enabled => JSON::MaybeXS::false,  # NFD handles feature discovery
                 },
                 # No nfd section: ClusterPolicySpec has no such field, and
                 # NVIDIA's CRD rejects it ("field not declared in schema").
@@ -1279,7 +1285,7 @@ sub generate_gpu_operator_manifest {
                 # operator deploys, so nfd.enabled was only ever dropped on the
                 # floor — OCP deploys NFD itself (setup_nfd).
                 migManager => {
-                    enabled => JSON::PP::false,
+                    enabled => JSON::MaybeXS::false,
                 },
                 # The standalone gpu-operator-validator image stops at v25.3.4:
                 # from v25.10 on the operator image carries the validator
@@ -1298,13 +1304,16 @@ sub generate_gpu_operator_manifest {
                     imagePullPolicy => 'IfNotPresent',
                 },
                 nodeStatusExporter => {
-                    enabled => JSON::PP::false,
+                    enabled => JSON::MaybeXS::false,
                 },
             },
         },
     );
 
-    return $self->ocp->dump(@resources);
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        return $self->ocp->dump(@resources);
+    }
 }
 
 1;

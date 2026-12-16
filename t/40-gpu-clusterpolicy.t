@@ -4,7 +4,6 @@ use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
 use JSON::MaybeXS ();
-use JSON::PP ();
 use Path::Tiny qw(path);
 use Scalar::Util qw(looks_like_number);
 use YAML::XS ();
@@ -366,7 +365,7 @@ subtest 'the cdi decision does not ride on the CRD default in the rendered YAML'
 
 # Kubernetes::REST's own encoder (its _json attribute): what the PATCH body is.
 my $WIRE = JSON::MaybeXS->new(utf8 => 1, canonical => 1, convert_blessed => 1);
-sub on_the_wire { JSON::PP->new->utf8->decode($WIRE->encode($_[0])) }
+sub on_the_wire { JSON::MaybeXS->new->utf8->decode($WIRE->encode($_[0])) }
 
 # One node carrying the NFD label setup_gpu_operator looks for; nothing else on
 # the cluster, so every step runs.
@@ -456,7 +455,7 @@ sub schema_violations {
         return @found;
     }
 
-    if (JSON::PP::is_bool($value)) {
+    if (JSON::MaybeXS::is_bool($value)) {
         return "$where: a boolean, the CRD says $type" if $type ne 'boolean';
         return;
     }

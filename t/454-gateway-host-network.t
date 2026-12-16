@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use File::Temp qw(tempdir);
 use IO::K8s;
@@ -122,7 +122,7 @@ our $GW_PATH = '/apis/gateway.networking.k8s.io/v1/namespaces/kube-system/gatewa
         push @{ $self->{gets} }, $path;
         die "unexpected $method $path\n" unless $method eq 'GET';
         if ($path eq $main::GW_PATH) {
-            return FakeResponse->new(200, JSON::PP->new->encode({
+            return FakeResponse->new(200, JSON::MaybeXS->new->encode({
                 metadata => { name => 'cilium-gateway', namespace => 'kube-system', generation => 1 },
                 status   => { conditions => [ { type => 'Accepted', status => 'True', observedGeneration => 1 } ] },
             }));

@@ -28,6 +28,7 @@ use File::Temp qw( tempdir );
 use FindBin;
 use Path::Tiny qw( path );
 use YAML::XS ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -72,7 +73,7 @@ subtest '--robocop writes the block of a new ocp.yaml' => sub {
     ($rc, $out, $dir) = run_init(undef, '--robocop', 'cluster');
     is $rc, 0, 'cluster: exit 0' or diag $out;
     my $spec = spec_of($dir);
-    ok JSON::PP::is_bool($spec->{robocop}) && $spec->{robocop}, 'cluster: robocop: true';
+    ok JSON::MaybeXS::is_bool($spec->{robocop}) && $spec->{robocop}, 'cluster: robocop: true';
     like $dir->child('ocp.yaml')->slurp, qr/^robocop: true$/m, 'cluster: written as true';
     ok(OCP::Config->new(file => $dir->child('ocp.yaml')->stringify)->robocop_in_cluster,
         'cluster: Config reads it as in the cluster');

@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw( tempdir );
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -78,7 +78,10 @@ my $tmpdir = tempdir(CLEANUP => 1);
 sub config_for {
     my ($spec) = @_;
     my $f = path($tmpdir)->child('c' . int(rand(1_000_000)) . '.yaml');
-    $f->spew_utf8(YAML::XS::Dump({ name => 'k306', %$spec }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $f->spew_utf8(YAML::XS::Dump({ name => 'k306', %$spec }));
+    }
     return OCP::Config->new(file => $f->stringify, ocp => $ocp);
 }
 
@@ -165,7 +168,7 @@ my @CORPUS = (
           { provider => 'ssh', map { $_ => [ 'a' ] } qw( host public_ip private_ip server_type location image name ) } ] } ],
     [ 'each key a mapping, hetzner' => { control_planes => [
           { provider => 'hetzner', map { $_ => { a => 1 } } qw( server_type location image name ) } ] } ],
-    [ 'an unknown provider'   => { control_planes => [ { provider => 'foo' }, { provider => JSON::PP::true } ] } ],
+    [ 'an unknown provider'   => { control_planes => [ { provider => 'foo' }, { provider => JSON::MaybeXS::true } ] } ],
     [ 'hetzner without server_type, ssh without host'
                               => { control_planes => [ { provider => 'hetzner' }, { provider => 'ssh' } ] } ],
     [ 'unknown keys of a control plane' => { control_planes => [ { %$local, count => 3, hots => 'a' } ] } ],
@@ -178,7 +181,7 @@ my @CORPUS = (
     [ 'pool names'            => { control_planes => $local, workers => [
           $ssh->(name => [ 'a' ]), $ssh->(name => undef), $ssh->(name => '') ] } ],
     [ 'pool providers'        => { control_planes => $local, workers => [
-          { name => 'a' }, { name => 'b', provider => 'foo' }, { name => 'c', provider => JSON::PP::false },
+          { name => 'a' }, { name => 'b', provider => 'foo' }, { name => 'c', provider => JSON::MaybeXS::false },
           { name => 'd', provider => [ 'ssh' ], host => [ 'h' ] } ] } ],
     [ 'pool keys nothing reads' => { control_planes => $local, workers => [
           $hz->(count => 2), $ssh->(count => 2, hots => 'x') ] } ],
@@ -198,7 +201,7 @@ my @CORPUS = (
           { name => 'w', provider => 'aws', nodes => [ 'a' ] } ] } ],
     [ 'labels, taints, node_ip' => { control_planes => $local, workers => [
           $ssh->(labels => 'x', taints => 'y', node_ip => '10.0.0.5') ] } ],
-    [ 'gpu false'             => { gpu => JSON::PP::false } ],
+    [ 'gpu false'             => { gpu => JSON::MaybeXS::false } ],
     [ 'gpu a string'          => { gpu => 'x' } ],
     [ 'gpu keys'              => { gpu => { enable => 1, driver => 'foo', enabled => 'yes', toolkit => 'no' } } ],
     [ 'gpu.amd a string'      => { gpu => { amd => 'x' } } ],

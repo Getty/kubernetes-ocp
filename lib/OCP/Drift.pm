@@ -420,7 +420,10 @@ sub gpu_crds_differing {
     for my $crd (@GPU_CRDS) {
         my ($name, $file) = @$crd;
         my $have = $get->($name) or next;
-        my $want = eval { YAML::XS::LoadFile($dir->child($file)->stringify) } or next;
+        my $want = eval {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            YAML::XS::LoadFile($dir->child($file)->stringify);
+        } or next;
         next if $class->crd_fingerprint($have) eq $class->crd_fingerprint($want);
         push @differ, $name;
     }
@@ -586,7 +589,10 @@ sub shipped_ocp_crds {
     my $dir = OCP::Share->dir->child('robocop', 'crds');
     die "OCP's CRDs not found: $dir is not a directory\n" unless -d $dir;
     return grep { ref $_ eq 'HASH' && ($_->{kind} // '') eq 'CustomResourceDefinition' }
-        map { YAML::XS::LoadFile($_->stringify) } sort $dir->children(qr/\.ya?ml$/);
+        map {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            YAML::XS::LoadFile($_->stringify);
+        } sort $dir->children(qr/\.ya?ml$/);
 }
 
 =method shipped_ocp_crds

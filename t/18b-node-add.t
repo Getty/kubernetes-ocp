@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 use lib 't/lib';
@@ -441,7 +441,7 @@ subtest 'spec.gpu goes out as a JSON boolean, not an integer' => sub {
 
     isa_ok $cr->{spec}{gpu}, 'JSON::PP::Boolean';
 
-    my $body = JSON::PP->new->canonical->encode($cr);
+    my $body = JSON::MaybeXS->new->canonical->encode($cr);
     like   $body, qr/"gpu"\s*:\s*true/, 'request body carries gpu: true';
     unlike $body, qr/"gpu"\s*:\s*1\b/,  'request body carries no integer gpu';
 };

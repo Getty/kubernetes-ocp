@@ -5,7 +5,7 @@ use strict;
 use warnings;
 
 use Digest::MD5;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use OCP::Versions;
 use OCP::Cmd::Apply::K8s ();
@@ -183,7 +183,7 @@ sub generate_manifest {
             proxy   => { remoteurl => "https://$upstream_host" },
             storage => {
                 filesystem => { rootdirectory => '/var/lib/registry' },
-                delete     => { enabled => JSON::PP::true },
+                delete     => { enabled => JSON::MaybeXS::true },
             },
             http => { addr => ':5000' },
         });

@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw(path);
 use Cwd qw(getcwd);
 
@@ -171,7 +171,7 @@ for my $t (@TASKS) {
   my ($preflight, $install) = lib_fns($side);
 
   subtest task_label($task, $params) . ": with clean_cilium_residue the check clears, then the install goes on" => sub {
-    for my $on (1, JSON::PP::true) {
+    for my $on (1, JSON::MaybeXS::true) {
       OCPTest::Rexfile->reset;
       my $ok = eval { OCPTest::Rexfile->run_task($task, { %$params, clean_cilium_residue => $on }); 1 };
       ok $ok, 'the task runs (' . (ref $on ? 'JSON true' : '1') . ')' or diag $@;
@@ -186,7 +186,7 @@ for my $t (@TASKS) {
         'the switch is OCP\'s, not an option handed to the library';
     }
 
-    for my $off (0, '', JSON::PP::false) {
+    for my $off (0, '', JSON::MaybeXS::false) {
       OCPTest::Rexfile->reset;
       my $ok = eval { OCPTest::Rexfile->run_task($task, { %$params, clean_cilium_residue => $off }); 1 };
       ok $ok, 'the task runs' or diag $@;

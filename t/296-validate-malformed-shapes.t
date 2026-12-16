@@ -5,7 +5,6 @@ use Test::More;
 use File::Temp qw( tempdir );
 use FindBin;
 use JSON::MaybeXS ();
-use JSON::PP ();
 use Path::Tiny qw( path );
 use POSIX ();
 use YAML::XS ();
@@ -174,7 +173,10 @@ my $lib    = "$FindBin::Bin/../lib";
 sub config_for {
     my ($spec) = @_;
     my $f = path($tmpdir)->child('c' . int(rand(1_000_000)) . '.yaml');
-    $f->spew_utf8(YAML::XS::Dump({ name => 'k296', %$spec }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $f->spew_utf8(YAML::XS::Dump({ name => 'k296', %$spec }));
+    }
     return OCP::Config->new(file => $f->stringify, ocp => $ocp);
 }
 
@@ -212,7 +214,7 @@ subtest 'a control_planes that is neither form' => sub {
 # Since k305 the claim is 1 to 7, not 1 or more: see claim 6.
 subtest 'control_planes.nodes is a whole number from 1 to 7' => sub {
     for my $case ([ 'foo', "'foo'" ], [ [ 3 ], 'a list' ], [ { n => 3 }, 'a mapping' ],
-                  [ 0, "'0'" ], [ -1, "'-1'" ], [ '2.5', "'2.5'" ], [ JSON::PP::true, 'true' ]) {
+                  [ 0, "'0'" ], [ -1, "'-1'" ], [ '2.5', "'2.5'" ], [ JSON::MaybeXS::true, 'true' ]) {
         my ($nodes, $shown) = @$case;
         my @w;
         local $SIG{__WARN__} = sub { push @w, @_ };
@@ -256,12 +258,12 @@ subtest 'a gpu that is no mapping' => sub {
 
     # robocop: takes a boolean, so gpu: false is the likely slip -- and the
     # one place the line can say what was meant.
-    is_deeply [ errors_for({ control_planes => $local, gpu => JSON::PP::false }) ],
+    is_deeply [ errors_for({ control_planes => $local, gpu => JSON::MaybeXS::false }) ],
         [ 'gpu: must be a mapping, not false; write gpu: { enabled: false }' ], 'false';
-    is_deeply [ errors_for({ control_planes => $local, gpu => JSON::PP::true }) ],
+    is_deeply [ errors_for({ control_planes => $local, gpu => JSON::MaybeXS::true }) ],
         [ 'gpu: must be a mapping, not true; write gpu: { enabled: true }' ], 'true';
 
-    is_deeply [ errors_for({ control_planes => $local, gpu => { enabled => JSON::PP::false } }) ], [],
+    is_deeply [ errors_for({ control_planes => $local, gpu => { enabled => JSON::MaybeXS::false } }) ], [],
         'a mapping passes';
     is_deeply [ errors_for({ control_planes => $local }) ], [], 'absent passes';
 };
@@ -269,7 +271,7 @@ subtest 'a gpu that is no mapping' => sub {
 # --- 2. the gpu readers -------------------------------------------------------
 
 subtest 'the gpu_* readers refuse a gpu that is no mapping in the same words' => sub {
-    for my $gpu ('foo', [ 'host' ], JSON::PP::false) {
+    for my $gpu ('foo', [ 'host' ], JSON::MaybeXS::false) {
         my $c = config_for({ control_planes => $local, gpu => $gpu });
         my ($line) = $c->validate;
         (my $want = $line) =~ s/^gpu: /gpu /;
@@ -290,7 +292,7 @@ subtest 'the gpu_* readers refuse a gpu that is no mapping in the same words' =>
 my %MALFORMED = (
     control_planes => [ { provider => 'ssh', host => 'cp.k296.test' }, 'foo' ],
     workers        => 'foo',
-    gpu            => JSON::PP::false,
+    gpu            => JSON::MaybeXS::false,
 );
 
 subtest 'refuse_invalid_config lists them like any other error' => sub {
@@ -306,7 +308,10 @@ subtest 'refuse_invalid_config lists them like any other error' => sub {
 
 subtest 'ocp apply --dry-run: the lines on STDERR, exit 1' => sub {
     my $dir = path(tempdir(CLEANUP => 1));
-    $dir->child('ocp.yaml')->spew_utf8(YAML::XS::Dump({ name => 'k296', %MALFORMED }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $dir->child('ocp.yaml')->spew_utf8(YAML::XS::Dump({ name => 'k296', %MALFORMED }));
+    }
     my ($out, $err) = map { $dir->parent->child("k296-$$-$_") } qw( out err );
     my $pid = fork // die "fork: $!";
     unless ($pid) {
@@ -367,7 +372,7 @@ subtest 'validate() never dies, warns or quotes Perl on a YAML-valid shape' => s
 
 subtest 'a name that is no string' => sub {
     for my $case ([ [ 'a' ], 'a list' ], [ { a => 1 }, 'a mapping' ],
-                  [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]) {
+                  [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ]) {
         my ($name, $shown) = @$case;
         is_deeply [ errors_for({ control_planes => $local, name => $name }) ],
             [ "name: must be a string (the cluster's name), not $shown" ], "name: $shown";
@@ -386,7 +391,7 @@ subtest 'a robocop that is no switch' => sub {
     is_deeply [ errors_for({ control_planes => $local, robocop => { enabled => {} } }) ],
         [ 'robocop.enabled: must be true or false, not a mapping' ], 'enabled: a mapping';
 
-    for my $ok (JSON::PP::true, JSON::PP::false, 1, 0, {}, { enabled => JSON::PP::false }, { enabled => 1 }) {
+    for my $ok (JSON::MaybeXS::true, JSON::MaybeXS::false, 1, 0, {}, { enabled => JSON::MaybeXS::false }, { enabled => 1 }) {
         my $shown = ref $ok eq 'HASH' ? 'a mapping' : "$ok";
         is_deeply [ errors_for({ control_planes => $local, robocop => $ok }) ], [], "robocop: $shown passes";
     }
@@ -397,15 +402,15 @@ subtest 'a robocop that is no switch' => sub {
 # provider, security_level: true a level (k305).
 subtest 'a YAML true is no choice' => sub {
     my $types = OCP::Choices::or_list(OCP::Provider->types);
-    is_deeply [ errors_for({ control_planes => { provider => JSON::PP::true } }) ],
+    is_deeply [ errors_for({ control_planes => { provider => JSON::MaybeXS::true } }) ],
         [ "control_planes[1]: invalid provider true (must be $types)" ], 'control_planes.provider';
     is_deeply [ errors_for({ control_planes => $local,
-                             workers => [ { name => 'w', provider => JSON::PP::true } ] }) ],
+                             workers => [ { name => 'w', provider => JSON::MaybeXS::true } ] }) ],
         [ "worker pool 'w': invalid provider true (must be $types)" ], 'a pool provider';
-    is_deeply [ errors_for({ control_planes => $local, robocop => { security_level => JSON::PP::true } }) ],
+    is_deeply [ errors_for({ control_planes => $local, robocop => { security_level => JSON::MaybeXS::true } }) ],
         [ 'robocop.security_level: invalid value true (must be secret, secret_approved, or inject)' ],
         'robocop.security_level';
-    my $c = config_for({ control_planes => $local, robocop => { security_level => JSON::PP::true } });
+    my $c = config_for({ control_planes => $local, robocop => { security_level => JSON::MaybeXS::true } });
     ok !eval { $c->robocop_security_level; 1 }, 'the accessor refuses it too';
     like $@, qr/^robocop\.security_level must be .*, not true\n\z/, 'in its words';
 };
@@ -426,7 +431,7 @@ subtest 'a pool name that is no string' => sub {
           . OCP::Choices::or_list(OCP::Provider->types) . ')' ],
         'a list: its own line, and the pool by its place';
     is_deeply [ errors_for({ control_planes => $local,
-                             workers => [ { name => JSON::PP::true, provider => 'ssh', host => 'w.k305.test' } ] }) ],
+                             workers => [ { name => JSON::MaybeXS::true, provider => 'ssh', host => 'w.k305.test' } ] }) ],
         [ "workers[1].name: must be a string (the pool's name), not true" ], 'true';
     is_deeply [ errors_for({ control_planes => $local, workers => [ {}, { name => 'w2' } ] }) ],
         [ 'worker pool: name required', 'workers[1]: provider required',
@@ -549,12 +554,12 @@ subtest 'a key under robocop: that is none of its four' => sub {
         [ 'robocop.enable: unknown key (must be enabled, security_level, image, or run)' ],
         'enable: false -- a typo of enabled, and a mapping without enabled is on';
     is_deeply [ errors_for({ control_planes => $local,
-                             robocop => { enabled => JSON::PP::true, level => 'inject', Image => 'x' } }) ],
+                             robocop => { enabled => JSON::MaybeXS::true, level => 'inject', Image => 'x' } }) ],
         [ 'robocop.Image: unknown key (must be enabled, security_level, image, or run)',
           'robocop.level: unknown key (must be enabled, security_level, image, or run)' ],
         'one line each, sorted';
     is_deeply [ errors_for({ control_planes => $local, robocop => {
-                    enabled => JSON::PP::true, security_level => 'inject', image => 'raudssus/ocp:1.2.3' } }) ],
+                    enabled => JSON::MaybeXS::true, security_level => 'inject', image => 'raudssus/ocp:1.2.3' } }) ],
         [], 'enabled, security_level and image pass';
 };
 
@@ -598,7 +603,7 @@ subtest 'robocop_enabled reads the switch the way validate() does' => sub {
 
 subtest 'a node_ip that is a boolean is true or false, not a reference' => sub {
     my $is = 'must be one string like 10.0.0.1 or 10.0.0.1,fd00::1, not ';
-    for my $b (JSON::PP::true, JSON::PP::false) {
+    for my $b (JSON::MaybeXS::true, JSON::MaybeXS::false) {
         my $shown = $b ? 'true' : 'false';
         is_deeply [ errors_for({ control_planes => { %$local, node_ip => $b } }) ],
             [ "control_planes[1].node_ip: $is$shown" ], "control_planes.node_ip: $shown";
@@ -632,7 +637,7 @@ sub pool_errors { errors_for({ control_planes => $local, workers => [ @_ ] }) }
 
 subtest 'a host or server_type that is no string' => sub {
     for my $case ([ [ 'a' ], 'a list' ], [ { a => 1 }, 'a mapping' ],
-                  [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]) {
+                  [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ]) {
         my ($v, $shown) = @$case;
         is_deeply [ errors_for({ control_planes => { provider => 'ssh', host => $v } }) ],
             [ "control_planes[1].host: must be a string (a host name or IP address), not $shown" ],
@@ -663,7 +668,7 @@ subtest "a pool's nodes, as its provider reads them" => sub {
         'ssh, a count: an ssh pool names its machines';
     is_deeply [ pool_errors($ssh->(nodes => { host => 'w1.k315.test' })) ], [ "worker pool 'w': ${hosts}a mapping" ],
         'ssh, one mapping not in a list';
-    is_deeply [ pool_errors($ssh->(nodes => [ 'w1.k315.test', [ 'w2' ], JSON::PP::true, undef, '',
+    is_deeply [ pool_errors($ssh->(nodes => [ 'w1.k315.test', [ 'w2' ], JSON::MaybeXS::true, undef, '',
                                               { host => 'w3.k315.test' }, { name => 'x' },
                                               { host => [ 'a' ] }, { host => '' } ])) ],
         [ "worker pool 'w': nodes[2] ${entry}a list",
@@ -678,7 +683,7 @@ subtest "a pool's nodes, as its provider reads them" => sub {
         'ssh, each entry: a host, or a mapping with one';
     is_deeply [ pool_errors($ssh->(nodes => [ 'w1.k315.test', { host => '10.9.0.2' } ])) ], [], 'ssh: hosts pass';
 
-    for my $case ([ [ 'a' ], 'a list' ], [ { n => 2 }, 'a mapping' ], [ JSON::PP::true, 'true' ],
+    for my $case ([ [ 'a' ], 'a list' ], [ { n => 2 }, 'a mapping' ], [ JSON::MaybeXS::true, 'true' ],
                   [ 'two', "'two'" ], [ '2.5', "'2.5'" ], [ -1, "'-1'" ]) {
         my ($v, $shown) = @$case;
         is_deeply [ pool_errors($hz->(nodes => $v)) ],
@@ -825,7 +830,7 @@ subtest 'an ssh pool names its machines one way' => sub {
     # "needs host" beside it.
     is_deeply [ pool_errors($ssh->(host => [ 'a' ])) ],
         [ "worker pool 'w': host must be a string (a host name or IP address), not a list" ], 'host: a list';
-    is_deeply [ pool_errors($ssh->(host => JSON::PP::false)) ],
+    is_deeply [ pool_errors($ssh->(host => JSON::MaybeXS::false)) ],
         [ "worker pool 'w': host must be a string (a host name or IP address), not false" ], 'host: false';
     is_deeply [ pool_errors($ssh->(host => 'w0.k322.test', nodes => 2)) ],
         [ "worker pool 'w': nodes must be a list of hosts for an ssh pool (each a host name or IP "
@@ -881,7 +886,7 @@ subtest 'a location or image that is no string' => sub {
                 image => 'an image name like debian-13');
     my $hz = { provider => 'hetzner', location => 'fsn1', server_type => 'cx32' };
     for my $case ([ [ 'a' ], 'a list' ], [ { a => 1 }, 'a mapping' ],
-                  [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]) {
+                  [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ]) {
         my ($v, $shown) = @$case;
         for my $key (qw( location image )) {
             is_deeply [ errors_for({ control_planes => { %$hz, $key => $v } }) ],
@@ -936,11 +941,11 @@ subtest 'a key under gpu: or system: that is none of its own' => sub {
         [ "gpu.enable: unknown key (must be $GPU_KEYS)" ],
         'gpu: { enable: false } -- a typo of enabled, and a gpu mapping without enabled is on';
     is_deeply [ errors_for({ control_planes => $local,
-                             gpu => { enabled => JSON::PP::true, nvidia => {}, Driver => 'operator' } }) ],
+                             gpu => { enabled => JSON::MaybeXS::true, nvidia => {}, Driver => 'operator' } }) ],
         [ "gpu.Driver: unknown key (must be $GPU_KEYS)", "gpu.nvidia: unknown key (must be $GPU_KEYS)" ],
         'one line each, sorted';
-    is_deeply [ errors_for({ control_planes => $local, gpu => { enabled => JSON::PP::true, driver => 'operator',
-                                                                 toolkit => JSON::PP::false, amd => {} } }) ],
+    is_deeply [ errors_for({ control_planes => $local, gpu => { enabled => JSON::MaybeXS::true, driver => 'operator',
+                                                                 toolkit => JSON::MaybeXS::false, amd => {} } }) ],
         [], 'enabled, driver, toolkit and amd pass';
     is_deeply [ errors_for({ control_planes => $local, gpu => { amd => { alocation => 'dra' } } }) ],
         [ "gpu.amd.alocation: unknown key (must be $AMD_KEYS)" ], "gpu.amd: the line it had (k250)";
@@ -948,11 +953,11 @@ subtest 'a key under gpu: or system: that is none of its own' => sub {
     is_deeply [ config_from_text("system:\n  time_zone: Europe/Berlin\n")->validate ],
         [ "system.time_zone: unknown key (must be $SYSTEM_KEYS)" ],
         'system: { time_zone: ... } -- a typo of timezone, which stayed UTC';
-    is_deeply [ errors_for({ control_planes => $local, system => { hostname => 'cp1', NTP => JSON::PP::false } }) ],
+    is_deeply [ errors_for({ control_planes => $local, system => { hostname => 'cp1', NTP => JSON::MaybeXS::false } }) ],
         [ "system.NTP: unknown key (must be $SYSTEM_KEYS)", "system.hostname: unknown key (must be $SYSTEM_KEYS)" ],
         'one line each, sorted';
     is_deeply [ errors_for({ control_planes => $local, system => { timezone => 'Europe/Berlin',
-                                                                    locale => 'de_DE.UTF-8', ntp => JSON::PP::false } }) ],
+                                                                    locale => 'de_DE.UTF-8', ntp => JSON::MaybeXS::false } }) ],
         [], 'timezone, locale and ntp pass';
 };
 
@@ -960,8 +965,8 @@ subtest 'a key under gpu: or system: that is none of its own' => sub {
 
 subtest 'a system that is no mapping' => sub {
     my $is = 'system: must be a mapping (timezone, locale, ntp), not ';
-    for my $case ([ 'Europe/Berlin', "'Europe/Berlin'" ], [ [ 'a' ], 'a list' ], [ JSON::PP::false, 'false' ],
-                  [ JSON::PP::true, 'true' ], [ 7, "'7'" ]) {
+    for my $case ([ 'Europe/Berlin', "'Europe/Berlin'" ], [ [ 'a' ], 'a list' ], [ JSON::MaybeXS::false, 'false' ],
+                  [ JSON::MaybeXS::true, 'true' ], [ 7, "'7'" ]) {
         my ($v, $shown) = @$case;
         is_deeply [ errors_for({ control_planes => $local, system => $v }) ], [ "$is$shown" ], "system: $shown";
     }
@@ -991,13 +996,13 @@ subtest 'the gpu, gpu.amd and system accessors read their mapping the way valida
     my %default = map { my $m = $_; ($m => scalar $clean->$m) } map { @$_ } values %READS;
 
     my @cases = (
-        [ gpu       => { gpu => { enable => JSON::PP::false } } ],
-        [ gpu       => { gpu => { enable => JSON::PP::false, toolkt => JSON::PP::false } } ],
-        [ gpu       => { gpu => { enabled => JSON::PP::false, nvidia => { driver => 'operator' } } } ],
+        [ gpu       => { gpu => { enable => JSON::MaybeXS::false } } ],
+        [ gpu       => { gpu => { enable => JSON::MaybeXS::false, toolkt => JSON::MaybeXS::false } } ],
+        [ gpu       => { gpu => { enabled => JSON::MaybeXS::false, nvidia => { driver => 'operator' } } } ],
         [ 'gpu.amd' => { gpu => { amd => { alocation => 'dra' } } } ],
-        [ 'gpu.amd' => { gpu => { amd => { allocation => 'dra', metric => JSON::PP::true } } } ],
+        [ 'gpu.amd' => { gpu => { amd => { allocation => 'dra', metric => JSON::MaybeXS::true } } } ],
         [ system    => { system => { time_zone => 'Europe/Berlin' } } ],
-        [ system    => { system => { timezone => 'Europe/Berlin', ntpd => JSON::PP::false } } ],
+        [ system    => { system => { timezone => 'Europe/Berlin', ntpd => JSON::MaybeXS::false } } ],
         (map { [ system => { system => $_->[1] } ] } @SHAPES),
     );
     for my $case (@cases) {
@@ -1021,10 +1026,10 @@ subtest 'the gpu, gpu.amd and system accessors read their mapping the way valida
     }
 
     my $c = config_for({ control_planes => $local,
-                         gpu => { enabled => JSON::PP::false, driver => 'operator', toolkit => JSON::PP::false,
-                                  amd => { allocation => 'dra', resource_naming => 'mixed', labeller => JSON::PP::false,
-                                           metrics => JSON::PP::true, integrated => JSON::PP::true } },
-                         system => { timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => JSON::PP::false } });
+                         gpu => { enabled => JSON::MaybeXS::false, driver => 'operator', toolkit => JSON::MaybeXS::false,
+                                  amd => { allocation => 'dra', resource_naming => 'mixed', labeller => JSON::MaybeXS::false,
+                                           metrics => JSON::MaybeXS::true, integrated => JSON::MaybeXS::true } },
+                         system => { timezone => 'Europe/Berlin', locale => 'de_DE.UTF-8', ntp => JSON::MaybeXS::false } });
     is_deeply [ $c->validate ], [], 'every key of the three, set';
     is_deeply { map { $_ => scalar $c->$_ } grep { !ref $default{$_} } sort keys %default },
         { gpu_enabled => 0, gpu_driver => 'operator', gpu_toolkit => 0, gpu_amd_allocation => 'dra',
@@ -1054,8 +1059,8 @@ subtest 'a pool that is not ssh takes no host' => sub {
         [ 'worker pool: name required', "workers[1]: $HZ_HOST" ], 'a pool without a name: by its place';
 
     # Not read whatever it is, so its shape is no line of its own.
-    for my $case ([ [ 'a' ], 'a list' ], [ { a => 1 }, 'a mapping' ], [ JSON::PP::true, 'true' ],
-                  [ JSON::PP::false, 'false' ], [ '', "''" ], [ 0, '0' ]) {
+    for my $case ([ [ 'a' ], 'a list' ], [ { a => 1 }, 'a mapping' ], [ JSON::MaybeXS::true, 'true' ],
+                  [ JSON::MaybeXS::false, 'false' ], [ '', "''" ], [ 0, '0' ]) {
         my ($v, $shown) = @$case;
         is_deeply [ pool_errors($hz->(host => $v)) ], [ "worker pool 'w': $HZ_HOST" ],
             "hetzner, host: $shown -- the one line";
@@ -1093,7 +1098,7 @@ subtest 'a pool that is not ssh takes no host' => sub {
 # --- 23. a control plane's public_ip and private_ip -----------------------------------------------
 
 my @NO_STRING = ([ [ '10.9.0.1' ], 'a list' ], [ { a => 1 }, 'a mapping' ],
-                 [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]);
+                 [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ]);
 
 subtest "a control plane's public_ip or private_ip that is no string" => sub {
     my $ssh = { provider => 'ssh', host => 'cp.k340.test' };
@@ -1155,8 +1160,8 @@ my %SSH_WHAT = (private_key => 'a path like .ocp/id_ed25519', public_key => 'a p
 
 subtest 'an ssh: that is no mapping, or a key path that is no string' => sub {
     my $is = 'ssh: must be a mapping (private_key, public_key), not ';
-    for my $case ([ 'foo', "'foo'" ], [ [ 'a' ], 'a list' ], [ JSON::PP::true, 'true' ],
-                  [ JSON::PP::false, 'false' ], [ 7, "'7'" ]) {
+    for my $case ([ 'foo', "'foo'" ], [ [ 'a' ], 'a list' ], [ JSON::MaybeXS::true, 'true' ],
+                  [ JSON::MaybeXS::false, 'false' ], [ 7, "'7'" ]) {
         my ($v, $shown) = @$case;
         is_deeply [ errors_for({ control_planes => $local, ssh => $v }) ], [ "$is$shown" ], "ssh: $shown";
     }
@@ -1234,14 +1239,14 @@ subtest 'a system.timezone or system.locale that is no string' => sub {
 subtest 'kubernetes: is a mapping, and kubernetes.dist rke2 or k3s' => sub {
     my $is = 'kubernetes: must be a mapping (dist, version, etcd), not ';
     for my $case ([ 'rke2', "'rke2'; write kubernetes: { dist: rke2 }" ], [ 'k3s', "'k3s'; write kubernetes: { dist: k3s }" ],
-                  [ 'foo', "'foo'" ], [ [ 'rke2' ], 'a list' ], [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]) {
+                  [ 'foo', "'foo'" ], [ [ 'rke2' ], 'a list' ], [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ]) {
         my ($v, $shown) = @$case;
         is_deeply [ errors_for({ control_planes => $local, kubernetes => $v }) ], [ "$is$shown" ],
             'kubernetes: ' . (ref $v eq 'ARRAY' ? 'a list' : "$v");
     }
     my $dist = 'kubernetes.dist: invalid value %s (must be rke2 or k3s)';
     for my $case ([ 'rke3', "'rke3'" ], [ 'RKE2', "'RKE2'" ], [ '', "''" ], [ [ 'rke2' ], 'a list' ],
-                  [ { rke2 => 1 }, 'a mapping' ], [ JSON::PP::true, 'true' ], [ JSON::PP::false, 'false' ]) {
+                  [ { rke2 => 1 }, 'a mapping' ], [ JSON::MaybeXS::true, 'true' ], [ JSON::MaybeXS::false, 'false' ]) {
         my ($v, $shown) = @$case;
         is_deeply [ errors_for({ control_planes => $local, kubernetes => { dist => $v } }) ],
             [ sprintf $dist, $shown ], "dist: $shown";

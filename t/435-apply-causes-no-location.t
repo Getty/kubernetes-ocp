@@ -5,6 +5,7 @@ use Test::More;
 use Kubernetes::REST::APIError;
 use Path::Tiny ();
 use YAML::XS ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -147,11 +148,14 @@ sub config_for {
     my ($spec) = @_;
     my $dir = Path::Tiny->tempdir;
     push @KEEP, $dir;
-    $dir->child('ocp.yaml')->spew_utf8(YAML::XS::Dump({
-        name           => 'k435',
-        control_planes => { provider => 'ssh', host => 'police1.k435.test' },
-        %{ $spec // {} },
-    }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $dir->child('ocp.yaml')->spew_utf8(YAML::XS::Dump({
+            name           => 'k435',
+            control_planes => { provider => 'ssh', host => 'police1.k435.test' },
+            %{ $spec // {} },
+        }));
+    }
     return OCP::Config->new(file => $dir->child('ocp.yaml')->stringify);
 }
 
@@ -167,7 +171,7 @@ sub config_for {
 }
 
 my $WORKERS = { workers => [ { name => 'pool', provider => 'ssh', nodes => [ 'w1.k435.test' ] } ],
-                lbipam  => JSON::PP::true() };
+                lbipam  => JSON::MaybeXS::true() };
 
 sub run_reconcile {
     my ($err) = @_;
@@ -251,7 +255,7 @@ subtest 'dry run: a GPU read that failed is said in one line' => sub {
 
 sub run_deploy {
     my ($err) = @_;
-    my $config = config_for({ nocert => JSON::PP::true(), lbipam => JSON::PP::true() });
+    my $config = config_for({ nocert => JSON::MaybeXS::true(), lbipam => JSON::MaybeXS::true() });
     my $apply  = OCP::Cmd::Apply->new(command_chain => [ FakeOcp->new ]);
     my $done   = sub { 'unchanged' };
     my $dies   = sub { die $err };

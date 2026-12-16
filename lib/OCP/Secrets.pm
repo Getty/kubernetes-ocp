@@ -721,7 +721,10 @@ sub set_sops_recipients {
     my $age = join ',', grep { !$seen{$_}++ } $project, @$extras;
 
     my $file = $self->sops_config_file;
-    my $conf = -f $file ? YAML::XS::LoadFile($file->stringify) : undef;
+    my $conf = -f $file ? do {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        YAML::XS::LoadFile($file->stringify);
+    } : undef;
     $conf = {} unless ref $conf eq 'HASH';
     my $rules = $conf->{creation_rules} = ref $conf->{creation_rules} eq 'ARRAY'
         ? $conf->{creation_rules} : [];
@@ -750,7 +753,11 @@ sub set_sops_recipients {
         "# Who the OCP files (keys.yaml, secrets.yaml, kubeconfig.yaml) are\n"
       . "# encrypted for: the project key first, then the others. Kept by\n"
       . "# `ocp keys recipients add|rm`, which also re-encrypts the files.\n";
-    $file->spew($header . YAML::XS::Dump($conf));
+    my $yaml = do {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        YAML::XS::Dump($conf);
+    };
+    $file->spew($header . $yaml);
     return 1;
 }
 

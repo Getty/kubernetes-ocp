@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw( tempdir );
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny qw( path );
 use YAML::XS ();
 
@@ -38,8 +38,11 @@ my $local  = { provider => 'local' };
 sub config_for {
     my ($k8s) = @_;
     my $f = path($tmpdir)->child('c' . int(rand(1_000_000)) . '.yaml');
-    $f->spew_utf8(YAML::XS::Dump({ name => 'k490', control_planes => $local,
-                                   defined $k8s ? ( kubernetes => $k8s ) : () }));
+    {
+        local $YAML::XS::Boolean = 'JSON::PP';
+        $f->spew_utf8(YAML::XS::Dump({ name => 'k490', control_planes => $local,
+                                       defined $k8s ? ( kubernetes => $k8s ) : () }));
+    }
     return OCP::Config->new(file => $f->stringify, ocp => $ocp);
 }
 
@@ -101,9 +104,9 @@ subtest 'k3s: true and false; rke2: true only' => sub {
     (my $zero = $RKE2_SET) =~ s/etcd: false/etcd: '0'/;
     is_deeply [ config_from_text("  dist: rke2\n  etcd: 0\n")->validate ], [ $zero ], 'dist: rke2, etcd: 0 -- the same';
 
-    for my $case ([ 'rke3', "'rke3'" ], [ [ 'rke2' ], 'a list' ], [ JSON::PP::true, 'true' ]) {
+    for my $case ([ 'rke3', "'rke3'" ], [ [ 'rke2' ], 'a list' ], [ JSON::MaybeXS::true, 'true' ]) {
         my ($dist, $shown) = @$case;
-        is_deeply [ errors_for({ dist => $dist, etcd => JSON::PP::false }) ],
+        is_deeply [ errors_for({ dist => $dist, etcd => JSON::MaybeXS::false }) ],
             [ "kubernetes.dist: invalid value $shown (must be rke2 or k3s)" ],
             "dist: $shown, etcd: false -- the dist's line alone";
     }
@@ -116,13 +119,13 @@ subtest 'etcd: 1 under rke2, the switch under k3s, 0 by default' => sub {
         [ undef,                                     1, 'no kubernetes:' ],
         [ {},                                        1, 'kubernetes: {}' ],
         [ { dist => 'rke2' },                        1, 'dist: rke2' ],
-        [ { dist => 'rke2', etcd => JSON::PP::true }, 1, 'dist: rke2, etcd: true' ],
-        [ { etcd => JSON::PP::true },                1, 'no dist, etcd: true' ],
+        [ { dist => 'rke2', etcd => JSON::MaybeXS::true }, 1, 'dist: rke2, etcd: true' ],
+        [ { etcd => JSON::MaybeXS::true },                1, 'no dist, etcd: true' ],
         [ { dist => 'k3s' },                         0, 'dist: k3s -- SQLite, as before' ],
         [ { dist => 'k3s', etcd => undef },          0, 'dist: k3s, etcd: null' ],
-        [ { dist => 'k3s', etcd => JSON::PP::false }, 0, 'dist: k3s, etcd: false' ],
+        [ { dist => 'k3s', etcd => JSON::MaybeXS::false }, 0, 'dist: k3s, etcd: false' ],
         [ { dist => 'k3s', etcd => 0 },              0, 'dist: k3s, etcd: 0' ],
-        [ { dist => 'k3s', etcd => JSON::PP::true },  1, 'dist: k3s, etcd: true' ],
+        [ { dist => 'k3s', etcd => JSON::MaybeXS::true },  1, 'dist: k3s, etcd: true' ],
         [ { dist => 'k3s', etcd => 1 },              1, 'dist: k3s, etcd: 1' ],
     );
     for my $case (@cases) {
@@ -139,9 +142,9 @@ subtest 'etcd: 1 under rke2, the switch under k3s, 0 by default' => sub {
 # --- 4. the accessor refuses in validate()'s words ----------------------------------------------
 
 subtest 'etcd refuses what validate() refuses, and only etcd does' => sub {
-    for my $k8s ({ dist => 'rke2', etcd => JSON::PP::false }, { etcd => JSON::PP::false },
+    for my $k8s ({ dist => 'rke2', etcd => JSON::MaybeXS::false }, { etcd => JSON::MaybeXS::false },
                  { dist => 'k3s', etcd => 'no' }, { dist => 'rke2', etcd => [ 'a' ] },
-                 { dist => 'rke3', etcd => JSON::PP::true }, { dist => 'rke3', etcd => 'yes' }) {
+                 { dist => 'rke3', etcd => JSON::MaybeXS::true }, { dist => 'rke3', etcd => 'yes' }) {
         my $c     = config_for($k8s);
         my @lines = $c->validate;
         my $name  = join ', ', map { "$_: " . (ref $k8s->{$_} eq 'ARRAY' ? 'a list' : "$k8s->{$_}") } sort keys %$k8s;
@@ -159,7 +162,7 @@ subtest 'etcd refuses what validate() refuses, and only etcd does' => sub {
 # --- 5. at the path kubernetes ------------------------------------------------------------------
 
 subtest 'spec_errors finds the line at kubernetes' => sub {
-    my $c = config_for({ dist => 'rke2', etcd => JSON::PP::false });
+    my $c = config_for({ dist => 'rke2', etcd => JSON::MaybeXS::false });
     is_deeply [ $c->spec_errors('kubernetes') ], [ $RKE2_SET ], 'at kubernetes';
     is_deeply [ $c->spec_errors('name', 'control_planes') ], [], 'and nowhere else';
 };

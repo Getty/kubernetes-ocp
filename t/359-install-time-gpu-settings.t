@@ -4,7 +4,6 @@ use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
 use JSON::MaybeXS qw(decode_json);
-use JSON::PP ();
 use Path::Tiny qw(path);
 use Scalar::Util qw(blessed);
 use YAML::XS ();
@@ -182,12 +181,12 @@ subtest 'install_time_warning: the nodes, and the re-join for their kind' => sub
 }
 
 sub provider_cr { my (%gpu) = @_; return { metadata => { name => 'ssh-default' }, spec => { type => 'ssh', gpu => { %gpu } } } }
-sub integrated  { return amd => { integrated => $_[0] ? JSON::PP::true : JSON::PP::false } }
+sub integrated  { return amd => { integrated => $_[0] ? JSON::MaybeXS::true : JSON::MaybeXS::false } }
 
 sub ocpnode {
     my ($name, %o) = @_;
     return { metadata => { name => $name },
-             spec     => { role => $o{role} // 'worker', ($o{gpu} ? (gpu => JSON::PP::true) : ()) },
+             spec     => { role => $o{role} // 'worker', ($o{gpu} ? (gpu => JSON::MaybeXS::true) : ()) },
              status   => { phase => $o{phase} // 'Ready' } };
 }
 
@@ -206,12 +205,12 @@ sub check {
     return { %$r, reads => $api->{reads}, warnings => $apply->{_apply_warnings} // [] };
 }
 
-my $ON  = { gpu => { amd => { integrated => JSON::PP::true } } };
-my $OFF = { gpu => { amd => { integrated => JSON::PP::false } } };
+my $ON  = { gpu => { amd => { integrated => JSON::MaybeXS::true } } };
+my $OFF = { gpu => { amd => { integrated => JSON::MaybeXS::false } } };
 
 subtest 'apply: a changed gpu.amd.integrated is said, on STDERR, with the nodes it does not reach' => sub {
     my $r = check(config => config_with(spec => $ON),
-        api => { providers => { 'ssh-default' => provider_cr(enabled => JSON::PP::true, integrated(0)) },
+        api => { providers => { 'ssh-default' => provider_cr(enabled => JSON::MaybeXS::true, integrated(0)) },
                  ocpnodes  => [ @JOINED ] });
     is $r->{died}, '', 'no death';
     is $r->{rv}, 1, 'it warned';
@@ -237,9 +236,9 @@ subtest 'apply: nothing to say, nothing said' => sub {
                                      ocpnodes => [ @JOINED ] } ],
         'no CR yet (404): a cluster being built' => [ $ON, { ocpnodes => [ @JOINED ] } ],
         'a CR an older ocp wrote, without the field, under false' => [ $OFF,
-            { providers => { 'ssh-default' => provider_cr(enabled => JSON::PP::true) }, ocpnodes => [ @JOINED ] } ],
+            { providers => { 'ssh-default' => provider_cr(enabled => JSON::MaybeXS::true) }, ocpnodes => [ @JOINED ] } ],
         'the CR under gpu.enabled false: nobody joined with GPU detection' => [ $ON,
-            { providers => { 'ssh-default' => provider_cr(enabled => JSON::PP::false, integrated(0)) },
+            { providers => { 'ssh-default' => provider_cr(enabled => JSON::MaybeXS::false, integrated(0)) },
               ocpnodes => [ @JOINED ] } ],
         'no Ready node but the --gpu one' => [ $ON,
             { providers => { 'ssh-default' => provider_cr(integrated(0)) },
@@ -254,11 +253,11 @@ subtest 'apply: nothing to say, nothing said' => sub {
     }
 
     my $old = check(config => config_with(spec => $ON),
-        api => { providers => { 'ssh-default' => provider_cr(enabled => JSON::PP::true) }, ocpnodes => [ @JOINED ] });
+        api => { providers => { 'ssh-default' => provider_cr(enabled => JSON::MaybeXS::true) }, ocpnodes => [ @JOINED ] });
     like $old->{err}, qr/\(false -> true\)/, 'a CR without the field reads as false: switched on, said';
 
-    my $disabled = check(config => config_with(spec => { gpu => { enabled => JSON::PP::false,
-        amd => { integrated => JSON::PP::true } } }),
+    my $disabled = check(config => config_with(spec => { gpu => { enabled => JSON::MaybeXS::false,
+        amd => { integrated => JSON::MaybeXS::true } } }),
         api => { providers => { 'ssh-default' => provider_cr(integrated(0)) }, ocpnodes => [ @JOINED ] });
     is $disabled->{out} . $disabled->{err}, '', 'gpu.enabled false in ocp.yaml: silent';
     is_deeply $disabled->{reads}, [], '... and nothing read';
@@ -349,7 +348,7 @@ subtest 'the reconcile path compares before it writes the CR; its dry run says i
 }
 
 subtest 'apply: the gpu.toolkit switch names the NVIDIA nodes, on STDERR, counted' => sub {
-    my $config = config_with(spec => { gpu => { toolkit => JSON::PP::true } });
+    my $config = config_with(spec => { gpu => { toolkit => JSON::MaybeXS::true } });
     my $apply  = OCP::Cmd::Apply->new(command_chain => [ FakeOCP->new ]);
     $apply->{_k8s_api} = NvApi->new;
     my $r = do {
@@ -425,7 +424,7 @@ sub status_of {
     return capture { $cmd->execute([], []) };
 }
 
-my $SET = { gpu => { toolkit => JSON::PP::false, amd => { integrated => JSON::PP::true } } };
+my $SET = { gpu => { toolkit => JSON::MaybeXS::false, amd => { integrated => JSON::MaybeXS::true } } };
 
 subtest 'status: the Spec section says the values, and that they are set at install' => sub {
     my $r = status_of(project(spec => $SET));
@@ -437,7 +436,7 @@ subtest 'status: the Spec section says the values, and that they are set at inst
     my $default = status_of(project());
     like $default->{out}, qr/^GPU, set at install: toolkit true, amd\.integrated false$/m, 'the defaults, without a gpu: block';
 
-    my $off = status_of(project(spec => { gpu => { enabled => JSON::PP::false } }));
+    my $off = status_of(project(spec => { gpu => { enabled => JSON::MaybeXS::false } }));
     unlike $off->{out}, qr/set at install/, 'gpu.enabled false: no node gets either, nothing said';
 
     my $fresh = status_of(project(spec => $SET, deployed => 0));
@@ -452,7 +451,7 @@ subtest 'status --json: spec.gpu, under the same rule' => sub {
         'toolkit and amd_integrated, as ocp.yaml has them';
     ok JSON::MaybeXS::is_bool($d->{spec}{gpu}{$_}), "$_ is a JSON boolean" for qw( toolkit amd_integrated );
 
-    for my $case ([ 'gpu.enabled false' => project(spec => { gpu => { enabled => JSON::PP::false } }) ],
+    for my $case ([ 'gpu.enabled false' => project(spec => { gpu => { enabled => JSON::MaybeXS::false } }) ],
                   [ 'not deployed'      => project(spec => $SET, deployed => 0) ]) {
         my ($what, $cfg) = @$case;
         my $o = decode_json(status_of($cfg, json => 1)->{out});

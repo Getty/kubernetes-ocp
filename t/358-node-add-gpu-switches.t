@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use Test::More;
-use JSON::PP ();
+use JSON::MaybeXS ();
 
 use lib 'lib';
 
@@ -41,12 +41,12 @@ use File::Temp qw(tempdir);
 # The provider CR's spec.gpu, as `ocp apply` writes it (ensure_provider_cr),
 # or none: a CR an older ocp wrote.
 my %GPU = (
-    'kill switch'        => { enabled => JSON::PP::false, driver => 'host', toolkit => JSON::PP::true,
-                              amd => { integrated => JSON::PP::true } },
-    'operator driver'    => { enabled => JSON::PP::true, driver => 'operator', toolkit => JSON::PP::false,
-                              amd => { integrated => JSON::PP::false } },
-    'integrated'         => { enabled => JSON::PP::true, driver => 'host', toolkit => JSON::PP::true,
-                              amd => { integrated => JSON::PP::true } },
+    'kill switch'        => { enabled => JSON::MaybeXS::false, driver => 'host', toolkit => JSON::MaybeXS::true,
+                              amd => { integrated => JSON::MaybeXS::true } },
+    'operator driver'    => { enabled => JSON::MaybeXS::true, driver => 'operator', toolkit => JSON::MaybeXS::false,
+                              amd => { integrated => JSON::MaybeXS::false } },
+    'integrated'         => { enabled => JSON::MaybeXS::true, driver => 'host', toolkit => JSON::MaybeXS::true,
+                              amd => { integrated => JSON::MaybeXS::true } },
     'from before spec.gpu' => undef,
 );
 
@@ -272,7 +272,7 @@ for my $what (sort keys %GPU) {
             ok $call, 'a node was built' or return;
             my $spec_gpu = $call->[0]{spec}{gpu};
             if ($with_gpu) {
-                ok JSON::PP::is_bool($spec_gpu) && $spec_gpu, '--gpu: spec.gpu true on the OCPNode, a JSON boolean';
+                ok JSON::MaybeXS::is_bool($spec_gpu) && $spec_gpu, '--gpu: spec.gpu true on the OCPNode, a JSON boolean';
             } else {
                 ok !exists $call->[0]{spec}{gpu}, 'no --gpu: no spec.gpu on the OCPNode';
             }

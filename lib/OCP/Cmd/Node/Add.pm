@@ -4,7 +4,7 @@ package OCP::Cmd::Node::Add;
 use Moo;
 use MooX::Cmd;
 use MooX::Options;
-use JSON::PP ();
+use JSON::MaybeXS ();
 use Path::Tiny ();
 use Socket ();
 use OCP::Choices;
@@ -272,12 +272,12 @@ sub _build_cr {
         ($self->server_type ? (serverType => $self->server_type) : ()),
         ($self->location    ? (location   => $self->location)    : ()),
         ($self->image       ? (image      => $self->image)       : ()),
-        ($self->gpu         ? (gpu        => JSON::PP::true)     : ()),
+        ($self->gpu         ? (gpu        => JSON::MaybeXS::true)     : ()),
         (%labels            ? (labels     => \%labels)           : ()),
         (@taints            ? (taints     => \@taints)           : ()),
         ($self->node_ip     ? (nodeIP     => $self->node_ip)     : ()),
         # A JSON boolean, as for gpu: robocop does the join (k422).
-        ($opt{clean_cilium_residue} ? (cleanCiliumResidue => JSON::PP::true) : ()),
+        ($opt{clean_cilium_residue} ? (cleanCiliumResidue => JSON::MaybeXS::true) : ()),
     );
 
     return {

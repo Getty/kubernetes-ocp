@@ -994,7 +994,10 @@ sub _existing_server_token {
     # form over it). server/token is the fallback for a config.yaml without one.
     my $config = eval { $self->_ssh->run("cat /etc/rancher/$dir/config.yaml") };
     if ($config && !$config->{exit}) {
-        my $doc = eval { YAML::XS::Load($config->{stdout} // '') };
+        my $doc = eval {
+            local $YAML::XS::Boolean = 'JSON::PP';
+            YAML::XS::Load($config->{stdout} // '');
+        };
         my $token = ref $doc eq 'HASH' ? $doc->{token} : undef;
         return "$token" if defined $token && !ref $token && length $token;
     }
