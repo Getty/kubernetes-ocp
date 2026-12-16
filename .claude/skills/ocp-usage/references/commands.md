@@ -285,7 +285,10 @@ so do `--norestart`/`--nowait` (`t/54-deploy-image.t`).
   machine is not removed (k175): STDERR, exit 1, the OCPNode stays `Failed`,
   a re-run retries. A lease robocop holds refuses with the holder named.
   Refuses a cluster a newer release stamped (k495), `--keep-machine` or not:
-  nothing is torn down.
+  nothing is torn down. Refuses the first control plane
+  (`OCP::Config->control_plane_node_name(0)`, a control-plane OCPNode) before
+  the lock, `--keep-machine` or not (k515): every node joins through it, ocp's
+  API access goes to its address, no ocp command builds it again yet.
   When the machine cleanup itself failed, the error ends with the way out:
   `--keep-machine` (k229), the same teardown minus the server delete or
   uninstall — no provider built, no cluster key, no PIN2, no host-key check,

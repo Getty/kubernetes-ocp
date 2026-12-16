@@ -742,8 +742,9 @@ old one. A node takes the new value only when it is joined again:
   `ocp node add NAME` and the flags you gave it the first time.
 - **A control plane:** any control plane but the first is joined again with
   `ocp node rebuild NAME`, as long as the cluster has another control plane
-  that is `Ready`. The first control plane cannot be rebuilt: every node joins
-  the cluster through it, so it keeps the value it was installed with.
+  that is `Ready`. The first control plane cannot be rebuilt, nor removed with
+  `ocp node rm`: every node joins the cluster through it, so it keeps the value
+  it was installed with.
 
 Turning `gpu.amd.integrated` off uninstalls nothing. The `amdgpu` driver stays
 on a machine that has it.

@@ -133,6 +133,10 @@ sub execute {
 
     my $cr = $api->k8s->object_to_struct($cr_obj);
 
+    # The first control plane is not removed (k515): a refusal that only
+    # reads, before the lock, the provider and any write.
+    $self->_refuse_first_control_plane($cr);
+
     # The cluster lock (k481, k494), held to the end of the command: after
     # the OCPNode was found -- a name that is none needs no lock, and the
     # OCPNode just read proves ocp-system, where the Lease lives, is there --
@@ -172,6 +176,29 @@ sub execute {
     };
     print "Node '$name' removed.\n";
     return 0;
+}
+
+# The first control plane -- the control-plane OCPNode named as OCP::Config's
+# control_plane_node_name(0) names it, police1 or an ssh host's node name, in
+# RKE2 and K3s alike -- is refused, --keep-machine or not: either way its
+# Kubernetes Node goes (an etcd member with it), and no ocp command builds
+# it again (node rebuild refuses it as well). Asked only for a control-plane
+# OCPNode, so a worker's removal reads nothing of ocp.yaml for it.
+sub _refuse_first_control_plane {
+    my ($self, $cr) = @_;
+    return unless ($cr->{spec}{role} // '') eq 'control-plane';
+
+    my $name = $cr->{metadata}{name};
+    return unless $name eq $self->_config->control_plane_node_name(0);
+
+    die "Node $name is the first control plane; ocp node rm does not remove it:\n"
+      . "  - every node joins the cluster through it, control planes included;\n"
+      . "  - ocp reaches the cluster API at its address;\n"
+      . "  - no ocp command can build it again yet.\n"
+      . ($self->keep_machine
+          ? "--keep-machine does not change that: its Kubernetes Node would go all the same.\n"
+          : '')
+      . "Nothing was changed.\n";
 }
 
 # The cluster object the release is read from; the override point for tests.
@@ -330,6 +357,15 @@ L<OCP::Node/Teardown>.  Teardown marks the node C<Terminating>, cordons and
 drains it in Kubernetes, deletes the provider server (C<hetzner>) or
 uninstalls RKE2/K3s from it (C<ssh>, C<local>), removes the Kubernetes node
 object, and deletes the CR.
+
+B<The first control plane is refused.>  The control-plane OCPNode named as
+L<OCP::Config/control_plane_node_name> names the first one -- C<police1>, or
+for an C<ssh> first control plane its host's node name -- is not removed, in
+RKE2 and K3s alike and with C<--keep-machine> too: every node joins the
+cluster through it, ocp reaches the cluster API at its address, and no ocp
+command can build it again yet.  The command says so on STDERR and exits 1
+before the cluster lock is taken; nothing is changed.  Every other control
+plane is removed as a worker is.
 
 For an C<ssh> node the machine is reached with the cluster key, the one
 C<ocp node add> installed it with; in secure mode that costs the PIN2 prompt.

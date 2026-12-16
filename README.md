@@ -257,9 +257,9 @@ console or by another tool, shows up under `=== Missing servers ===`, with the
 ways out: `ocp node rebuild NAME` where that takes the node, and `ocp node rm
 NAME`, after which `ocp apply` builds a worker of `ocp.yaml`'s pools again and
 `ocp node add` a control plane. OCP cannot build the first control plane again
-yet. Nothing watches for a vanished server on its own, and `ocp status` only
-reports it. A lookup that failed is a `WARNING` on STDERR and never reported as
-missing. In `ocp status --json` it is the `missing_servers` list.
+yet, and `ocp node rm` refuses it. Nothing watches for a vanished server on its
+own, and `ocp status` only reports it. A lookup that failed is a `WARNING` on
+STDERR and never reported as missing. In `ocp status --json` it is the `missing_servers` list.
 
 `ocp status --json` prints the same facts as one canonical JSON object
 (sorted keys, no timestamps) on STDOUT, diagnostics on STDERR, so two runs can
@@ -406,6 +406,12 @@ do exist:
 Unknown node 'wroker-1'.
 Available: cp-lab, otho-gpu, worker-1
 ```
+
+The first control plane (`police1`, or the node name of an `ssh` first control
+plane's host) is refused, changing nothing, `--keep-machine` or not: every node
+joins the cluster through it, OCP reaches the cluster API at its address, and
+no OCP command can build it again yet. Any other control plane is removed like
+a worker.
 
 ### Build a node again
 

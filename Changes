@@ -1,6 +1,11 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp node rm` refuses the first control plane (police1, or the node
+      name of an ssh first control plane's host), with `--keep-machine` too,
+      and changes nothing. Every node joins the cluster through it, ocp
+      reaches the cluster API at its address, and no ocp command can build
+      it again yet.
     - `ocp node rebuild NAME` builds a Ready or Failed node again. It goes
       back to Pending, with its Node object and the old machine's status
       (host keys included) cleared. A Hetzner server that still stands is
