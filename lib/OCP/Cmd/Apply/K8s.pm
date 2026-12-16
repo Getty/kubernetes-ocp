@@ -37,9 +37,14 @@ C<apply_yaml_string>, C<apply_yaml_file>, C<poll_deployment_ready>,
 C<resource_exists>, C<crd_get> and C<crd_read>, so the existing test surface
 (C<local *OCP::Cmd::Apply::_server_side_apply = ...>) keeps working.
 C<pluralize_kind> and C<build_resource_path> are used only in this module.
-The newer C<kubeconfig_path>, C<read_or_why> and C<read_or_absent>
-have no forwarder; callers use their full name,
+The newer C<kubeconfig_path>, C<read_or_why>, C<read_or_absent> and
+C<crd_declares_spec_field> have no forwarder; callers use their full name,
 C<OCP::Cmd::Apply::K8s::read_or_absent(...)>.
+
+C<crd_declares_spec_field($crd, $field)> says whether a CRD as C<crd_read>
+returns it declares C<spec.$field> in the schema of its served C<v1>: the
+API server drops an undeclared field without an error, so C<ocp node add>
+and C<ocp apply> ask it before they write a field they need stored.
 
 =cut
 
@@ -279,6 +284,29 @@ sub crd_read {
     my ($self, $api, $name) = @_;
     return read_or_absent("CustomResourceDefinition $name",
         sub { OCP::Drift->cluster_crd($api, $name) });
+}
+
+# Whether $crd, a CustomResourceDefinition as a plain struct (crd_read's
+# answer), declares spec.$field in the schema of its v1, which must be
+# served: 1 or 0. The API server drops a field its structural schema does not
+# declare without an error, so a command that must have a field stored asks
+# this first -- `ocp node add` for spec.nodeIP and spec.cleanCiliumResidue
+# (k290, k422), `ocp apply` for spec.cleanCiliumResidue (k506). v1 is the
+# only version OCP's CRDs ever had and the one ocp writes.
+sub crd_declares_spec_field {
+    my ($crd, $field) = @_;
+    my $versions = ref $crd eq 'HASH' && ref $crd->{spec} eq 'HASH'
+        ? $crd->{spec}{versions} : undef;
+    my ($v1) = grep { ref $_ eq 'HASH' && ($_->{name} // '') eq 'v1' }
+        @{ ref $versions eq 'ARRAY' ? $versions : [] };
+    return 0 unless $v1 && $v1->{served};
+
+    my $at = $v1;
+    for my $key (qw( schema openAPIV3Schema properties spec properties ), $field) {
+        return 0 unless ref $at eq 'HASH';
+        $at = $at->{$key};
+    }
+    return ref $at eq 'HASH' ? 1 : 0;
 }
 
 # The raw GET for custom resources without an IO::K8s class OCP reads (the

@@ -585,21 +585,11 @@ sub _crd_declares_node_ip {
     return $self->_crd_declares_spec_field($crd, 'nodeIP');
 }
 
-# spec.$field in the schema of the CRD's v1, which must be served.
+# spec.$field in the schema of the CRD's v1, which must be served -- the
+# predicate `ocp apply` asks too (k506), in OCP::Cmd::Apply::K8s.
 sub _crd_declares_spec_field {
     my ($self, $crd, $field) = @_;
-    my $versions = ref $crd eq 'HASH' && ref $crd->{spec} eq 'HASH'
-        ? $crd->{spec}{versions} : undef;
-    my ($v1) = grep { ref $_ eq 'HASH' && ($_->{name} // '') eq 'v1' }
-        @{ ref $versions eq 'ARRAY' ? $versions : [] };
-    return 0 unless $v1 && $v1->{served};
-
-    my $at = $v1;
-    for my $key (qw( schema openAPIV3Schema properties spec properties ), $field) {
-        return 0 unless ref $at eq 'HASH';
-        $at = $at->{$key};
-    }
-    return ref $at eq 'HASH' ? 1 : 0;
+    return OCP::Cmd::Apply::K8s::crd_declares_spec_field($crd, $field);
 }
 
 # Robocop off, `--host` given (k238): look at the host BEFORE the OCPNode is

@@ -515,12 +515,20 @@ sub robocop_step {
 # the reconcile path has no key in hand and obtaining it can cost a PIN2
 # prompt, so it is asked for only when the CLI fallback is actually taken --
 # never when robocop does the work.
+#
+# Who drives the workers is settled BEFORE their OCPNodes are written (k506):
+# --clean_cilium_residue reaches an install the CLI runs as OCP::Node's
+# switch (k406, cli_reconcile_workers), and one robocop runs only as the
+# OCPNode's spec.cleanCiliumResidue (k422) -- which has to be on the OCPNode
+# when robocop first sees it, since robocop starts on a Pending OCPNode at
+# once. A merge patch after the write would race that install. So only the
+# workers robocop brings up get the field, and only into a CRD that stores it
+# (CR::unstored_clean_field): one that does not leaves their OCPNodes
+# unwritten, with an [!!] on STDERR, and each worker Failed.
 sub worker_step {
     my ($self, $api, $config, $deps) = @_;
     my $names   = $deps->{names};
     my $robocop = ($deps->{robocop} // {})->{state} // 'absent';
-
-    $self->_ensure_worker_ocpnodes($api, $config, $names);
 
     my $robocop_ready = $robocop eq 'ready' ? 1 : 0;
     if ($robocop eq 'pending' && $config->robocop_security_level eq 'inject') {
@@ -543,13 +551,36 @@ sub worker_step {
         print "  [..] robocop is not running: the CLI brings the workers up\n";
     }
 
+    my $clean_field = $robocop_ready && $self->clean_cilium_residue ? 1 : 0;
+    if ($clean_field) {
+        if (my $why = OCP::Cmd::Apply::CR::unstored_clean_field($self, $api)) {
+            my @which = step_workers($config, $names);
+            print STDERR "  [!!] --clean_cilium_residue: robocop brings up worker(s) "
+                . join(', ', @which) . "\n"
+                . "       and reads the switch off their OCPNodes, but\n";
+            print STDERR "       $_\n" for split /\n/, $why;
+            print STDERR "       Their OCPNodes are NOT written, the machines are NOT set up.\n"
+                . "       Run the ocp that installed the CRD, or leave out\n"
+                . "       --clean_cilium_residue and reboot the machines first.\n";
+            my @failed = map { {
+                name    => $_,
+                phase   => 'Failed',
+                message => 'the OCPNode CRD does not store spec.cleanCiliumResidue',
+            } } @which;
+            $self->_print_worker_status(\@failed);
+            return @failed;
+        }
+    }
+
+    $self->_ensure_worker_ocpnodes($api, $config, $names,
+        ($clean_field ? (clean_cilium_residue => 1) : ()));
+
     my $ssh_key_path = $deps->{ssh_key_path};
     if (!$robocop_ready && ref $ssh_key_path eq 'CODE') {
         $ssh_key_path = eval { $ssh_key_path->() };
         unless ($ssh_key_path) {
             my $why = $@ || "no usable SSH key for the cluster\n";
-            my @which = $names ? @$names
-                : map { $_->{metadata}{name} } OCP::Cmd::Apply::CR::worker_ocpnodes($config);
+            my @which = step_workers($config, $names);
             print STDERR "  [!!] Bringing up worker(s) " . join(', ', @which)
                 . " needs SSH access to the cluster and\n"
                 . "       could not get a key for it. Their OCPNodes are written,\n"
@@ -574,6 +605,14 @@ sub worker_step {
     });
     $self->_print_worker_status(\@results);
     return @results;
+}
+
+# The workers worker_step covers, by name: $names, or every worker of
+# ocp.yaml.
+sub step_workers {
+    my ($config, $names) = @_;
+    return $names ? @$names
+        : map { $_->{metadata}{name} } OCP::Cmd::Apply::CR::worker_ocpnodes($config);
 }
 
 1;

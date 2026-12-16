@@ -313,8 +313,10 @@ from the OCPNode (under the node lease), so it reaches no later install; a
 robocop that stops between the two writes removes it on its next pass over
 the Ready node. The cluster's OCPNode CRD has to declare the field: on one an
 older `ocp` installed, `ocp node add` refuses the switch and asks for
-`ocp apply` first. Workers `ocp apply` writes from `ocp.yaml` get no such
-field.
+`ocp apply` first. `ocp apply --clean_cilium_residue` writes the same field
+on the worker OCPNodes it creates for robocop to bring up, on a fresh deploy
+and for workers a later apply creates; if the CRD does not store the field,
+those workers are not written and the run says why.
 
 ## Rolling out a new image
 

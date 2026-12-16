@@ -1400,19 +1400,60 @@ sub sync_worker_meta {
 #
 # $names, when given, limits the write to those workers: the reconcile path
 # creates only the missing ones and leaves every existing OCPNode as it is.
+#
+# clean_cilium_residue => 1 writes spec.cleanCiliumResidue: true on each
+# (k506), for a robocop that brings them up -- its install reads the switch
+# off the OCPNode, and OCP::Node removes it once the node is Ready (k422).
+# A JSON boolean, as the CRD declares it. Asked for by worker_step only when
+# robocop drives the workers and the CRD stores the field
+# (unstored_clean_field); worker_ocpnodes stays the pure pool reading.
 sub ensure_worker_ocpnodes {
-    my ($self, $api, $config, $names) = @_;
+    my ($self, $api, $config, $names, %opt) = @_;
     my %only = map { $_ => 1 } @{ $names // [] };
 
     my @crs;
     for my $cr (worker_ocpnodes($config)) {
         my $w_name = $cr->{metadata}{name};
         next if $names && !$only{$w_name};
+        $cr->{spec}{cleanCiliumResidue} = JSON::PP::true if $opt{clean_cilium_residue};
         $api->ensure($cr);
-        print "  [ok] ensured OCPNode/$w_name (worker, Pending)\n";
+        print "  [ok] ensured OCPNode/$w_name (worker, Pending"
+            . ($opt{clean_cilium_residue} ? ', cleanCiliumResidue' : '') . ")\n";
         push @crs, $cr;
     }
     return @crs;
+}
+
+# Why the cluster cannot store spec.cleanCiliumResidue on an OCPNode, in
+# lines for an [!!] -- or undef when its OCPNode CRD declares the field
+# (k506). Asked by worker_step before it writes the OCPNodes of workers
+# robocop brings up with --clean_cilium_residue: the API server drops a field
+# the CRD does not declare without an error, and robocop's install would then
+# refuse a machine with leftovers as if the switch had not been given.
+#
+# The run installed the CRD itself (ensure_crds), so the field is missing
+# only from one it left as it is: a CRD another ocp installed, that declares
+# fields this one lacks (skip_newer_crd, whose [skip] line names them). The
+# same predicate as `ocp node add` (OCP::Cmd::Apply::K8s::crd_declares_spec_field);
+# node add's refusal names `ocp apply` as the way out, which this is. A read
+# that fails is a why too: a CRD nobody could read is not one that is fine.
+sub unstored_clean_field {
+    my ($self, $api) = @_;
+    my $name = 'ocpnodes.ocp.internal';
+
+    my $crd = eval { $self->_crd_read($api, $name) };
+    if (my $err = $@) {
+        return 'could not check that this cluster stores spec.cleanCiliumResidue: '
+            . OCP::ErrorLine::cause_line($err);
+    }
+    return if $crd && OCP::Cmd::Apply::K8s::crd_declares_spec_field($crd, 'cleanCiliumResidue');
+
+    return $crd
+        ? "this cluster's OCPNode CRD ($name) has no spec.cleanCiliumResidue: this run\n"
+          . "left it as it is, as one another ocp installed (see its [skip] line above),\n"
+          . "and the API server would drop the field without an error"
+        : "this cluster has no OCPNode CRD ($name), so nothing can store\n"
+          . "spec.cleanCiliumResidue";
 }
 
 # Apply RBAC + Deployment for robocop. CRDs were already applied in

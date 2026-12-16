@@ -1,6 +1,12 @@
 Revision history for OCP
 
 {{$NEXT}}
+    - `ocp apply --clean_cilium_residue` now reaches the workers robocop
+      brings up from ocp.yaml. Their new OCPNodes carry
+      `spec.cleanCiliumResidue`, as `ocp node add` writes it, on a fresh
+      deploy and for workers a later apply creates. If the cluster's OCPNode
+      CRD does not store the field, those workers are not written and the
+      run says why.
     - `ocp node rm` refuses the first control plane (police1, or the node
       name of an ssh first control plane's host), with `--keep-machine` too,
       and changes nothing. Every node joins the cluster through it, ocp
