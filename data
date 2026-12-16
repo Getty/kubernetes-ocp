@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-16T21:03:13Z
+id: 518
+priority: medium
+status: backlog
+tags:
+- tests
+- performance
+title: Split t/400 shape-validation sweep into watchdog-safe units
+updated: 2026-12-16T21:03:13Z
+---
+
+The binding test t/400-one-shape-check.t exceeds the normal 300-second watchdog on both a79e0751 and k517. Its aggregate sweep runs 31 leaf commands across 101 malformed shapes (3,162 forked run_ocp calls); no individual subtest hangs. Decide how to retain validation coverage while restructuring the test execution into watchdog-safe units. This is pre-existing and not a k517 regression.
