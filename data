@@ -1,0 +1,49 @@
+---
+claimed_at: 2026-12-16T03:11:19Z
+claimed_by: kubernetes-ocp
+class: standard
+created: 2026-12-09T17:04:54Z
+depends_on:
+- 501
+- 490
+id: 483
+priority: high
+status: in-progress
+tags:
+- infra
+- apply
+- secrets
+- needs:rex-rancher#127
+title: 'ocp snapshot: take an etcd snapshot and bring it home encrypted'
+updated: 2026-12-16T03:11:19Z
+---
+
+ocp snapshot: take an etcd snapshot and bring it home encrypted.
+
+DECISION (product grilling 2026-12-09): one command triggers the distribution's own snapshot on the first control plane over SSH (rke2/k3s etcd-snapshot save, never kubectl), fetches the file into the project directory, age-encrypted for the project recipients, not committed. Where the file goes next is the user's business; OCP has no push. Later, separate card: an optional ocp.yaml block that lets RKE2 write its snapshots to S3 itself.
+WHY: several control planes protect against a dead server, not against a mistake that replicates at once; a single control plane has no copy at all. The snapshot holds every Secret in plaintext, hence the encryption.
+
+VERIFIED FACTS (infra lane 2026-12-09, rke2-docs/k3s-docs at main)
+- rke2|k3s etcd-snapshot save [--name]; file in /var/lib/rancher/DIST/server/db/snapshots/ as on-demand-NODE-UNIXTS; no retention for on-demand files; uncompressed unless --etcd-snapshot-compress.
+- Scheduled snapshots exist by default (every 12 h, 5 kept, on the node only); S3 is built in (etcd-s3-*).
+- An OCP K3s cluster runs on SQLite (no cluster-init). Maintainer: ocp snapshot works on etcd only and refuses on K3s without etcd, naming kubernetes.etcd (k490). No SQLite copy path.
+- Neither the Rexfile nor Rex::Rancher has snapshot save + fetch; generic gaps go on the rex-rancher board.
+
+DEPENDS ON: k501 (join token in secrets.yaml; without it a snapshot cannot be restored on new hosts), k490 (K3s etcd switch, for the refusal).
+
+PLAN
+1. Rex task in share/Rexfile: save with a name carrying cluster, release and timestamp; fetch; delete the remote file afterwards.
+2. OCP::Cmd::Snapshot: takes the cluster lock (k481); streams the file through Crypt::Age into snapshots/ (which ocp init gitignores); no plaintext left in local temp files.
+3. ocp status warns when no snapshot was ever taken only if that is knowable without a second state file (ADR 0022) -- otherwise not.
+
+DONE WHEN: mocked in t/; taken once for real in the lab (k479; xt/test-lab.t scenario waits on this card), decrypted again, and the remote file is gone; README section.
+
+2026-12-13 00:04 Claim of the stopped Astra campaign session released by the hub (maintainer stopped the OCP campaign lanes on 2026-12-12); no work from it is in the tree or a worktree.
+
+2026-12-15 02:18 2026-12-15: Rex::Rancher has no etcd snapshot save/fetch/delete; filed rex-rancher k127. Also waits on k490 (kubernetes.etcd, for the K3s refusal), which itself waits on rex-rancher k126.
+
+2026-12-15 03:06 2026-12-15: rex-rancher k127 is on rex-rancher main (e5c9c2f), not yet on CPAN: new Rex::Rancher::Etcd. save_etcd_snapshot(distribution, name) runs locally with --etcd-s3=false and returns the exact remote path (honours etcd-snapshot-dir); fetch_etcd_snapshot(distribution, path, to => $fh|sub, chunk_size) streams over the exec channel in base64 chunks (1 MiB default), no SFTP, no temp file, returns {path,size,sha256} -- on die the caller must discard what it received; delete_etcd_snapshot(distribution, path) uses etcd-snapshot delete (ETCDSnapshotFile entry goes too) and checks the file is gone. Refuses K3s on SQLite, hosts without etcd, paths outside the snapshot dir or symlinks. All run on the server node with the service running. Remaining wait: k490 (the kubernetes.etcd accessor for the refusal), in progress.
+
+2026-12-16 02:05 Plan step 1 (infra lane) done, tree commit-ready, not committed. Rexfile task etcd_snapshot: save_etcd_snapshot, fetch_etcd_snapshot, delete_etcd_snapshot, in that order; the delete also runs when the fetch failed; TERM/INT/EPIPE become a die inside the fetch, so the delete still runs; Rex debug log is off during the task. CHANNEL: the bytes travel on a pipe of their own, fd 3 of the rex child (IPC::Run 3>), never on stdout: OCP::Rex prints the child stdout on --verbose, on a failure and live under OCP_REX_DEBUG. Framing (both ends in new lib/OCP/Rex/SnapshotStream.pm, which the Rexfile loads from OCP lib/ like OCP::BooleanEq): magic line, S path, D seq len + raw bytes, E size sha256, X (deleted). The reader checks the order, the seq, the length, size and sha256 against what reached the sink. The task refuses an fd 3 that is not a pipe (so no file) before touching the host. INTERFACE for OCP::Cmd::Snapshot: OCP::Rex->etcd_snapshot_name(cluster, release, time?) gives ocp-CLUSTER-RELEASE-YYYYMMDDTHHMMSSZ, at most 100 chars. $rex->take_etcd_snapshot(distribution, name, to => coderef|fh, chunk_size?) returns {name,path,size,sha256} only when the whole snapshot arrived verified AND was deleted on the host. Otherwise it dies with OCP::Rex::SnapshotFailed (stringifies): ->discard (1 unless the whole verified snapshot reached to and to never died), ->left_on_host (remote path when it may still be there, the message carries the delete command), ->received. K3s on SQLite: the task says set kubernetes.etcd: true and run ocp update; no etcd: the library reason, one line. If to dies, it gets nothing more, the stream is drained and the delete still runs. TESTS: new t/483-etcd-snapshot.t (22 subtests), t/lib/OCPTest/Rexfile.pm records the three Etcd functions, t/196 lists etcd_snapshot. Binding make test on 91 Rex/Rexfile files: PASS (1232 tests). 7 mutants killed: delete skipped, order swapped, seq check, sha check, X only after E, chunks on stdout, stream via temp file. FOR THE REX-RANCHER BOARD (dispatcher to file): save_etcd_snapshot leaves the files behind when it dies after the save command ran (several new NAME-* files, or exit non-zero after writing). The paths exist only in the message, so a caller that must leave no snapshot on the host cannot remove them. Wanted: return or cleanup of those files, or an error object that carries the paths. Not handled in OCP: a SIGKILL of the rex child, or a dead SSH connection mid-fetch, leaves the file; the error then names it through left_on_host when the save record came through.
+
+2026-12-16 03:11 Step 1 done, committed as a79e0751 (OCP::Rex take_etcd_snapshot, Rexfile etcd_snapshot, SnapshotStream). Next: the ocp snapshot command and its Changes bullet.
